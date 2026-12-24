@@ -164,7 +164,8 @@
   // Reveal content only when motion is allowed; content remains visible without JS.
   const revealTargets = document.querySelectorAll(
     ".section-kicker,.intro-grid,.foundation,.workflow-step,.compute-row," +
-    ".resource-copy,.resource-diagram,.interface-card,.verification-grid," +
+    ".resource-copy,.resource-diagram,.system-map,.benchmark-heading,.benchmark-card," +
+    ".benchmark-standard,.interface-card,.verification-grid," +
     ".status-column,.roadmap-list>div,.faq-grid,.closing-inner"
   );
   if (!reducedMotion.matches && "IntersectionObserver" in window) {
