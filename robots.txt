@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://tirthsaraiya29.github.io/ditch-dgpu/sitemap.xml

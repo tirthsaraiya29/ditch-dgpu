@@ -470,4 +470,4 @@ AGPL-3.0 includes source-disclosure obligations when distributing covered binari
 
 ## Website
 
-[Visit my website](https://tirthsaraiya.vercel.app)
+The website source is available on the [`website` branch](https://github.com/tirthsaraiya29/ditch-dgpu/tree/website). GitHub Pages publication is pending initial repository Pages activation; the public URL will be `https://tirthsaraiya29.github.io/ditch-dgpu/` once deployment succeeds.

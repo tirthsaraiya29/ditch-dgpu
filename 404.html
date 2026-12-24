@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fdfcfc">
+  <meta name="color-scheme" content="light dark">
+  <title>Page not found — Ditch dGPU</title>
+  <link rel="icon" type="image/svg+xml" href="./assets/mark.svg">
+  <link rel="stylesheet" href="./assets/site.css">
+  <style>
+    .not-found{position:relative;min-height:100svh;display:grid;place-items:center;overflow:hidden;padding:30px;background:var(--canvas);color:var(--ink)}
+    .not-found::before{content:"";position:absolute;inset:0 0 0 auto;width:min(48vw,560px);opacity:.28;pointer-events:none;background-image:radial-gradient(var(--faint) .7px,transparent .8px);background-size:12px 12px;mask-image:linear-gradient(130deg,transparent,#000)}
+    .not-found-inner{position:relative;width:min(100%,640px)}
+    .not-found-code{color:var(--signal);font-size:10px;letter-spacing:.12em}
+    .not-found h1{margin:28px 0 14px;font-size:clamp(3rem,10vw,6rem);line-height:1.04;letter-spacing:-.09em}
+    .not-found p{max-width:42ch;margin:0 0 26px;color:var(--muted);font-size:13px;line-height:1.9}
+  </style>
+</head>
+<body>
+  <main class="not-found">
+    <div class="not-found-inner">
+      <span class="not-found-code">[404] / OUT OF SCOPE</span>
+      <h1>Nothing<br>to compute.</h1>
+      <p>That address does not resolve to a page in this project. Head back to the architecture overview.</p>
+      <a class="button button-accent" href="./">Back to Ditch dGPU <span aria-hidden="true">→</span></a>
+    </div>
+  </main>
+</body>
+</html>
