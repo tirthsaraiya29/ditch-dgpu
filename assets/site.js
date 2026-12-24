@@ -1,8 +1,6 @@
 (() => {
   "use strict";
 
-  const root = document.documentElement;
-  const themeButton = document.querySelector("[data-theme-toggle]");
   const menuButton = document.querySelector("[data-menu-toggle]");
   const mobileMenu = document.getElementById("mobile-menu");
   const toast = document.querySelector("[data-toast]");
@@ -11,35 +9,6 @@
   let toastTimer = 0;
 
   if (year) year.textContent = String(new Date().getFullYear());
-
-  // Theme preference: explicit choice wins; otherwise follow the OS.
-  let savedTheme = "";
-  try { savedTheme = localStorage.getItem("ditch-theme") || ""; } catch (_) {}
-  const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
-  function setTheme(theme, persist = true) {
-    root.dataset.theme = theme;
-    root.style.colorScheme = theme;
-    if (themeButton) {
-      const dark = theme === "dark";
-      themeButton.setAttribute("aria-pressed", String(dark));
-      themeButton.setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
-      themeButton.setAttribute("title", dark ? "Switch to light theme" : "Switch to dark theme");
-    }
-    if (persist) {
-      try { localStorage.setItem("ditch-theme", theme); } catch (_) {}
-    }
-  }
-  setTheme(savedTheme || (systemTheme.matches ? "dark" : "light"), Boolean(savedTheme));
-  if (themeButton) {
-    themeButton.addEventListener("click", () => {
-      setTheme(root.dataset.theme === "dark" ? "light" : "dark");
-    });
-  }
-  systemTheme.addEventListener?.("change", event => {
-    let explicit = "";
-    try { explicit = localStorage.getItem("ditch-theme") || ""; } catch (_) {}
-    if (!explicit) setTheme(event.matches ? "dark" : "light", false);
-  });
 
   // Mobile navigation stays keyboard-operable and returns focus on dismissal.
   function closeMenu({ restoreFocus = false } = {}) {
