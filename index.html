@@ -21,8 +21,8 @@
   <meta property="og:image" content="https://tirthsaraiya29.github.io/ditch-dgpu/assets/social-card.svg">
   <meta property="og:image:type" content="image/svg+xml">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Ditch dGPU — Local-first agent systems for thin laptops">
-  <meta name="twitter:description" content="A custom inference engine and engineering-agent harness, designed together around thin-laptop hardware. Early development.">
+  <meta name="twitter:title" content="Ditch dGPU — Local AI for thin laptops">
+  <meta name="twitter:description" content="A custom inference engine and coding-agent harness designed together for integrated-graphics and CPU-first laptops. Early development.">
   <meta name="twitter:image" content="https://tirthsaraiya29.github.io/ditch-dgpu/assets/social-card.svg">
 </head>
 <body>
@@ -39,9 +39,10 @@
 
       <div class="desktop-nav">
         <a href="#architecture">Architecture</a>
-        <a href="#compute">Hardware scope</a>
+        <a href="#workflow">Workflow</a>
+        <a href="#compute">Hardware</a>
+        <a href="#interfaces">Interfaces</a>
         <a href="#roadmap">Roadmap</a>
-        <a href="#faq">FAQ</a>
       </div>
 
       <div class="nav-actions">
@@ -60,7 +61,9 @@
 
       <div class="mobile-menu" id="mobile-menu" hidden>
         <a href="#architecture">Architecture</a>
+        <a href="#workflow">Workflow</a>
         <a href="#compute">Hardware scope</a>
+        <a href="#interfaces">Interfaces</a>
         <a href="#roadmap">Roadmap</a>
         <a href="#faq">FAQ</a>
         <a href="https://github.com/tirthsaraiya29/ditch-dgpu" target="_blank" rel="noopener noreferrer">View on GitHub <span aria-hidden="true">↗</span></a>
@@ -188,10 +191,42 @@
           <div class="foundation-bottom"><span>RESPONSIBILITY</span><strong>Execution · memory · compute</strong></div>
         </article>
       </div>
+      <div class="system-map" aria-label="Target system architecture diagram">
+        <div class="system-map-head">
+          <div><span class="system-map-kicker">TARGET SYSTEM / 04 LAYERS</span><h3>One task state. One compute core.</h3></div>
+          <span class="system-map-status"><i></i> ARCHITECTURE CONCEPT</span>
+        </div>
+        <div class="system-surfaces">
+          <div class="system-layer-label"><span>01</span> INTERACTION SURFACES</div>
+          <div class="surface-pills"><span><b>⌘</b> Terminal</span><span><b>▣</b> Desktop</span><span><b>▱</b> Mobile companion</span></div>
+          <p>Different clients. Shared session, permissions and task history.</p>
+        </div>
+        <div class="system-connector"><span>REQUEST / STATE</span></div>
+        <div class="system-core">
+          <article class="system-module system-agent">
+            <div class="system-module-top"><span>02 / CONTROL PLANE</span><span>RUST CORE</span></div>
+            <h4>Agent runtime</h4>
+            <p>Owns decisions, execution boundaries and completion.</p>
+            <div class="system-capabilities"><span>Planner</span><span>Context</span><span>Scheduler</span><span>Permissions</span><span>Tool orchestration</span><span>Verification</span></div>
+          </article>
+          <div class="system-api"><span>INTERNAL API</span><b>↔</b><small>MODEL REQUESTS<br>STREAMS / RESULTS</small></div>
+          <article class="system-module system-engine">
+            <div class="system-module-top"><span>03 / COMPUTE PLANE</span><span>NATIVE CORE</span></div>
+            <h4>Inference engine</h4>
+            <p>Owns model execution, memory and hardware scheduling.</p>
+            <div class="system-capabilities"><span>Model loader</span><span>Tokenizer</span><span>KV cache</span><span>Sampler</span><span>Memory policy</span><span>Backends</span></div>
+          </article>
+        </div>
+        <div class="system-lower">
+          <article class="system-tool-layer"><div class="system-layer-label"><span>↳</span> TOOL / PROJECT LAYER</div><div class="system-tool-pills"><span>Files</span><span>Shell</span><span>Git</span><span>Browser</span><span>Desktop</span></div><p>Actions are permissioned, scoped and independently checked.</p></article>
+          <article class="system-backends"><div class="system-layer-label"><span>04</span> EXECUTION BACKENDS</div><div class="backend-pills"><span>CPU</span><span>Vulkan</span><span>ARM64</span></div><p>Capability detection, shared-memory awareness and graceful fallback.</p></article>
+        </div>
+        <div class="system-map-foot"><span>MODEL OUTPUT IS A PROPOSAL</span><span>HARNESS OWNS EXECUTION</span><span>VERIFICATION OWNS COMPLETION</span></div>
+      </div>
       <p class="section-footnote"><span class="note-asterisk">*</span> These are the documented architectural responsibilities. The runtime and inference capabilities are not yet implemented and validated in this repository.</p>
     </section>
 
-    <section class="workflow-section section-pad">
+    <section class="workflow-section section-pad" id="workflow">
       <div class="section-kicker"><span>03</span><span>THE ENGINEERING LOOP</span></div>
       <div class="workflow-heading">
         <h2>Models propose.<br><em>The harness verifies.</em></h2>
@@ -276,7 +311,8 @@
           <div><i class="legend-dot dot-activations"></i><span>Activations</span></div>
           <div><i class="legend-dot dot-scratch"></i><span>Scratch buffers</span></div>
         </div>
-        <div class="resource-checks">
+        <p class="memory-disclaimer">Illustrative resource categories, not a measured allocation or benchmark.</p>
+          <div class="resource-checks">
           <div><span>01</span><p>Account for memory before loading a model.</p><b>PLANNED</b></div>
           <div><span>02</span><p>Adapt to thermal, battery and pressure signals.</p><b>PLANNED</b></div>
           <div><span>03</span><p>Keep CPU fallback available if GPU init fails.</p><b>PLANNED</b></div>
@@ -352,7 +388,7 @@
       </div>
       <div class="status-board">
         <div class="status-column">
-          <div class="status-column-heading"><span class="status-led led-documented"></span><h3>Documented</h3><span>02</span></div>
+          <div class="status-column-heading"><span class="status-led led-documented"></span><h3>Documented</h3><span>03</span></div>
           <div class="status-item"><div><strong>Product direction</strong><small>Local-first agent harness + custom inference engine</small></div><span class="status-label status-documented">Written</span></div>
           <div class="status-item"><div><strong>Hardware scope</strong><small>Vulkan iGPU, CPU-only and ARM64 targets</small></div><span class="status-label status-documented">Written</span></div>
           <div class="status-item"><div><strong>System boundaries</strong><small>Agent, inference, visual interaction and interfaces</small></div><span class="status-label status-documented">Written</span></div>
@@ -435,7 +471,7 @@
         <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><g fill="currentColor"><circle cx="6" cy="6" r="1.8"/><circle cx="12" cy="6" r="1.8"/><circle cx="18" cy="6" r="1.8"/><circle cx="24" cy="6" r="1.8"/><circle cx="6" cy="12" r="1.8"/><circle cx="24" cy="12" r="1.8"/><circle cx="6" cy="18" r="1.8"/><circle cx="24" cy="18" r="1.8"/><circle cx="6" cy="24" r="1.8"/><circle cx="24" cy="24" r="1.8"/><circle cx="6" cy="30" r="1.8"/><circle cx="12" cy="30" r="1.8"/><circle cx="18" cy="30" r="1.8"/><circle cx="24" cy="30" r="1.8"/></g></svg></span>
         <span class="brand-name">ditch<span class="brand-dot">.</span><span class="brand-suffix">dGPU</span></span>
       </a>
-      <p>A local-first agent system and custom inference engine, designed around thin-laptop hardware.</p>
+      <p>A local-first engineering-agent harness and custom inference engine, designed around thin-laptop hardware.</p>
       <div class="footer-links">
         <div><span>PROJECT</span><a href="https://github.com/tirthsaraiya29/ditch-dgpu" target="_blank" rel="noopener noreferrer">Repository ↗</a><a href="https://github.com/tirthsaraiya29/ditch-dgpu/releases" target="_blank" rel="noopener noreferrer">Releases ↗</a><a href="https://github.com/tirthsaraiya29/ditch-dgpu/issues" target="_blank" rel="noopener noreferrer">Issues ↗</a>
           <button class="footer-copy" type="button" data-copy-repository>Copy repository URL</button></div>
