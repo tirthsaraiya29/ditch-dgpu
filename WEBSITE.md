@@ -17,7 +17,9 @@ The hero architecture, memory map and interface previews are expressly labelled 
 
 ## Publishing
 
-The GitHub Actions workflow builds no framework bundle: it uploads the repository's static site files directly to GitHub Pages. The repository's Pages publishing source must be set to **GitHub Actions**. The workflow uses the official `actions/configure-pages`, `actions/upload-pages-artifact`, and `actions/deploy-pages` actions.
+The GitHub Actions workflow builds no framework bundle: it uploads the repository's static site files directly to GitHub Pages. The repository's Pages publishing source must be set to **GitHub Actions** before the first deployment. Initial activation requires a repository administrator and cannot be performed by this workflow's default `GITHUB_TOKEN`.
+
+To activate it, open **Repository Settings → Pages → Build and deployment → Source** and select **GitHub Actions**. Then run the **Publish Ditch dGPU website** workflow from the Actions tab (or push a site change to `website` or `main`). The workflow uses the official `actions/configure-pages`, `actions/upload-pages-artifact`, and `actions/deploy-pages` actions.
 
 ## Design references
 
