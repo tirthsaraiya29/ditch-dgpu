@@ -1,33 +1,33 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
   <defs>
-    <pattern id="dots" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".8" fill="#c9c4c3"/></pattern>
+    <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".8" fill="#a5a0a0"/></pattern>
   </defs>
-  <rect width="1200" height="630" fill="#fdfcfc"/>
-  <rect x="620" y="0" width="580" height="630" fill="url(#dots)" opacity=".38"/>
-  <g transform="translate(76 66)" fill="#201d1d">
+  <rect width="1200" height="630" fill="#f7f7f5"/>
+  <rect x="650" y="0" width="550" height="630" fill="url(#dots)" opacity=".25"/>
+  <g transform="translate(76 68)" fill="#171616">
     <circle cx="0" cy="0" r="3"/><circle cx="12" cy="0" r="3"/><circle cx="24" cy="0" r="3"/><circle cx="36" cy="0" r="3"/>
     <circle cx="0" cy="12" r="3"/><circle cx="36" cy="12" r="3"/><circle cx="0" cy="24" r="3"/><circle cx="36" cy="24" r="3"/>
     <circle cx="0" cy="36" r="3"/><circle cx="36" cy="36" r="3"/><circle cx="0" cy="48" r="3"/><circle cx="12" cy="48" r="3"/><circle cx="24" cy="48" r="3"/><circle cx="36" cy="48" r="3"/>
-    <circle cx="48" cy="0" r="3" fill="#d83a32"/>
+    <circle cx="48" cy="0" r="3" fill="#d63831"/>
   </g>
-  <text x="146" y="104" font-family="monospace" font-size="28" font-weight="700" fill="#201d1d">ditch<tspan fill="#d83a32">.</tspan><tspan font-weight="400" fill="#777273">dGPU</tspan></text>
-  <text x="78" y="222" font-family="monospace" font-size="14" letter-spacing="3" fill="#777273">LOCAL COMPUTE / OPEN DEVELOPMENT</text>
-  <text x="74" y="318" font-family="monospace" font-size="66" font-weight="700" letter-spacing="-5" fill="#201d1d">Local AI.</text>
-  <text x="74" y="397" font-family="monospace" font-size="58" font-weight="700" letter-spacing="-5" fill="#201d1d">For the laptop</text>
-  <text x="74" y="476" font-family="monospace" font-size="58" font-weight="700" letter-spacing="-5" fill="#777273">you already own.</text>
-  <text x="78" y="540" font-family="monospace" font-size="16" fill="#777273">An agent harness + custom inference engine for thin laptops.</text>
-  <g transform="translate(690 160)">
-    <rect width="438" height="314" fill="#171515"/>
-    <path d="M0 38H438" stroke="#403b3b"/>
-    <circle cx="18" cy="19" r="4" fill="#d83a32"/><circle cx="32" cy="19" r="4" fill="#777273"/><circle cx="46" cy="19" r="4" fill="#777273"/>
-    <text x="68" y="23" font-family="monospace" font-size="11" fill="#aaa3a3">ditch / conceptual-session</text>
-    <text x="24" y="78" font-family="monospace" font-size="11" fill="#aaa3a3">SESSION 001 / LOCAL WORKFLOW</text>
-    <text x="24" y="124" font-family="monospace" font-size="15" fill="#f4f1f1">01  Understand constraints</text>
-    <text x="24" y="166" font-family="monospace" font-size="15" fill="#f4f1f1">02  Plan bounded execution</text>
-    <text x="24" y="208" font-family="monospace" font-size="15" fill="#f4f1f1">03  Execute with permission</text>
-    <text x="24" y="250" font-family="monospace" font-size="15" fill="#f4f1f1">04  Verify the result</text>
-    <path d="M24 278H414" stroke="#403b3b"/>
-    <text x="24" y="300" font-family="monospace" font-size="10" fill="#aaa3a3">CONCEPTUAL UI / NOT RUNNING SOFTWARE</text>
+  <text x="146" y="105" font-family="Arial, Helvetica, sans-serif" font-size="30" font-weight="700" letter-spacing="-1.8" fill="#171616">ditch<tspan fill="#d63831">.</tspan><tspan font-weight="500" fill="#777273">dGPU</tspan></text>
+  <text x="78" y="218" font-family="monospace" font-size="13" letter-spacing="3" fill="#777273">LOCAL COMPUTE / OPEN DEVELOPMENT</text>
+  <text x="72" y="320" font-family="Arial, Helvetica, sans-serif" font-size="82" font-weight="700" letter-spacing="-6" fill="#171616">Local AI.</text>
+  <text x="74" y="397" font-family="Arial, Helvetica, sans-serif" font-size="56" font-weight="650" letter-spacing="-3.5" fill="#171616">For the laptop</text>
+  <text x="74" y="466" font-family="Arial, Helvetica, sans-serif" font-size="56" font-weight="500" letter-spacing="-3.5" fill="#777273">you already own.</text>
+  <text x="78" y="526" font-family="Arial, Helvetica, sans-serif" font-size="17" fill="#393536">An agent harness + custom inference engine for thin laptops.</text>
+  <g transform="translate(710 155)">
+    <rect width="418" height="322" fill="#171515"/>
+    <path d="M0 42H418" stroke="#403b3b"/>
+    <circle cx="19" cy="21" r="4" fill="#d63831"/><circle cx="34" cy="21" r="4" fill="#777273"/><circle cx="49" cy="21" r="4" fill="#777273"/>
+    <text x="72" y="25" font-family="monospace" font-size="11" fill="#b7b0ae">ditch / conceptual-session</text>
+    <text x="25" y="83" font-family="monospace" font-size="10" letter-spacing="1" fill="#b7b0ae">SESSION 001 / LOCAL WORKFLOW</text>
+    <text x="25" y="132" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="600" fill="#f7f4f2">01  Understand constraints</text>
+    <text x="25" y="178" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="600" fill="#f7f4f2">02  Plan bounded execution</text>
+    <text x="25" y="224" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="600" fill="#f7f4f2">03  Execute with permission</text>
+    <text x="25" y="270" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="600" fill="#f7f4f2">04  Verify the result</text>
+    <path d="M25 290H393" stroke="#403b3b"/>
+    <text x="25" y="311" font-family="monospace" font-size="9" fill="#b7b0ae">CONCEPTUAL UI / NOT RUNNING SOFTWARE</text>
   </g>
-  <text x="78" y="594" font-family="monospace" font-size="12" letter-spacing="2" fill="#777273">THIN-LAPTOP FIRST  /  LOCAL-FIRST  /  NO dGPU REQUIRED</text>
+  <text x="78" y="592" font-family="monospace" font-size="11" letter-spacing="2" fill="#777273">THIN-LAPTOP FIRST  /  LOCAL-FIRST  /  NO dGPU REQUIRED</text>
 </svg>
