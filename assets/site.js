@@ -1,150 +1,127 @@
 (() => {
-  const root = document.documentElement;
-  const themeButton = document.querySelector("[data-theme-toggle]");
-  const menuButton = document.querySelector("[data-menu-toggle]");
-  const mobileMenu = document.getElementById("mobile-menu");
-  const toast = document.querySelector("[data-toast]");
-  const year = document.querySelector("[data-year]");
-  let toastTimer;
+  const root=document.documentElement;
+  const themeButton=document.querySelector("[data-theme-toggle]");
+  const menuButton=document.querySelector("[data-menu-toggle]");
+  const mobileMenu=document.getElementById("mobile-menu");
+  const toast=document.querySelector("[data-toast]");
+  const year=document.querySelector("[data-year]");
+  let toastTimer=0;
+  if(year) year.textContent=String(new Date().getFullYear());
 
-  if (year) year.textContent = String(new Date().getFullYear());
-
-  let savedTheme = "";
-  try { savedTheme = localStorage.getItem("ditch-theme") || ""; } catch (_) {}
-  const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-  const initialTheme = savedTheme || (prefersDark ? "dark" : "light");
-  root.dataset.theme = initialTheme;
-
-  function setTheme(theme) {
-    root.dataset.theme = theme;
-    if (themeButton) {
-      const isDark = theme === "dark";
-      themeButton.setAttribute("aria-pressed", String(isDark));
-      themeButton.setAttribute("aria-label", isDark ? "Switch to light theme" : "Switch to dark theme");
+  let savedTheme="";
+  try{savedTheme=localStorage.getItem("ditch-theme")||""}catch(_){}
+  const prefersDark=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;
+  function setTheme(theme){
+    root.dataset.theme=theme;
+    if(themeButton){
+      const dark=theme==="dark";
+      themeButton.setAttribute("aria-pressed",String(dark));
+      themeButton.setAttribute("aria-label",dark?"Switch to light theme":"Switch to dark theme");
     }
-    try { localStorage.setItem("ditch-theme", theme); } catch (_) {}
+    try{localStorage.setItem("ditch-theme",theme)}catch(_){}
   }
-  setTheme(initialTheme);
+  setTheme(savedTheme||(prefersDark?"dark":"light"));
+  if(themeButton) themeButton.addEventListener("click",()=>setTheme(root.dataset.theme==="dark"?"light":"dark"));
 
-  if (themeButton) {
-    themeButton.addEventListener("click", () => {
-      setTheme(root.dataset.theme === "dark" ? "light" : "dark");
+  function closeMenu(){
+    if(!menuButton||!mobileMenu)return;
+    menuButton.setAttribute("aria-expanded","false");
+    menuButton.setAttribute("aria-label","Open navigation menu");
+    mobileMenu.hidden=true;
+  }
+  if(menuButton&&mobileMenu){
+    menuButton.addEventListener("click",()=>{
+      const open=menuButton.getAttribute("aria-expanded")!=="true";
+      menuButton.setAttribute("aria-expanded",String(open));
+      menuButton.setAttribute("aria-label",open?"Close navigation menu":"Open navigation menu");
+      mobileMenu.hidden=!open;
+    });
+    mobileMenu.querySelectorAll("a").forEach(a=>a.addEventListener("click",closeMenu));
+    document.addEventListener("keydown",e=>{if(e.key==="Escape")closeMenu()});
+    document.addEventListener("click",e=>{
+      if(menuButton.getAttribute("aria-expanded")==="true"&&!mobileMenu.contains(e.target)&&!menuButton.contains(e.target))closeMenu();
     });
   }
-
-  function closeMenu() {
-    if (!menuButton || !mobileMenu) return;
-    menuButton.setAttribute("aria-expanded", "false");
-    menuButton.setAttribute("aria-label", "Open navigation menu");
-    mobileMenu.hidden = true;
-  }
-  if (menuButton && mobileMenu) {
-    menuButton.addEventListener("click", () => {
-      const opening = menuButton.getAttribute("aria-expanded") !== "true";
-      menuButton.setAttribute("aria-expanded", String(opening));
-      menuButton.setAttribute("aria-label", opening ? "Close navigation menu" : "Open navigation menu");
-      mobileMenu.hidden = !opening;
-    });
-    mobileMenu.querySelectorAll("a").forEach((link) => link.addEventListener("click", closeMenu));
-    document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") closeMenu();
-    });
-    document.addEventListener("click", (event) => {
-      if (menuButton.getAttribute("aria-expanded") === "true" &&
-          !mobileMenu.contains(event.target) && !menuButton.contains(event.target)) closeMenu();
-    });
-  }
-
-  function announce(message) {
-    if (!toast) return;
-    toast.textContent = message;
+  function announce(message){
+    if(!toast)return;
+    toast.textContent=message;
     toast.classList.add("is-visible");
     window.clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(() => toast.classList.remove("is-visible"), 2400);
+    toastTimer=window.setTimeout(()=>toast.classList.remove("is-visible"),2200);
   }
-
-  const copyButton = document.querySelector("[data-copy-repository]");
-  if (copyButton) {
-    copyButton.addEventListener("click", async () => {
-      const value = "https://github.com/tirthsaraiya29/ditch-dgpu";
-      try {
-        await navigator.clipboard.writeText(value);
-        announce("Repository URL copied.");
-      } catch (_) {
-        announce("Copy is unavailable in this browser. Open the GitHub link instead.");
-      }
-    });
+  async function copyText(value,message){
+    try{
+      await navigator.clipboard.writeText(value);
+      announce(message);
+    }catch(_){announce("Clipboard access is unavailable in this browser.")}
   }
+  const copyRepository=document.querySelector("[data-copy-repository]");
+  if(copyRepository)copyRepository.addEventListener("click",()=>copyText("https://github.com/tirthsaraiya29/ditch-dgpu","Repository URL copied."));
+  const copyClone=document.querySelector("[data-copy-clone]");
+  if(copyClone)copyClone.addEventListener("click",()=>copyText("git clone https://github.com/tirthsaraiya29/ditch-dgpu.git","Clone command copied."));
 
-  document.querySelectorAll('a[href^="#"]').forEach((link) => {
-    link.addEventListener("click", (event) => {
-      const target = document.querySelector(link.getAttribute("href"));
-      if (target) {
-        event.preventDefault();
-        target.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-        history.replaceState(null, "", link.getAttribute("href"));
-      }
+  const reduced=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  document.querySelectorAll('a[href^="#"]').forEach(link=>{
+    link.addEventListener("click",event=>{
+      const selector=link.getAttribute("href");
+      if(!selector||selector==="#")return;
+      const target=document.querySelector(selector);
+      if(!target)return;
+      event.preventDefault();
+      target.scrollIntoView({behavior:reduced?"auto":"smooth",block:"start"});
+      history.replaceState(null,"",selector);
     });
   });
 
-  // Motion is progressive enhancement; content stays visible without it.
-  const motionOK = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const revealTargets = document.querySelectorAll(".section-kicker,.intro-grid,.principle-rail,.section-heading,.foundation,.workflow-heading,.workflow-track,.compute-heading,.compute-row,.resource-copy,.resource-diagram,.interfaces-heading,.interface-card,.verification-inner,.status-board,.faq-grid,.closing-inner");
-  if (motionOK && "IntersectionObserver" in window) {
-    root.classList.add("js-motion");
-    const revealObserver = new IntersectionObserver((entries, observer) => {
-      entries.forEach((entry) => {
-        if (!entry.isIntersecting) return;
-        entry.target.classList.add("reveal", "is-visible");
-        observer.unobserve(entry.target);
-      });
-    }, { rootMargin:"0px 0px -8% 0px", threshold:0.08 });
-    revealTargets.forEach((element,index) => {
-      element.classList.add("reveal");
-      element.style.setProperty("--reveal-delay",(index%4)*65+"ms");
-      revealObserver.observe(element);
-    });
-  }
-  const progress = document.createElement("div");
-  progress.className = "scroll-progress";
+  const progress=document.createElement("div");
+  progress.className="scroll-progress";
   progress.setAttribute("aria-hidden","true");
-  progress.innerHTML = "<span></span>";
+  progress.innerHTML="<span></span>";
   document.body.appendChild(progress);
-  const progressBar = progress.firstElementChild;
-  let scrollQueued = false;
-  const updateScrollChrome = () => {
-    const scrollable = document.documentElement.scrollHeight-window.innerHeight;
-    const ratio = scrollable>0 ? window.scrollY/scrollable : 0;
-    progressBar.style.transform = "scaleX("+Math.max(0,Math.min(1,ratio))+")";
-    const header = document.querySelector(".site-header");
-    if (header) header.classList.toggle("is-scrolled",window.scrollY>8);
-    scrollQueued = false;
-  };
-  window.addEventListener("scroll",() => {
-    if (!scrollQueued) { scrollQueued=true; window.requestAnimationFrame(updateScrollChrome); }
+  const progressBar=progress.firstElementChild;
+  const header=document.querySelector(".site-header");
+  let scrollQueued=false;
+  function updateScrollChrome(){
+    const max=document.documentElement.scrollHeight-window.innerHeight;
+    const amount=max>0?window.scrollY/max:0;
+    progressBar.style.transform="scaleX("+Math.max(0,Math.min(1,amount))+")";
+    if(header)header.classList.toggle("is-scrolled",window.scrollY>6);
+    scrollQueued=false;
+  }
+  window.addEventListener("scroll",()=>{
+    if(!scrollQueued){scrollQueued=true;requestAnimationFrame(updateScrollChrome)}
   },{passive:true});
   updateScrollChrome();
-  const navLinks = Array.from(document.querySelectorAll(".desktop-nav a"));
-  const navTargets = navLinks.map(link => document.querySelector(link.getAttribute("href"))).filter(Boolean);
-  if ("IntersectionObserver" in window && navTargets.length) {
-    const sectionObserver = new IntersectionObserver(entries => {
-      entries.forEach(entry => {
-        if (!entry.isIntersecting) return;
-        navLinks.forEach(link => {
-          if (link.getAttribute("href")==="#"+entry.target.id) link.setAttribute("aria-current","location");
+
+  const navLinks=[...document.querySelectorAll(".desktop-nav a")];
+  const navTargets=navLinks.map(link=>document.querySelector(link.getAttribute("href"))).filter(Boolean);
+  if("IntersectionObserver"in window&&navTargets.length){
+    const navObserver=new IntersectionObserver(entries=>{
+      entries.forEach(entry=>{
+        if(!entry.isIntersecting)return;
+        navLinks.forEach(link=>{
+          if(link.getAttribute("href")==="#"+entry.target.id)link.setAttribute("aria-current","location");
           else link.removeAttribute("aria-current");
         });
       });
-    },{rootMargin:"-22% 0px -68% 0px",threshold:0});
-    navTargets.forEach(section => sectionObserver.observe(section));
-  }
-  const animatedDiagram = document.querySelector(".system-map");
-  if (animatedDiagram && "IntersectionObserver" in window) {
-    const diagramObserver = new IntersectionObserver(entries => {
-      entries.forEach(entry => animatedDiagram.classList.toggle("is-in-view",entry.isIntersecting));
-    },{threshold:0.05});
-    diagramObserver.observe(animatedDiagram);
-    document.addEventListener("visibilitychange",() => animatedDiagram.classList.toggle("is-paused",document.hidden));
+    },{rootMargin:"-25% 0px -65% 0px",threshold:0});
+    navTargets.forEach(section=>navObserver.observe(section));
   }
 
+  const revealTargets=document.querySelectorAll(".section-kicker,.intro-grid,.foundation,.workflow-step,.compute-row,.resource-copy,.resource-diagram,.interface-card,.verification-grid,.status-column,.roadmap-list>div,.faq-grid,.closing-inner");
+  if(!reduced&&"IntersectionObserver"in window){
+    root.classList.add("has-motion");
+    const revealObserver=new IntersectionObserver((entries,observer)=>{
+      entries.forEach(entry=>{
+        if(!entry.isIntersecting)return;
+        entry.target.classList.add("is-visible");
+        observer.unobserve(entry.target);
+      });
+    },{rootMargin:"0px 0px -7% 0px",threshold:.08});
+    revealTargets.forEach((element,index)=>{
+      element.classList.add("reveal");
+      element.style.transitionDelay=(index%3)*55+"ms";
+      revealObserver.observe(element);
+    });
+  }
 })();
