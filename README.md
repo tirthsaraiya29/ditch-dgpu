@@ -470,4 +470,4 @@ AGPL-3.0 includes source-disclosure obligations when distributing covered binari
 
 ## Website
 
-[Visit my website](https://tirthsaraiya.vercel.app)
+[Ditch dGPU website](https://tirthsaraiya29.github.io/ditch-dgpu/)
