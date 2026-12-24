@@ -1,23 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
   <defs>
-    <pattern id="grid" width="42" height="42" patternUnits="userSpaceOnUse"><path d="M42 0H0V42" fill="none" stroke="#dedcd5" stroke-width="1"/></pattern>
+    <pattern id="grid" width="42" height="42" patternUnits="userSpaceOnUse"><path d="M42 0H0V42" fill="none" stroke="#dcdcdc" stroke-width="1"/></pattern>
     <linearGradient id="fade" x1="0" x2="1"><stop stop-color="#171717"/><stop offset="1" stop-color="#171717" stop-opacity=".08"/></linearGradient>
   </defs>
-  <rect width="1200" height="630" fill="#faf9f6"/>
+  <rect width="1200" height="630" fill="#f9f9f9"/>
   <rect width="1200" height="630" fill="url(#grid)" opacity=".42"/>
-  <circle cx="1090" cy="20" r="320" fill="none" stroke="#dedcd5" stroke-width="1"/>
-  <circle cx="1090" cy="20" r="385" fill="none" stroke="#dedcd5" stroke-width="1" opacity=".48"/>
+  <circle cx="1090" cy="20" r="320" fill="none" stroke="#dcdcdc" stroke-width="1"/>
+  <circle cx="1090" cy="20" r="385" fill="none" stroke="#dcdcdc" stroke-width="1" opacity=".48"/>
   <g transform="translate(80 76)">
     <rect width="52" height="52" rx="10" fill="#171717"/>
-    <path d="M13 9h16c12 0 19 7 19 17s-7 17-19 17H13V9Z" fill="none" stroke="#faf9f6" stroke-width="3"/>
-    <path d="M21 17h8c7 0 11 3 11 9s-4 9-11 9h-8" fill="none" stroke="#faf9f6" stroke-width="3"/>
-    <path d="M4 26h17" stroke="#faf9f6" stroke-width="3"/>
-    <text x="70" y="34" font-family="Arial, sans-serif" font-size="29" font-weight="700" fill="#171717" letter-spacing="-1.6">ditch<tspan fill="#171717">.</tspan><tspan font-size="17" fill="#77756f" dx="7">dGPU</tspan></text>
+    <path d="M13 9h16c12 0 19 7 19 17s-7 17-19 17H13V9Z" fill="none" stroke="#f9f9f9" stroke-width="3"/>
+    <path d="M21 17h8c7 0 11 3 11 9s-4 9-11 9h-8" fill="none" stroke="#f9f9f9" stroke-width="3"/>
+    <path d="M4 26h17" stroke="#f9f9f9" stroke-width="3"/>
+    <text x="70" y="34" font-family="Arial, sans-serif" font-size="29" font-weight="700" fill="#171717" letter-spacing="-1.6">ditch<tspan fill="#171717">.</tspan><tspan font-size="17" fill="#757575" dx="7">dGPU</tspan></text>
   </g>
-  <text x="80" y="250" fill="#77756f" font-family="monospace" font-size="16" letter-spacing="4">LOCAL COMPUTE / EARLY DEVELOPMENT</text>
-  <text x="76" y="358" fill="#f0f4ec" font-family="Arial, sans-serif" font-size="82" font-weight="700" letter-spacing="-5">Built around the</text>
+  <text x="80" y="250" fill="#757575" font-family="monospace" font-size="16" letter-spacing="4">LOCAL COMPUTE / EARLY DEVELOPMENT</text>
+  <text x="76" y="358" fill="#f3f3f3" font-family="Arial, sans-serif" font-size="82" font-weight="700" letter-spacing="-5">Built around the</text>
   <text x="76" y="450" fill="#171717" font-family="Arial, sans-serif" font-size="82" font-weight="700" letter-spacing="-5">laptop you carry.</text>
-  <text x="82" y="515" fill="#77756f" font-family="Arial, sans-serif" font-size="23">A local-first agent harness + custom inference engine for thin laptops.</text>
+  <text x="82" y="515" fill="#757575" font-family="Arial, sans-serif" font-size="23">A local-first agent harness + custom inference engine for thin laptops.</text>
   <path d="M82 563H1118" stroke="url(#fade)" stroke-width="2"/>
-  <text x="82" y="596" fill="#77756f" font-family="monospace" font-size="13" letter-spacing="2">THIN-LAPTOP FIRST  /  LOCAL-FIRST  /  OPEN DEVELOPMENT</text>
+  <text x="82" y="596" fill="#757575" font-family="monospace" font-size="13" letter-spacing="2">THIN-LAPTOP FIRST  /  LOCAL-FIRST  /  OPEN DEVELOPMENT</text>
 </svg>
