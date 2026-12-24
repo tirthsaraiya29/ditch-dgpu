@@ -1,26 +1,29 @@
 # Website
 
-The Ditch dGPU project site is a lightweight, static website published with GitHub Pages.
+Ditch dGPU's website is a lightweight, static site published from the `website` branch.
 
-- Target URL (after GitHub Pages activation): https://tirthsaraiya29.github.io/ditch-dgpu/
-- Source branch for this redesign: `website`
-- Publishing workflow: `.github/workflows/pages.yml`
+- Target URL: https://tirthsaraiya29.github.io/ditch-dgpu/
+- Source branch: `website`
 - Entry point: `index.html`
+- Styles: `assets/site.css`
+- Interactions: `assets/site.js`
 
 ## Product-accuracy policy
 
-This repository currently documents an early-stage architecture and design direction. The website must distinguish intended architecture from implemented and validated software.
+The repository currently documents an early-stage architecture and design direction. The site must distinguish intended architecture from implemented and validated software.
 
 Do not add download buttons, compatibility promises, performance numbers, screenshots of a non-existent application, or claims of working features until they are supported by code, repeatable tests, and documented release evidence.
 
-The hero architecture, memory map and interface previews are expressly labelled conceptual. Hardware paths are design targets, not confirmed compatibility.
+The hero terminal, memory map and interface previews are expressly labelled conceptual. Hardware paths are design targets, not confirmed compatibility.
 
-## Publishing
+## Publishing from a branch
 
-The GitHub Actions workflow builds no framework bundle: it uploads the repository's static site files directly to GitHub Pages. The repository's Pages publishing source must be set to **GitHub Actions** before the first deployment. Initial activation requires a repository administrator and cannot be performed by this workflow's default `GITHUB_TOKEN`.
+The intended publishing configuration is GitHub Pages **Deploy from a branch**, using branch `website` and folder `/(root)`. GitHub Pages can publish static files directly when commits are pushed to that branch; a custom workflow is not required.
 
-To activate it, open **Repository Settings → Pages → Build and deployment → Source** and select **GitHub Actions**. Then run the **Publish Ditch dGPU website** workflow from the Actions tab (or push a site change to `website` or `main`). The workflow uses the official `actions/configure-pages`, `actions/upload-pages-artifact`, and `actions/deploy-pages` actions.
+A repository administrator must select this once in **Repository Settings → Pages → Build and deployment → Source → Deploy from a branch**, then choose `website` and `/(root)`, and save. This setting is repository configuration, not a file in the branch.
 
-## Design references
+GitHub does not run absent workflow files. The previous Actions-based publisher has been removed from this branch; branch-based publishing must be selected in Pages settings before future pushes to `website` will automatically publish.
 
-The site uses the information hierarchy and technical clarity of OpenRouter, the typographic restraint and developer focus of OpenCode, and the product-led storytelling of Tiiny AI as high-level inspiration. All site copy, diagrams, marks, layouts and styling are original to Ditch dGPU.
+## Design direction
+
+The site is OpenCode-led: a monochrome, monospace-first editorial system, bracketed navigation, terminal-native product framing, fine rules, flat surfaces and restrained hierarchy. Nothing-inspired details are used sparingly: a dot-matrix mark, small geometric motifs and one signal-red accent. No copied logos, screenshots, assets or proprietary fonts are used.
