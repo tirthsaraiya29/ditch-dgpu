@@ -14,7 +14,7 @@ The repository currently documents an early-stage architecture and design direct
 
 Do not add download buttons, compatibility promises, performance numbers, screenshots of a non-existent application, or claims of working features until they are supported by code, repeatable tests, and documented release evidence.
 
-The hero terminal, memory map and interface previews are expressly labelled conceptual. Hardware paths are design targets, not confirmed compatibility.
+The hero terminal, memory map, system architecture diagram, benchmark quality gates and interface previews are conceptual descriptions of the target system—not screenshots, live telemetry, benchmark results or implemented capabilities. Hardware paths are design targets, not confirmed compatibility.
 
 ## Publishing from a branch
 
@@ -26,4 +26,16 @@ GitHub does not run absent workflow files. The previous Actions-based publisher 
 
 ## Design direction
 
-The site is OpenCode-led: a monochrome, monospace-first editorial system, bracketed navigation, terminal-native product framing, fine rules, flat surfaces and restrained hierarchy. Nothing-inspired details are used sparingly: a dot-matrix mark, small geometric motifs and one signal-red accent. No copied logos, screenshots, assets or proprietary fonts are used.
+The site uses a product-led editorial system: expressive sans-serif display typography, readable body copy, precise monospace utility labels, generous spacing, fine rules and flat surfaces. OpenCode informs technical clarity and product framing; Nothing informs the restrained dot-matrix identity and use of negative space. A single signal-red accent carries emphasis. No copied logos, screenshots, assets or proprietary fonts are used.
+
+## Experience improvements
+
+- A layered system map explains the relationship between interaction surfaces, the agent control plane, the inference engine, project tools and execution backends.
+- A benchmark quality-gates section describes the inference, agent and visual-interaction measurements required before publishing performance claims.
+- Navigation exposes the architecture, workflow, hardware, interfaces, benchmarks and roadmap sections.
+- Responsive breakpoints cover wide desktop, compact desktop/tablet and mobile layouts; theme selection follows the operating-system preference until explicitly changed.
+- Motion is intentionally restrained and respects the reduced-motion preference.
+
+## Validation status
+
+Source-level checks include HTML tag/ID/anchor consistency, JavaScript syntax, CSS brace balance and palette checks. Real-browser visual inspection, assistive-technology review and Lighthouse/Core Web Vitals measurement remain outstanding.
