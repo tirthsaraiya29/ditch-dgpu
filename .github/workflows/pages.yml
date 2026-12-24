@@ -90,6 +90,10 @@ jobs:
                       value = "#" + "".join(ch * 2 for ch in value[1:])
                   if value not in approved_accents and not (value[1:3] == value[3:5] == value[5:7]):
                       raise SystemExit(f"Non-neutral color token {token} in {name}")
+              for channels in re.findall(r"rgba?\\(([^)]+)\\)", source):
+                  rgb = [float(part.strip()) for part in channels.split(",")[:3]]
+                  if len(rgb) == 3 and max(rgb) - min(rgb) > 3:
+                      raise SystemExit(f"Non-neutral RGB color {channels} in {name}")
           print(f"Static validation passed: {len(parser.ids)} IDs, {len(parser.local_refs)} local references.")
           PY
 
