@@ -1,0 +1,18 @@
+{
+  "name": "Ditch dGPU",
+  "short_name": "Ditch dGPU",
+  "description": "A local-first agent harness and custom inference engine designed for thin laptops.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#151b17",
+  "theme_color": "#151b17",
+  "icons": [
+    {
+      "src": "./assets/mark.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
