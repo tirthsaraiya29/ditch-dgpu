@@ -565,3 +565,18 @@ em{font-style:normal;color:var(--muted)}
  *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
  .has-motion .reveal,.has-motion .reveal.is-visible{opacity:1!important;transform:none!important}
 }
+
+/* Keep the two architecture foundations internally aligned and prevent copy from drifting outside its column. */
+.foundation{display:flex;flex-direction:column;min-width:0;}
+.foundation-summary,.feature-list,.foundation-bottom{min-width:0;}
+.feature-list{flex:1 1 auto;}
+.foundation-bottom{margin-top:30px;flex-wrap:wrap;}
+.foundation-bottom strong{overflow-wrap:anywhere;}
+.system-map,.system-map *{min-width:0;}
+.system-map{width:100%;box-sizing:border-box;}
+.system-module,.system-tool-layer,.system-backends{overflow-wrap:anywhere;}
+.system-map-head h3,.system-module h4,.system-module p,.system-surfaces>p,.system-tool-layer>p,.system-backends>p{max-width:100%;}
+@media(max-width:760px){
+  .foundation-bottom{margin-top:22px;}
+  .foundation-bottom strong{white-space:normal;}
+}
