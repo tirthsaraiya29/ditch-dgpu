@@ -769,3 +769,23 @@ h2 em { color: inherit; }
   .hero-copy > * { animation: none; }
   .system-map > path:nth-of-type(2) { animation: none; }
 }
+
+
+/* Final neutralization of legacy accent selectors */
+button:focus-visible, a:focus-visible, summary:focus-visible { outline-color: var(--ink); }
+.brand-dot, .section-kicker span:first-child, h2 em, .scope-symbol,
+.principle-rail span, .step-no, .status-pip-dark, .compute-number,
+.surface-status, .roadmap-no { color: var(--muted); }
+.scope-note { border-left-color: var(--line-strong); }
+.memory-segment.weights, .dot-weights { background: #444; }
+.memory-segment.cache, .dot-cache { background: #777; }
+.memory-segment.activations, .dot-activations { background: #aaa; }
+.memory-segment.scratch, .dot-scratch { background: #d0cec8; }
+.resource-checks > div > span, .loop-node span, .loop-center strong { color: var(--muted); }
+.prompt, .terminal-success { color: #e5e5e5; }
+.terminal-cursor { background: #e5e5e5; }
+.mobile-menu a:last-child { color: var(--ink); }
+:root[data-theme="dark"] .memory-segment.weights, :root[data-theme="dark"] .dot-weights { background: #eee; }
+:root[data-theme="dark"] .memory-segment.cache, :root[data-theme="dark"] .dot-cache { background: #aaa; }
+:root[data-theme="dark"] .memory-segment.activations, :root[data-theme="dark"] .dot-activations { background: #777; }
+:root[data-theme="dark"] .memory-segment.scratch, :root[data-theme="dark"] .dot-scratch { background: #555; }
