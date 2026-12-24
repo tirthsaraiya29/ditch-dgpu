@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#151a18">
+  <meta name="theme-color" content="#faf9f6">
   <meta name="color-scheme" content="light dark">
   <title>Ditch dGPU — Local-first agent systems for thin laptops</title>
   <meta name="description" content="Ditch dGPU is an early-stage project designing a local-first agent harness and custom inference engine around the constraints of thin laptops.">
@@ -77,9 +77,9 @@
       <div class="hero-grid-bg" aria-hidden="true"></div>
       <div class="hero-shell">
         <div class="hero-copy">
-          <div class="eyebrow eyebrow-light"><span class="eyebrow-dot"></span> LOCAL COMPUTE / EARLY DEVELOPMENT</div>
-          <h1>Built around<br>the laptop<br><em>you carry.</em></h1>
-          <p class="hero-lede">A local-first agent harness and custom inference engine, designed together for thin laptops—not workstation assumptions.</p>
+          <div class="eyebrow eyebrow-light"><span class="eyebrow-dot"></span> OPEN SOURCE / EARLY DEVELOPMENT</div>
+          <h1>Local AI.<br>Built for the<br><em>laptop you own.</em></h1>
+          <p class="hero-lede">An open-source agent harness and custom inference engine, designed around integrated graphics and CPU-first laptops.</p>
           <div class="hero-actions">
             <a class="button button-accent" href="#architecture">Explore the architecture <span aria-hidden="true">↓</span></a>
             <a class="button button-quiet" href="https://github.com/tirthsaraiya29/ditch-dgpu" target="_blank" rel="noopener noreferrer">View source <span aria-hidden="true">↗</span></a>
@@ -97,50 +97,50 @@
             <desc id="system-map-desc">A conceptual diagram connecting an agent runtime to a custom inference engine, then to intended Vulkan integrated graphics, CPU, and Snapdragon or ARM64 execution paths. Terminal, desktop, and mobile are planned interaction surfaces.</desc>
             <defs>
               <pattern id="dot-grid" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="1.2" cy="1.2" r="1" fill="#7b897e" opacity=".28"/></pattern>
-              <linearGradient id="beam" x1="0" x2="1"><stop stop-color="#c8f36b"/><stop offset="1" stop-color="#c8f36b" stop-opacity=".14"/></linearGradient>
+              <linearGradient id="beam" x1="0" x2="1"><stop stop-color="#d5d3cc"/><stop offset="1" stop-color="#d5d3cc" stop-opacity=".14"/></linearGradient>
             </defs>
             <rect x="1" y="1" width="678" height="528" rx="13" fill="url(#dot-grid)" opacity=".62"/>
-            <path d="M340 119V153M340 262V295" stroke="#c8f36b" stroke-width="1.6" stroke-dasharray="4 5"/>
-            <path d="M340 295H130V340M340 295V340M340 295H550V340" fill="none" stroke="#748276" stroke-width="1.3" stroke-dasharray="3 5"/>
+            <path d="M340 119V153M340 262V295" stroke="#d5d3cc" stroke-width="1.6" stroke-dasharray="4 5"/>
+            <path d="M340 295H130V340M340 295V340M340 295H550V340" fill="none" stroke="#777777" stroke-width="1.3" stroke-dasharray="3 5"/>
             <path d="M340 262V278" stroke="url(#beam)" stroke-width="2.4"/>
-            <circle cx="340" cy="295" r="4" fill="#c8f36b"/>
-            <rect x="172" y="24" width="336" height="94" rx="9" fill="#202923" stroke="#4b5a4e"/>
-            <rect x="190" y="42" width="34" height="34" rx="7" fill="#c8f36b"/>
+            <circle cx="340" cy="295" r="4" fill="#d5d3cc"/>
+            <rect x="172" y="24" width="336" height="94" rx="9" fill="#242424" stroke="#777777"/>
+            <rect x="190" y="42" width="34" height="34" rx="7" fill="#d5d3cc"/>
             <path d="M199 51h10c5 0 8 3 8 8s-3 8-8 8h-10" fill="none" stroke="#182017" stroke-width="2"/>
-            <text x="240" y="55" fill="#eaf1e9" font-size="12" font-family="Arial, sans-serif" letter-spacing="1.5">CONTROL PLANE</text>
+            <text x="240" y="55" fill="#f0f0f0" font-size="12" font-family="Arial, sans-serif" letter-spacing="1.5">CONTROL PLANE</text>
             <text x="240" y="78" fill="#fff" font-size="19" font-family="Arial, sans-serif" font-weight="700">Agent runtime</text>
-            <text x="190" y="101" fill="#9eaa9f" font-size="10" font-family="monospace">PLAN · CONTEXT · TOOLS · VERIFY</text>
+            <text x="190" y="101" fill="#aaaaaa" font-size="10" font-family="monospace">PLAN · CONTEXT · TOOLS · VERIFY</text>
 
-            <rect x="172" y="153" width="336" height="109" rx="9" fill="#202923" stroke="#c8f36b" stroke-opacity=".62"/>
-            <rect x="190" y="171" width="34" height="34" rx="7" fill="#29382b" stroke="#718a55"/>
-            <path d="M199 180h16v16h-16zM203 176v-4m8 4v-4m-8 28v-4m8 4v-4m-16-12h-4m4 8h-4m24-8h4m-4 8h4" stroke="#c8f36b" stroke-width="1.5" fill="none"/>
-            <text x="240" y="184" fill="#eaf1e9" font-size="12" font-family="Arial, sans-serif" letter-spacing="1.5">LOCAL MODEL RUNTIME</text>
+            <rect x="172" y="153" width="336" height="109" rx="9" fill="#242424" stroke="#d5d3cc" stroke-opacity=".62"/>
+            <rect x="190" y="171" width="34" height="34" rx="7" fill="#333333" stroke="#888888"/>
+            <path d="M199 180h16v16h-16zM203 176v-4m8 4v-4m-8 28v-4m8 4v-4m-16-12h-4m4 8h-4m24-8h4m-4 8h4" stroke="#d5d3cc" stroke-width="1.5" fill="none"/>
+            <text x="240" y="184" fill="#f0f0f0" font-size="12" font-family="Arial, sans-serif" letter-spacing="1.5">LOCAL MODEL RUNTIME</text>
             <text x="240" y="208" fill="#fff" font-size="19" font-family="Arial, sans-serif" font-weight="700">Inference engine</text>
-            <text x="190" y="242" fill="#9eaa9f" font-size="10" font-family="monospace">LOAD · EXECUTE · SCHEDULE · MANAGE MEMORY</text>
+            <text x="190" y="242" fill="#aaaaaa" font-size="10" font-family="monospace">LOAD · EXECUTE · SCHEDULE · MANAGE MEMORY</text>
 
             <g>
-              <rect x="24" y="340" width="212" height="111" rx="8" fill="#1a211c" stroke="#65735f"/>
-              <text x="42" y="365" fill="#c8f36b" font-size="10" font-family="monospace" letter-spacing="1.2">PATH 01</text>
-              <text x="42" y="391" fill="#f4f6ef" font-size="16" font-family="Arial, sans-serif" font-weight="700">Vulkan iGPU</text>
-              <text x="42" y="411" fill="#aeb9ad" font-size="11" font-family="Arial, sans-serif">Integrated graphics</text>
-              <text x="42" y="433" fill="#78877b" font-size="9" font-family="monospace">TARGET / DEVICE-DEPENDENT</text>
+              <rect x="24" y="340" width="212" height="111" rx="8" fill="#222222" stroke="#777777"/>
+              <text x="42" y="365" fill="#d5d3cc" font-size="10" font-family="monospace" letter-spacing="1.2">PATH 01</text>
+              <text x="42" y="391" fill="#f0f0f0" font-size="16" font-family="Arial, sans-serif" font-weight="700">Vulkan iGPU</text>
+              <text x="42" y="411" fill="#bcbcbc" font-size="11" font-family="Arial, sans-serif">Integrated graphics</text>
+              <text x="42" y="433" fill="#999999" font-size="9" font-family="monospace">TARGET / DEVICE-DEPENDENT</text>
             </g>
             <g>
-              <rect x="234" y="340" width="212" height="111" rx="8" fill="#1a211c" stroke="#65735f"/>
-              <text x="252" y="365" fill="#c8f36b" font-size="10" font-family="monospace" letter-spacing="1.2">PATH 02</text>
-              <text x="252" y="391" fill="#f4f6ef" font-size="16" font-family="Arial, sans-serif" font-weight="700">CPU execution</text>
-              <text x="252" y="411" fill="#aeb9ad" font-size="11" font-family="Arial, sans-serif">First-class backend</text>
-              <text x="252" y="433" fill="#78877b" font-size="9" font-family="monospace">TARGET / IN DEVELOPMENT</text>
+              <rect x="234" y="340" width="212" height="111" rx="8" fill="#222222" stroke="#777777"/>
+              <text x="252" y="365" fill="#d5d3cc" font-size="10" font-family="monospace" letter-spacing="1.2">PATH 02</text>
+              <text x="252" y="391" fill="#f0f0f0" font-size="16" font-family="Arial, sans-serif" font-weight="700">CPU execution</text>
+              <text x="252" y="411" fill="#bcbcbc" font-size="11" font-family="Arial, sans-serif">First-class backend</text>
+              <text x="252" y="433" fill="#999999" font-size="9" font-family="monospace">TARGET / IN DEVELOPMENT</text>
             </g>
             <g>
-              <rect x="444" y="340" width="212" height="111" rx="8" fill="#1a211c" stroke="#65735f"/>
-              <text x="462" y="365" fill="#c8f36b" font-size="10" font-family="monospace" letter-spacing="1.2">PATH 03</text>
-              <text x="462" y="391" fill="#f4f6ef" font-size="16" font-family="Arial, sans-serif" font-weight="700">ARM64 / Snapdragon</text>
-              <text x="462" y="411" fill="#aeb9ad" font-size="11" font-family="Arial, sans-serif">Platform-aware path</text>
-              <text x="462" y="433" fill="#78877b" font-size="9" font-family="monospace">TARGET / NOT VALIDATED</text>
+              <rect x="444" y="340" width="212" height="111" rx="8" fill="#222222" stroke="#777777"/>
+              <text x="462" y="365" fill="#d5d3cc" font-size="10" font-family="monospace" letter-spacing="1.2">PATH 03</text>
+              <text x="462" y="391" fill="#f0f0f0" font-size="16" font-family="Arial, sans-serif" font-weight="700">ARM64 / Snapdragon</text>
+              <text x="462" y="411" fill="#bcbcbc" font-size="11" font-family="Arial, sans-serif">Platform-aware path</text>
+              <text x="462" y="433" fill="#999999" font-size="9" font-family="monospace">TARGET / NOT VALIDATED</text>
             </g>
-            <path d="M130 451v20h420v-20" fill="none" stroke="#65735f" stroke-width="1" stroke-dasharray="3 5"/>
-            <rect x="170" y="471" width="340" height="36" rx="5" fill="#252f27" stroke="#53644e"/>
+            <path d="M130 451v20h420v-20" fill="none" stroke="#777777" stroke-width="1" stroke-dasharray="3 5"/>
+            <rect x="170" y="471" width="340" height="36" rx="5" fill="#252f27" stroke="#777777"/>
             <text x="340" y="494" text-anchor="middle" fill="#c6d1c4" font-size="10" font-family="monospace" letter-spacing="1.4">TUI  /  DESKTOP  /  MOBILE — PLANNED</text>
           </svg>
           <div class="diagram-caption"><span class="caption-mark"></span> Conceptual architecture · not a running application preview</div>
@@ -149,7 +149,7 @@
       <div class="hero-bottomline">
         <span>ENGINEERED FOR CONSTRAINTS</span>
         <span>LOCAL-FIRST BY DESIGN</span>
-        <span>DISCRETE GPUs OUT OF SCOPE</span>
+        <span>INTEGRATED GRAPHICS FIRST</span>
       </div>
     </section>
 
@@ -187,7 +187,7 @@
         <article class="foundation foundation-primary">
           <div class="foundation-top"><span class="foundation-index">01 / CONTROL PLANE</span><span class="status-label status-planned">Architecture defined</span></div>
           <div class="foundation-icon" aria-hidden="true">
-            <svg viewBox="0 0 48 48" fill="none"><path d="M8 10h32v23H8zM14 17h11m-11 6h20m-20 6h14M18 39h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="m32 14 3 3-3 3" stroke="#c5f06b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <svg viewBox="0 0 48 48" fill="none"><path d="M8 10h32v23H8zM14 17h11m-11 6h20m-20 6h14M18 39h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="m32 14 3 3-3 3" stroke="#d5d3cc" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </div>
           <h3>Agent runtime</h3>
           <p class="foundation-summary">A controlled engineering loop from request to verified result.</p>
@@ -203,7 +203,7 @@
         <article class="foundation foundation-secondary">
           <div class="foundation-top"><span class="foundation-index">02 / COMPUTE PLANE</span><span class="status-label status-planned">Architecture defined</span></div>
           <div class="foundation-icon" aria-hidden="true">
-            <svg viewBox="0 0 48 48" fill="none"><rect x="12" y="12" width="24" height="24" rx="3" stroke="currentColor" stroke-width="1.8"/><path d="M18 18h12v12H18zM18 6v6m6-6v6m6-6v6M18 36v6m6-6v6m6-6v6M6 18h6m-6 6h6m-6 6h6m24-12h6m-6 6h6m-6 6h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="m21 24 3-3 3 3-3 3-3-3Z" fill="#c5f06b"/></svg>
+            <svg viewBox="0 0 48 48" fill="none"><rect x="12" y="12" width="24" height="24" rx="3" stroke="currentColor" stroke-width="1.8"/><path d="M18 18h12v12H18zM18 6v6m6-6v6m6-6v6M18 36v6m6-6v6m6-6v6M6 18h6m-6 6h6m-6 6h6m24-12h6m-6 6h6m-6 6h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="m21 24 3-3 3 3-3 3-3-3Z" fill="#d5d3cc"/></svg>
           </div>
           <h3>Custom inference engine</h3>
           <p class="foundation-summary">A native model runtime shaped around the resources thin laptops actually have.</p>
@@ -365,7 +365,7 @@
             <div class="loop-node node-interpret"><span>02</span><b>Interpret</b></div>
             <div class="loop-node node-act"><span>03</span><b>Act</b></div>
             <div class="loop-node node-verify"><span>04</span><b>Verify</b></div>
-            <svg viewBox="0 0 420 300" aria-hidden="true"><path d="M210 25C315 25 390 92 390 150s-75 125-180 125S30 208 30 150 105 25 210 25Z" fill="none" stroke="#5d6b5f" stroke-dasharray="4 7"/><path d="M374 99l16 51-51-8" fill="none" stroke="#c8f36b" stroke-width="2"/><circle cx="210" cy="25" r="3" fill="#c8f36b"/><circle cx="390" cy="150" r="3" fill="#c8f36b"/><circle cx="210" cy="275" r="3" fill="#c8f36b"/><circle cx="30" cy="150" r="3" fill="#c8f36b"/></svg>
+            <svg viewBox="0 0 420 300" aria-hidden="true"><path d="M210 25C315 25 390 92 390 150s-75 125-180 125S30 208 30 150 105 25 210 25Z" fill="none" stroke="#5d6b5f" stroke-dasharray="4 7"/><path d="M374 99l16 51-51-8" fill="none" stroke="#d5d3cc" stroke-width="2"/><circle cx="210" cy="25" r="3" fill="#d5d3cc"/><circle cx="390" cy="150" r="3" fill="#d5d3cc"/><circle cx="210" cy="275" r="3" fill="#d5d3cc"/><circle cx="30" cy="150" r="3" fill="#d5d3cc"/></svg>
             <div class="loop-center"><span>STATE</span><strong>CHECK</strong></div>
           </div>
         </div>
