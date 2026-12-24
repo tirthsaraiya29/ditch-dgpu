@@ -199,6 +199,7 @@ em{font-style:normal;color:var(--muted)}
 .compute-caveat p{font-size:13px;line-height:1.7}
 .compute-caveat strong{color:var(--ink)}
 .resource-section{display:grid;grid-template-columns:.8fr 1.2fr;gap:clamp(38px,8vw,110px);align-items:center;background:var(--canvas)}
+.resource-section>*{width:100%;margin-left:0;margin-right:0}
 .resource-copy{display:block}
 .resource-copy h2{max-width:8ch}
 .resource-copy p{max-width:43ch;margin-top:20px;font-size:15px;line-height:1.85}
