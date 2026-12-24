@@ -1,346 +1,472 @@
 # ditch-dgpu
 
-**A local-first inference engine and autonomous software-engineering harness, built for systems without a discrete GPU.**
+**A local-first autonomous engineering environment with its own custom inference engine, designed specifically for thin laptops.**
 
-ditch-dgpu brings two ideas together:
+ditch-dgpu is intended to bring model execution, agent orchestration, software development, and visual computer interaction into one cohesive system. It is not designed to be a general-purpose GPU workstation stack. Its focus is making capable local agents practical on portable machines that rely on integrated graphics or the CPU.
 
-- **A hardware-aware local inference runtime** built around llama.cpp/ggml, optimized first for Intel hybrid CPUs and integrated Intel Arc graphics.
-- **Keel**, a deterministic coding harness that uses replaceable models to plan, implement, test, review, repair, and commit software through controlled engineering workflows.
+The project combines two tightly integrated foundations:
 
-The long-term goal is a system where the inference engine supplies capable local model execution and Keel turns that capability into a disciplined software-building process. The harness—not the model—owns execution, permissions, state, validation, and the development lifecycle.
+- **An autonomous agent harness** that plans work, manages context, operates tools, edits projects, validates results, and coordinates long-running tasks.
+- **A purpose-built inference engine** developed and tuned for the supported thin-laptop hardware classes, rather than depending on a separately installed inference server.
+
+The goal is a complete environment with terminal, desktop, and mobile interaction surfaces, backed by one consistent agent runtime and a custom local model execution stack.
 
 > [!WARNING]
-> **EARLY DESIGN / SCAFFOLDING**
+> **DESIGN AND EARLY DEVELOPMENT**
 >
-> This repository is currently a design and integration project, not a finished inference engine or autonomous coding product. The existing ditch-dgpu repository contains the inference-engine blueprint. The archived Keel repository contains an alpha vision and Rust workspace scaffolding whose crate entry points are largely placeholders. The combined architecture below describes the intended direction; it must not be read as a list of already implemented features.
+> This repository is currently an architectural and implementation project. The architecture, interfaces, and roadmap below describe the intended system; they are not a claim that every listed capability is already implemented, stable, or supported. Hardware support, model compatibility, visual interaction, and performance must be verified through working builds and reproducible tests before being described as complete.
 
-## Project direction
+## Design goals
 
-Most local inference projects focus on running a model. Most coding agents focus on orchestrating tools around a model. ditch-dgpu aims to connect both sides while keeping the system inspectable, resource-aware, and useful on ordinary integrated-graphics hardware.
+1. **Thin-laptop-first:** optimize for portable systems without discrete graphics. Avoid assumptions about desktop-class cooling, power budgets, memory capacity, or dedicated VRAM.
+2. **One integrated system:** the agent harness and inference engine are developed together, with a defined internal interface and shared resource accounting.
+3. **Local-first operation:** run models on the device whenever practical. Remote model providers may be optional adapters, but they must not be required for the core local workflow.
+4. **Multiple interaction surfaces:** provide a terminal interface, a full desktop interface, and a mobile companion experience without creating separate agent implementations.
+5. **Visual and tool-based agency:** support structured tools as well as visual interaction with browser and desktop interfaces, with explicit verification of actions and outcomes.
+6. **Controlled autonomy:** the model proposes; the harness owns permissions, execution, state, retries, validation, and completion decisions.
+7. **Measured engineering:** correctness, resource use, compatibility, and performance are demonstrated through repeatable benchmarks and tests.
 
-The project is organized around three principles:
+## Hardware scope
 
-1. **Local execution first.** Make CPU + integrated GPU inference practical without requiring a discrete GPU. Remote or OpenAI-compatible providers may be supported as optional model adapters, not as a requirement for the core workflow.
-2. **Deterministic engineering control.** Models propose plans and changes; a deterministic orchestration layer controls tools, permissions, state transitions, validation, retries, and commits.
-3. **Evidence over claims.** Correctness, compatibility, performance, and safety must be demonstrated through reproducible tests and benchmarks. Planned capabilities are labelled as planned until implemented.
+The project deliberately targets a narrow class of portable hardware.
 
-## Target platform
-
-The initial hardware target is the **ASUS ExpertBook P5 G2**:
-
-| Component | Initial target |
+| Hardware class | Intended execution path |
 |---|---|
-| CPU | Intel Core Ultra 7 356H hybrid processor |
-| GPU | Integrated Intel Arc Xe graphics |
-| Memory | 32 GB shared LPDDR5X system memory |
-| OS | Fedora Linux (targeting Fedora 45) |
-| Inference foundation | llama.cpp + ggml |
-| Inference implementation | C++20/23 |
-| Orchestration implementation | Rust |
-| Build systems | CMake + Ninja; Cargo |
+| Thin laptops with integrated GPUs exposing Vulkan | Vulkan-based GPU acceleration, with CPU fallback |
+| Snapdragon-based laptops | ARM64 and Qualcomm-platform-aware execution, using supported graphics or compute facilities |
+| CPU-only thin laptops | Optimized CPU inference with runtime feature detection and power-aware scheduling |
 
-This is an Intel-first optimization target, not a claim of broad hardware support. Capability detection and a reliable CPU fallback are required. Other CPU vendors, GPUs, and operating systems can be considered after the initial platform is stable.
+**Discrete GPUs are outside the intended product scope.** The project is not trying to scale up to large workstation GPUs. It is intended to make the best practical use of the hardware already inside a thin laptop.
 
-## Combined architecture
+### Hardware principles
 
-The system is intended to have a clear boundary between model execution and engineering orchestration.
+- Detect CPU architecture, instruction-set support, core topology, memory capacity, and available graphics/compute capabilities at runtime.
+- Treat integrated graphics as a shared-memory resource, not as a discrete card with a large independent VRAM pool.
+- Keep a fully functional CPU path for machines without a usable GPU backend.
+- Use ARM64-specific optimizations where available on Snapdragon systems.
+- Avoid assuming that a Snapdragon NPU, GPU feature, driver extension, or vendor SDK is present; probe capabilities and select only validated paths.
+- Respect thermal limits, battery state, memory pressure, and sustained power constraints.
+- Keep GPU initialization optional so a driver or graphics failure does not prevent CPU inference.
+
+## System architecture
+
+The product is organized into four major layers:
 
 ```text
                          ditch-dgpu
                               |
-             +----------------+----------------+
-             |                                 |
-             v                                 v
-      Inference Runtime                  Keel Harness
-       C++ / llama.cpp                    Rust workspace
-             |                                 |
-     +-------+--------+                +-------+--------+
-     |                |                |                |
-     v                v                v                v
-  CPU backend    Intel Arc backend  Orchestrator    Policy / State
-  P/E scheduling Level Zero         and task graph  machine
-     |                |                |                |
-     +-------+--------+                +-------+--------+
-             |                                 |
-             v                                 v
-       GGUF model runtime                Context / memory
-       KV cache / kernels                Tool execution
-             |                           Project workspace
-             +---------------+           Git integration
-                             |                |
-                             +-------+--------+
-                                     |
-                                     v
-                         Validated engineering loop
-                  Plan -> Implement -> Test -> Review
-                       -> Repair -> Verify -> Commit
+          +-------------------+-------------------+
+          |                   |                   |
+          v                   v                   v
+     Agent Runtime       Inference Engine    Interaction Surfaces
+       Rust core           Native core        TUI / Desktop / Mobile
+          |                   |                   |
+   +------+-------+     +-----+------+      +-----+------+
+   |              |     |            |      |            |
+   v              v     v            v      v            v
+ Planner       Context  CPU       Vulkan   Terminal    GUI / Mobile
+ Scheduler     Memory   Backend   Backend  Interface   Clients
+   |              |     |            |
+   +------+-------+     +-----+------+
+          |                   |
+          v                   v
+   Tool / Project Layer <-> Model Runtime
+          |
+   +------+------+----------------+
+   |             |                |
+   v             v                v
+ Browser      Desktop          Files / Shell /
+ Interaction  Interaction      Git / Project Tools
+   |             |                |
+   +-------------+----------------+
+                 |
+                 v
+       Independent Verification
+      Tests / Visual Assertions /
+       State Checks / Audit Trail
 ```
 
-The diagram is the intended architecture, not a description of a completed integration.
+This is the target architecture. Interfaces and components will be refined as implementation progresses.
 
-### 1. Inference runtime
+## 1. Agent harness
 
-The inference layer is responsible for loading models, executing graphs, managing memory, and exposing a stable interface to the orchestration layer.
+The agent harness is the control plane of the system. It is responsible for turning a user request into a traceable workflow, coordinating model calls and tools, and determining whether the requested result has actually been achieved.
 
-#### CPU execution
+### Engineering workflow
 
-The CPU path will be tuned for Intel's hybrid topology:
+The intended development loop is:
 
-- Detect P-core/E-core topology at runtime instead of assuming fixed core counts.
-- Profile decode placement and thread counts against memory-bandwidth saturation.
-- Use available x86 features such as AVX2, FMA, F16C, BMI2, and AVX-VNNI behind runtime feature checks.
-- Investigate cache-line-aware repacking for hot quantized matrix-vector operations.
-- Preserve CPU execution when GPU initialization or an optional instruction set is unavailable.
+1. **Understand:** inspect the request, repository, environment, and constraints.
+2. **Plan:** produce an actionable architecture and implementation plan.
+3. **Decompose:** split the work into small, reviewable tasks with dependencies and completion criteria.
+4. **Implement:** apply changes through scoped tools and controlled file operations.
+5. **Test:** create and run relevant unit, integration, and end-to-end tests.
+6. **Review:** inspect diffs, interfaces, regressions, security implications, and test coverage independently.
+7. **Repair:** diagnose failures and perform bounded correction attempts.
+8. **Verify:** confirm behavior through executable tests, state checks, and visual assertions where relevant.
+9. **Checkpoint:** preserve progress and create traceable commits at validated milestones.
+10. **Report:** summarize what changed, what passed, what failed, and what remains incomplete.
 
-#### Intel Arc GPU execution
+The harness must distinguish between a model claiming that an action succeeded and evidence that the action succeeded.
 
-The GPU path is planned as a staged adoption of Intel Level Zero:
+### Model routing and orchestration
 
-1. **SYCL + Level Zero baseline:** Start with the maintained llama.cpp SYCL backend and establish correctness and performance baselines.
-2. **Direct Level Zero hot paths:** Move selected dispatch paths to direct Level Zero operations only where profiling demonstrates meaningful overhead. Evaluate AOT compilation and XMX/DPAS kernels for suitable workloads.
-3. **Optional standalone ggml backend:** Consider a lean dedicated Level Zero backend only after kernel coverage, memory behavior, and measured benefits justify the maintenance cost.
+The harness should support multiple model configurations and roles without coupling workflow logic to one model family.
 
-Vulkan is not the intended long-term compute path. Removing an existing backend must wait until a working replacement and compatibility review are complete.
+Planned capabilities:
 
-#### Shared memory and allocation policy
+- Model/provider adapters behind a stable request interface.
+- Per-task model selection and configurable routing.
+- Separate planning, implementation, review, and verification roles.
+- Context assembly based on the current task and project state.
+- Request budgets, cancellation, deadlines, and retry limits.
+- Structured tool-call validation and response normalization.
+- Streaming output and resumable long-running tasks.
+- Persistent task state, checkpoints, and recovery after interruption.
+- Local model selection based on available memory, compute capability, and latency.
 
-The CPU and integrated GPU share physical system memory. The runtime should account for that topology rather than treating the iGPU as a discrete PCIe device.
+The built-in inference engine is intended to be the primary local execution path. External providers may be integrated as optional adapters, but the harness must retain the same permission and validation boundaries regardless of provider.
 
-Areas to investigate:
+### Tool execution and permissions
 
-- Memory-mapped GGUF weights and measured page-advice policies.
-- Level Zero host/shared allocations and Unified Shared Memory (USM), where supported and beneficial.
-- Avoiding redundant host-to-device copies and duplicate weight residency.
-- Explicit budgets for model weights, KV cache, activations, scratch buffers, and the operating-system session.
-- Safe allocation ceilings and graceful fallback under memory pressure or driver limitations.
+Model output is untrusted input. A generated tool call must never become executable merely because a model requested it.
 
-The engine must never assume all installed RAM is safely available to the GPU. System-wide changes to GPU memory limits, memory locking, CPU governors, or boot parameters must be opt-in, documented, and reversible.
+The harness should enforce:
 
-### 2. Keel orchestration layer
+- Explicit tool schemas and argument validation.
+- Per-tool permissions and project-scoped access.
+- Working-directory and filesystem boundaries.
+- Command allowlists or approval policies where appropriate.
+- Timeouts, output limits, cancellation, and process supervision.
+- Approval for destructive, privileged, or externally visible actions.
+- Audit records for tool requests, decisions, execution, and results.
+- Postcondition checks and bounded retries.
+- Safe handling of secrets, credentials, and environment variables.
 
-Keel is the model-agnostic software-engineering harness being brought into this repository. Its central design rule is:
+The permission system, sandboxing model, and platform-specific isolation mechanisms remain implementation work.
 
-**The harness owns the process. The models provide the intelligence.**
+## 2. Custom inference engine
 
-A user should be able to describe a software goal and have Keel coordinate a controlled engineering workflow:
+ditch-dgpu will contain its own native inference engine. The intent is to control the execution path, memory policy, model loading, scheduling, and hardware-specific optimization as one integrated system.
 
-1. Analyze the goal and clarify constraints.
-2. Produce a detailed engineering plan and architecture.
-3. Break the work into reviewable phases.
-4. Create or modify the project structure.
-5. Implement each phase using a selected model.
-6. Generate tests alongside implementation.
-7. Have an independent reviewer inspect the tests and changes.
-8. Lock finalized tests against model modification.
-9. Execute validation independently.
-10. Diagnose failures and attempt bounded repairs.
-11. Escalate to another configured model when appropriate.
-12. Perform visual validation when the task requires it.
-13. Commit successfully completed phases.
-14. Continue until the defined completion criteria are met.
+The engine should prioritize the model architectures and quantization formats that provide the best practical local-agent experience within thin-laptop resource limits. Broad compatibility is useful, but not at the cost of an unmaintainable runtime or an unusable resource footprint.
 
-These are design goals from Keel's original vision. They are not yet implemented end-to-end.
+### Runtime responsibilities
 
-#### Deterministic control and model adapters
+- Model file loading, validation, and metadata inspection.
+- Tokenization and detokenization.
+- Transformer graph construction and execution.
+- Quantized tensor storage and compute kernels.
+- Attention and KV-cache management.
+- Sampling, constrained output, and streaming generation.
+- Batching and scheduling for interactive agent workloads.
+- Memory budgeting and allocation recovery.
+- CPU and GPU backend selection.
+- A stable internal API for the agent harness.
 
-Models are replaceable workers, not trusted controllers. The orchestration layer is intended to own:
+### Hardware backends
 
-- Workflow state, task dependencies, checkpoints, and cancellation.
-- Model selection, routing, request limits, and context assembly.
-- Tool discovery, schemas, permissions, and execution boundaries.
-- Project and file access restrictions.
-- Test immutability and independent validation.
-- Retry budgets, escalation rules, and failure reporting.
-- Git diff review, commit boundaries, and audit history.
+#### Vulkan-capable integrated graphics
 
-The local ditch-dgpu runtime is intended to become a first-class model provider for Keel. Other compatible local runtimes and optional remote OpenAI-compatible endpoints may be added through adapters. Provider choice must not change the harness's permission or validation rules.
+The Vulkan backend is intended for supported integrated GPUs in thin laptops.
 
-#### Tool execution and safety
+Areas of work include:
 
-A model-generated instruction is not authorization to execute it. Before a tool runs, the harness should validate its schema, permission, scope, preconditions, and resource limits. Destructive or externally visible actions should require explicit policy approval. Execution results should be checked against postconditions, with bounded retries and rollback where safe.
+- Device and driver capability discovery.
+- Compute pipeline compilation and caching.
+- Efficient buffer allocation and shared-memory behavior where available.
+- Quantized matrix multiplication and attention kernels.
+- Transfer minimization and CPU/GPU workload placement.
+- Graceful fallback when a required extension or kernel is unavailable.
 
-The exact permission model, sandboxing strategy, and platform-specific isolation mechanisms remain implementation work.
+Vulkan support must be established per device and driver. A device exposing Vulkan does not automatically imply that every required feature or model operation is accelerated.
 
-### 3. Context and project memory
+#### Snapdragon and ARM64 systems
 
-The context layer is intended to provide relevant project information without blindly sending entire repositories to every model.
+Snapdragon laptops require a hardware-aware ARM64 execution path.
 
 Planned areas include:
 
-- Project-aware context selection and bounded prompt assembly.
-- File and symbol discovery.
-- Conversation and task state persistence.
-- Context-window and KV-cache budgeting.
-- Reusable summaries tied to repository revisions.
-- Explicit separation between trusted project instructions, untrusted repository content, and model output.
+- ARM64 CPU kernels and runtime feature detection.
+- Cache-aware and bandwidth-conscious memory access.
+- Integration with supported Qualcomm graphics/compute facilities where they are available and justified.
+- Vulkan execution on supported Adreno configurations.
+- Optional evaluation of dedicated accelerator paths only after public interfaces, driver availability, and measurable benefits are established.
 
-Context selection must be inspectable and must not silently turn repository content into executable instructions.
+No particular accelerator is assumed to exist across every Snapdragon generation or device.
 
-## Model and runtime priorities
+#### CPU-only systems
 
-The initial model focus is modern dense transformer and Mixture-of-Experts (MoE) families, subject to upstream llama.cpp support and actual model-format compatibility.
+CPU inference is a first-class backend, not merely an emergency fallback.
+
+The runtime should:
+
+- Detect available SIMD and matrix instructions at runtime.
+- Use architecture-specific kernels behind safe feature checks.
+- Tune thread placement for hybrid and heterogeneous CPU topologies.
+- Avoid oversubscription and unnecessary memory copies.
+- Account for memory bandwidth as well as compute throughput.
+- Adapt thread counts and workload scheduling to thermal and power conditions.
+
+### Model architecture and quantization priorities
+
+The initial focus is on modern dense transformer and Mixture-of-Experts (MoE) models, subject to the engine's actual implementation and model-format support.
 
 Architectural capabilities to evaluate include:
 
-- GQA, RoPE, SwiGLU, and RMSNorm.
-- Sliding-window attention and Flash Attention where supported.
-- Top-K MoE routing, shared experts, and expert-cache policies.
-- DeepSeek-style Multi-Head Latent Attention (MLA), where supported.
-- Modern BPE and SentencePiece tokenization paths.
+- Grouped-Query Attention (GQA).
+- Rotary Position Embeddings (RoPE).
+- SwiGLU and RMSNorm.
+- Sliding-window and other attention variants.
+- Flash-style attention kernels where supported by the target backend.
+- Top-K MoE routing, shared experts, and expert residency policies.
+- Latent-attention architectures where supported by model metadata and kernels.
 
-Candidate quantization formats include IQ2/IQ3/IQ4 families, Q4_K/Q5_K/Q6_K, Q8_0, FP16/BF16, and FP8 KV-cache formats where supported by the runtime and kernels. The final set will be decided by compatibility, correctness, and measurement.
+Candidate weight formats include low-bit integer and importance-aware quantizations, alongside higher-precision formats for compatibility and quality comparisons. KV-cache quantization should be evaluated independently from weight quantization.
 
-## Runtime optimization roadmap
+The supported model list must be based on tested model files and verified outputs—not architecture names alone.
 
-The inference engine will investigate the following incrementally:
+### Memory and resource management
 
-- **Static execution structures:** Reuse graph and activation allocations across decode steps when runtime semantics permit.
-- **Fused operators:** Explore normalization + quantization, QKV projection + RoPE + KV writes, SwiGLU, and residual + normalization fusion.
-- **Paged KV cache:** Reduce fragmentation and improve long-context allocation; evaluate quantized KV formats and MLA latent caching.
-- **Speculative decoding:** Preserve compatible upstream NextN/MTP support and evaluate draft methods such as DFlash when model support is available.
-- **MoE expert caching:** Keep frequently used/shared experts resident where beneficial while accounting for memory pressure and routing misses.
-- **Hybrid scheduling:** Assign work according to measured kernel performance, transfer costs, memory pressure, and device capabilities.
+Thin laptops impose strict limits on memory bandwidth, shared system memory, thermal headroom, and sustained power.
 
-No optimization should be enabled merely because its theoretical speedup looks attractive. Each requires correctness validation and repeatable comparison with a baseline.
+The engine should:
 
-## Rust workspace and planned component boundaries
+- Maintain explicit budgets for weights, KV cache, activations, scratch buffers, and the operating system.
+- Avoid duplicating model weights across host and integrated-GPU allocations.
+- Use memory mapping and paging strategies only when measurement shows a benefit.
+- Reuse graph and activation allocations where execution semantics permit.
+- Support context-size limits and predictable memory estimation before loading.
+- Handle allocation failure without corrupting model or agent state.
+- Adapt execution to battery, thermal, and memory-pressure conditions.
 
-Keel's archived workspace defines these crate boundaries:
+No component should assume all installed RAM is available to the model.
 
-| Crate | Intended responsibility |
-|---|---|
-| `keel-core` | Orchestration, workflow state, policy, and events |
-| `keel-models` | Model-provider abstractions and adapters |
-| `keel-context` | Context assembly, memory, and KV/context budgeting |
-| `keel-tools` | Tool definitions, permissions, and execution |
-| `keel-project` | Project discovery, workspace operations, and file management |
-| `keel-git` | Git status, diff review, and commit operations |
-| `keel-platform` | Platform-specific capabilities and process integration |
-| `keel-gui` | Desktop user interface |
-| `keel-cli` | Command-line interface |
+## 3. Visual computer interaction
 
-The archived Keel repository currently contains workspace manifests and minimal crate entry points. These names document the starting structure and intended separation; they do not imply that the components are complete.
+The system is intended to interact with interfaces that do not expose a suitable structured API. This includes browser workflows and selected desktop tasks.
 
-## Proposed combined repository layout
+The visual interaction subsystem should be a first-class tool family within the agent harness, not a disconnected macro recorder.
 
-The exact layout will follow the code that is actually migrated and validated. A possible separation is:
+### Core capabilities
+
+- Capture and interpret the current visible interface.
+- Identify controls and relevant regions using visual grounding.
+- Navigate between pages and application states.
+- Perform mouse, pointer, keyboard, and text-entry actions.
+- Support high-level tasks as well as precise low-level actions.
+- Extract structured information from visible content.
+- Wait for transitions and detect whether an action changed the expected state.
+- Validate outcomes using visual assertions and application-specific checks.
+- Preserve action traces and relevant evidence for debugging.
+
+### Reliability model
+
+Visual interaction is probabilistic at the perception layer, so execution must be guarded by deterministic checks wherever possible.
+
+The intended action cycle is:
+
+```text
+Observe -> Interpret -> Plan -> Act -> Wait -> Observe
+    ^                                      |
+    +----------- Verify / Recover <--------+
+```
+
+The system should avoid blindly replaying coordinates after layout changes. It should re-observe the interface, confirm the target, apply bounded actions, and verify the resulting state. Sensitive actions—such as submitting forms, deleting data, purchasing items, or changing account settings—must follow explicit approval policies.
+
+Browser and desktop interaction will have different adapters and permission scopes, even if they share a common visual-action model.
+
+## 4. User interfaces and device support
+
+The same agent session and task state should be accessible through multiple interaction surfaces.
+
+### Terminal interface
+
+The terminal interface is intended for developers who prefer keyboard-driven workflows.
+
+Planned features:
+
+- Live task and agent status.
+- Streaming model output and tool activity.
+- Diff and patch inspection.
+- Approval prompts and permission visibility.
+- Task selection, cancellation, and resume.
+- Logs, diagnostics, and resource usage.
+- Keyboard-first navigation and accessible terminal rendering.
+
+### Desktop interface
+
+The desktop interface should provide a complete visual workspace for project-level work.
+
+Planned features:
+
+- Project and workspace management.
+- Conversation and task history.
+- Live execution timeline.
+- File tree, editor integration, and diff review.
+- Model and runtime configuration.
+- Tool permissions and approval controls.
+- Visual interaction preview and verification evidence.
+- Resource monitoring for CPU, memory, GPU, thermals, and battery.
+- Logs, checkpoints, and recovery controls.
+
+### Mobile companion
+
+The mobile experience is intended to complement the laptop-hosted runtime, not duplicate the full inference stack on every phone.
+
+Planned features:
+
+- Pair securely with a laptop.
+- Start, inspect, pause, and resume tasks.
+- Review plans, diffs, approvals, and validation results.
+- Receive task-completion and failure notifications.
+- Approve or deny gated operations.
+- Send follow-up instructions to an active session.
+- View selected logs and execution status.
+
+Remote access must be authenticated and encrypted. Pairing, session authorization, and revocation are required before remote control is enabled.
+
+## Proposed repository organization
+
+The repository structure will follow actual implementation boundaries. A possible layout is:
 
 ```text
 ditch-dgpu/
-├── inference/                 # C++ inference engine and llama.cpp/ggml integration
+├── agent/
+│   ├── core/
+│   ├── orchestration/
+│   ├── context/
+│   ├── models/
+│   ├── tools/
+│   ├── permissions/
+│   ├── verification/
+│   └── persistence/
+├── inference/
+│   ├── core/
+│   ├── model-loader/
+│   ├── tokenizer/
+│   ├── graph/
+│   ├── kernels/
 │   ├── backends/
 │   │   ├── cpu/
-│   │   └── level-zero/
-│   ├── core/
-│   ├── models/
-│   └── tools/
-├── keel/                      # Rust orchestration workspace
-│   └── crates/
-│       ├── keel-core/
-│       ├── keel-models/
-│       ├── keel-context/
-│       ├── keel-tools/
-│       ├── keel-project/
-│       ├── keel-git/
-│       ├── keel-platform/
-│       ├── keel-gui/
-│       └── keel-cli/
+│   │   ├── vulkan/
+│   │   └── arm64/
+│   ├── memory/
+│   └── sampling/
+├── interaction/
+│   ├── browser/
+│   ├── desktop/
+│   ├── vision/
+│   └── verification/
+├── interfaces/
+│   ├── tui/
+│   ├── desktop/
+│   └── mobile/
 ├── docs/
 ├── tests/
 ├── benchmarks/
-├── CMakeLists.txt
-├── Cargo.toml
 └── README.md
 ```
 
-This is a proposed logical layout, not a claim that these directories already exist. Upstream llama.cpp/ggml structure should be retained where it reduces maintenance cost.
+This is a proposed logical layout, not a claim that these directories already exist. The implementation may use different names or boundaries where that produces a simpler and more maintainable system.
 
-## Integration roadmap
+## Implementation roadmap
 
-| Phase | Scope | Exit criteria |
+| Phase | Focus | Exit criteria |
 |---|---|---|
-| 1. Consolidation | Review Keel's workspace, preserve its design, establish the combined repository structure | Clear ownership boundaries; no false feature-completion claims |
-| 2. Inference baseline | Pin upstream llama.cpp, build on the target Fedora system, record CPU and SYCL/Level Zero baselines | Reproducible build, model loading, and benchmark baseline |
-| 3. Keel foundation | Implement workflow state, model-provider interface, project context, and CLI | A minimal end-to-end task can be planned and persisted |
-| 4. Local model integration | Connect Keel to the ditch-dgpu inference runtime through a stable provider interface | Keel can submit requests to a local model and handle bounded responses |
-| 5. Safe tool loop | Implement scoped tools, permission checks, independent tests, review, and bounded repair | A small project change can be validated and committed under policy |
-| 6. Hardware optimization | Improve CPU scheduling, Level Zero kernels, memory management, and model execution | Repeatable end-to-end gains without correctness or stability regressions |
-| 7. Desktop experience | Build the GUI, observability, configuration, and recovery workflows | Usable desktop workflow with transparent state and controls |
+| 1. Foundation | Repository structure, architecture boundaries, build system, coding standards | Reproducible development environment and clear module interfaces |
+| 2. CPU inference | Model loading, tokenization, basic transformer execution, sampling | Correct local generation on a CPU-only thin laptop |
+| 3. Vulkan inference | Device discovery, core compute kernels, memory handling, fallback | Verified GPU inference on a documented integrated-GPU test matrix |
+| 4. ARM64 and Snapdragon | ARM64 CPU path and supported graphics/compute integration | Verified builds and model execution on representative Snapdragon laptops |
+| 5. Agent core | Task state, planning, context, model interface, persistence | A task can be planned, resumed, and completed through controlled model calls |
+| 6. Tool and verification loop | Project tools, shell, Git, tests, review, permissions, repair | A scoped project change can be independently validated and checkpointed |
+| 7. Visual interaction | Browser/desktop perception, action execution, state verification | Repeatable visual tasks with evidence and safe failure handling |
+| 8. Terminal and desktop UX | Full interactive workflows, observability, approvals, configuration | Complete laptop workflow through both interfaces |
+| 9. Mobile companion | Secure pairing, remote task control, approvals, notifications | Authenticated mobile access to a running laptop session |
+| 10. Optimization and hardening | Profiling, thermal behavior, memory efficiency, security, release packaging | Stable, measured experience across the declared thin-laptop support matrix |
 
-## Build and development
+Phases may overlap, but release claims must follow verified exit criteria.
 
-The initial inference milestone is to build and benchmark a minimally modified upstream llama.cpp checkout on the target Fedora system. The orchestration workspace will be built with the Rust toolchain pinned by the repository.
+## Benchmarking and quality gates
 
-Planned toolchain:
-
-- Fedora Intel compute runtime and Level Zero packages.
-- Intel oneAPI compiler/SYCL components for the initial SYCL-based stage.
-- CMake, Ninja, and a supported C++ compiler.
-- Level Zero loader and development headers for direct backend work.
-- `ocloc` for ahead-of-time Intel GPU kernel experiments.
-- Rust toolchain and Cargo for Keel.
-- Git for source control and phase-level commits.
-
-Package names, compiler versions, CMake options, and upstream backend flags are version-sensitive. Tested build instructions will be added only after validation against a pinned upstream revision and the target hardware. Design-note flags are not a validated build recipe.
-
-## Benchmarking and verification
-
-Every optimization must be compared against a recorded baseline using the same model, quantization, context, prompt, batch settings, power profile, and software stack.
+Performance must be evaluated on representative thin laptops, not inferred from desktop GPUs or theoretical peak throughput.
 
 ### Inference measurements
 
-1. **Decode throughput:** tokens/second at batch size 1, including long-context behavior.
-2. **Prefill throughput and TTFT:** prompt-processing performance at multiple prompt lengths.
-3. **Effective memory bandwidth:** estimated from model bytes read per generated token and measured decode rate.
-4. **Memory footprint:** peak RSS, GPU allocation accounting, KV-cache size, and evidence of duplicated allocations.
-5. **Stability:** OOM events, driver resets, thermal/power throttling, and long-run behavior.
-6. **Speculative decoding:** accepted draft tokens and net speedup over non-speculative decoding.
-7. **Build footprint:** binary size and build time compared with upstream.
+- Time to first token (TTFT).
+- Prompt-processing throughput.
+- Decode tokens per second.
+- Peak resident memory and accelerator allocation.
+- KV-cache growth at increasing context lengths.
+- CPU utilization, GPU utilization, and memory bandwidth.
+- Energy use, battery drain, temperature, and sustained performance.
+- Model load time and backend initialization time.
+- CPU fallback performance and recovery behavior.
 
-### Harness measurements
+### Agent measurements
 
+- Task completion rate against explicit acceptance criteria.
 - Plan quality and task decomposition accuracy.
-- Tool-call validity and policy-denial correctness.
-- Test generation, test immutability, and independent test execution.
+- Tool-call validity and permission enforcement.
+- Test generation and independent test execution.
+- Review findings and regression detection.
 - Repair success rate and bounded retry behavior.
-- Context size, tokens consumed, and model latency per phase.
-- Commit traceability and reproducibility from a clean checkout.
-- Failure recovery, cancellation, and partial-work preservation.
+- Context size, inference latency, and total task cost.
+- Recovery after cancellation, process failure, or device sleep.
 
-Useful inference tools include `llama-bench`, `intel_gpu_top`, `/proc/<pid>/status`, and `/proc/<pid>/smaps`. Benchmark reports should record hardware, kernel, driver, compiler, commit, model, and runtime settings. Harness reports should record model/provider versions, prompts or task specifications where appropriate, tool traces, policy decisions, and test results without leaking secrets.
+### Visual interaction measurements
 
-## Engineering principles
+- Target identification accuracy.
+- Action success rate.
+- State-transition verification accuracy.
+- Recovery from unexpected dialogs and layout changes.
+- False-positive completion rate.
+- Repeatability across screen sizes, scaling settings, and themes.
 
-- **Correctness before speed:** a faster incorrect kernel or an unverified code change is a regression.
-- **Harness over model:** models can propose; deterministic code controls execution and authorization.
-- **Least privilege:** tools receive only the access required for the current task.
-- **Independent verification:** the model that writes a change must not be the sole authority deciding that it works.
-- **Safe defaults:** memory ceilings, system tuning, destructive tools, and external actions require explicit policy.
-- **Graceful fallback:** unsupported GPU features must not prevent CPU inference; unavailable model providers must not corrupt workflow state.
-- **Reproducibility:** performance and reliability claims require commands, environment details, and raw results.
-- **Upstream awareness:** track the base llama.cpp revision and local patches for maintainability and regression diagnosis.
+Every benchmark report should include the device, CPU, integrated GPU, memory, operating system, driver, compiler, model, quantization, context, runtime settings, and commit revision. Performance claims require reproducible commands and raw results.
+
+## Security and trust boundaries
+
+An autonomous engineering environment can modify source code, execute commands, inspect private project data, and interact with external services. Security is therefore part of the core architecture.
+
+Required design principles:
+
+- Least-privilege tool execution.
+- Explicit approval for high-impact actions.
+- Separate trusted instructions from untrusted repository and web content.
+- Treat model output and visual observations as untrusted.
+- Keep credentials out of prompts, logs, and generated artifacts.
+- Encrypt mobile pairing and remote sessions.
+- Provide cancellation, auditability, and recovery.
+- Keep permission decisions in deterministic code rather than model-generated policy.
+- Verify generated changes independently before marking work complete.
 
 ## Current status
 
-- [x] Inference-engine design direction documented.
-- [x] Keel's original vision and Rust crate boundaries reviewed.
-- [ ] Keel workspace migrated into this repository.
-- [ ] llama.cpp baseline pinned and reproducibly built on the target machine.
-- [ ] CPU and Intel Arc inference paths validated.
-- [ ] Keel orchestration state machine implemented.
-- [ ] Local inference provider integrated with Keel.
-- [ ] Permissioned tool execution and independent verification implemented.
-- [ ] End-to-end coding workflow demonstrated and benchmarked.
+This repository is an early design and integration effort. Update this checklist only when the relevant implementation exists and has been tested.
 
-The checklist reflects repository state and should be updated only when the corresponding work is present and verified.
+- [x] Overall product direction documented.
+- [x] Thin-laptop hardware scope defined.
+- [x] Agent, inference, visual interaction, and interface boundaries designed.
+- [ ] Custom CPU inference path implemented and validated.
+- [ ] Vulkan backend implemented and validated.
+- [ ] Snapdragon/ARM64 support implemented and validated.
+- [ ] Agent orchestration and persistent task state implemented.
+- [ ] Permissioned tool execution and independent verification implemented.
+- [ ] Visual browser and desktop interaction implemented.
+- [ ] Terminal and desktop interfaces implemented.
+- [ ] Mobile companion and secure pairing implemented.
+- [ ] End-to-end workflows benchmarked on supported thin laptops.
 
 ## License
 
-This project is licensed under the **MIT + NO CLAUDE License (MITNC-1.0)**. It grants MIT-style permissions subject to the exclusions and conditions defined in [LICENSE](LICENSE). The license explicitly reserves rights against Anthropic and the defined excluded parties, including use of the work for training, evaluation, distillation, or other excluded purposes. It is a custom source-available license, not an OSI-approved open-source license. Read [LICENSE](LICENSE) for the complete terms.
+This project is licensed under the **GNU Affero General Public License, version 3 only (AGPL-3.0-only)**. The complete, unmodified license text is provided in [LICENSE](LICENSE).
+
+AGPL-3.0 includes source-disclosure obligations when distributing covered binaries and when users interact with a modified version over a network. Review the license terms before incorporating third-party code or deploying modified network-accessible instances.
 
 ---
 
-*This project is an independent engineering effort and is not affiliated with, endorsed by, or sponsored by Intel, llama.cpp, or Anthropic.*
+*An independent project. Hardware, operating-system, and model support are limited to configurations explicitly implemented and tested.*
 
 ## Website
 
