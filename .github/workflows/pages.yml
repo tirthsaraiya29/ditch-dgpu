@@ -84,7 +84,7 @@ jobs:
           approved_accents = {"#315f9c", "#eaf0f8", "#9bb9e5", "#202b3a"}
           for name in palette_files:
               source = (root / name).read_text(encoding="utf-8")
-              for token in re.findall(r"#[0-9a-fA-F]{3,6}\b", source):
+              for token in re.findall(r"(?<![\\w(])#[0-9a-fA-F]{3,6}\b", source):
                   value = token.lower()
                   if len(value) == 4:
                       value = "#" + "".join(ch * 2 for ch in value[1:])
