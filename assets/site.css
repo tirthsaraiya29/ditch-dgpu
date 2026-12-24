@@ -458,6 +458,8 @@ em{font-style:normal;color:var(--muted)}
  .compute-status{grid-column:3;justify-self:start;text-align:left}
 }
 @media(max-width:1080px){
+ .benchmark-grid{grid-template-columns:1fr 1fr}
+ .benchmark-card:last-child{grid-column:1/-1}
  .desktop-nav{display:none}.nav-actions{margin-left:auto}.menu-toggle{display:grid}
 }
 @media(max-width:760px){
