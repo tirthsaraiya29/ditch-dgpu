@@ -570,3 +570,15 @@ em{font-style:normal;color:var(--muted)}
   .foundation-bottom{margin-top:22px;}
   .foundation-bottom strong{white-space:normal;}
 }
+
+/* Architecture map: keep the lower layers inside the same grid and prevent
+   long capability labels from forcing the execution-backend panel out of place. */
+.system-lower{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:stretch}
+.system-tool-layer,.system-backends{min-width:0;max-width:100%;overflow:hidden}
+.system-tool-layer .system-layer-label,.system-backends .system-layer-label{min-width:0;flex-wrap:wrap;overflow-wrap:anywhere}
+.system-tool-pills,.backend-pills{min-width:0;align-items:flex-start}
+.system-tool-pills span,.backend-pills span{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.system-backends{border-top:2px solid var(--signal)}
+@media(max-width:760px){
+ .system-lower{grid-template-columns:minmax(0,1fr)}
+}
