@@ -2,10 +2,10 @@
 
 The Ditch dGPU project site is a lightweight, static website published with GitHub Pages.
 
-- Public URL: https://tirthsaraiya29.github.io/ditch-dgpu/
-- Source branch for this redesign: \`website\`
-- Publishing workflow: \`.github/workflows/pages.yml\`
-- Entry point: \`index.html\`
+- Target URL (after GitHub Pages activation): https://tirthsaraiya29.github.io/ditch-dgpu/
+- Source branch for this redesign: `website`
+- Publishing workflow: `.github/workflows/pages.yml`
+- Entry point: `index.html`
 
 ## Product-accuracy policy
 
@@ -17,7 +17,7 @@ The hero architecture, memory map and interface previews are expressly labelled 
 
 ## Publishing
 
-The GitHub Actions workflow builds no framework bundle: it uploads the repository's static site files directly to GitHub Pages. The repository's Pages publishing source must be set to **GitHub Actions**. The workflow uses the official \`actions/configure-pages\`, \`actions/upload-pages-artifact\`, and \`actions/deploy-pages\` actions.
+The GitHub Actions workflow builds no framework bundle: it uploads the repository's static site files directly to GitHub Pages. The repository's Pages publishing source must be set to **GitHub Actions**. The workflow uses the official `actions/configure-pages`, `actions/upload-pages-artifact`, and `actions/deploy-pages` actions.
 
 ## Design references
 
