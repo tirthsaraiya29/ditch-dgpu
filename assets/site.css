@@ -408,6 +408,9 @@ em{font-style:normal;color:var(--muted)}
  .system-api small{max-width:105px;text-align:left}
  .system-lower{grid-template-columns:1fr;gap:10px}
  .system-map-foot{display:grid;grid-template-columns:1fr;gap:7px}
+ .benchmark-heading{align-items:start;flex-direction:column;gap:20px}
+ .benchmark-grid{grid-template-columns:1fr 1fr}
+ .benchmark-card:last-child{grid-column:1/-1}
 }
 @media(max-width:480px){
  .system-map{padding:16px;margin-top:34px}
@@ -416,6 +419,29 @@ em{font-style:normal;color:var(--muted)}
  .surface-pills>span{flex:1 1 40%;padding:10px;font-size:11px}
  .system-tool-layer,.system-backends{padding:16px}
 }
+
+
+/* Evidence section: turn the benchmark philosophy into a concrete quality contract. */
+.benchmark-section{background:var(--canvas)}
+.benchmark-heading{max-width:var(--content);display:flex;align-items:end;justify-content:space-between;gap:55px;margin:0 auto 48px}
+.benchmark-heading h2{max-width:9ch}
+.benchmark-heading>p{max-width:48ch;padding-bottom:5px;font-size:15px;line-height:1.85}
+.benchmark-grid{max-width:var(--content);display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;margin:0 auto}
+.benchmark-card{min-width:0;padding:25px 25px 28px;background:var(--paper);border:1px solid var(--line);border-top:2px solid var(--line-2);transition:transform .25s var(--ease),border-color .25s ease,box-shadow .25s ease}
+.benchmark-card:hover{transform:translateY(-4px);border-top-color:var(--signal);box-shadow:0 20px 45px #1715150b}
+.benchmark-card:nth-child(2){border-top-color:var(--ink)}
+.benchmark-card:nth-child(3){border-top-color:var(--signal)}
+.benchmark-card-top{display:flex;justify-content:space-between;gap:12px;color:var(--muted);font:8px var(--mono);letter-spacing:.1em}
+.benchmark-card-top span:last-child{color:var(--signal)}
+.benchmark-card h3{margin-top:35px;font-size:clamp(1.2rem,1.7vw,1.55rem)}
+.benchmark-card ul{list-style:none;display:grid;gap:12px;padding:0;margin:22px 0 0}
+.benchmark-card li{position:relative;padding-left:17px;color:var(--ink-2);font-size:12px;line-height:1.65}
+.benchmark-card li::before{content:"";position:absolute;left:0;top:.62em;width:6px;height:6px;border:1px solid var(--signal);transform:rotate(45deg)}
+.benchmark-standard{max-width:var(--content);display:flex;align-items:start;gap:15px;margin:18px auto 0;padding:20px 22px;background:var(--signal-pale)}
+.benchmark-standard-mark{flex-shrink:0;color:var(--signal);font:19px var(--mono)}
+.benchmark-standard p{font-size:13px;line-height:1.75}
+.benchmark-standard strong{color:var(--ink)}
+.benchmark-disclaimer{max-width:var(--content);margin:15px auto 0;color:var(--muted);font:9px/1.7 var(--mono)}
 
 @media(min-width:1441px){.hero-shell{padding-top:150px;padding-bottom:90px}}
 @media(max-width:1050px){
@@ -431,7 +457,7 @@ em{font-style:normal;color:var(--muted)}
  .compute-row{grid-template-columns:36px minmax(170px,.8fr) minmax(200px,1.2fr)}
  .compute-status{grid-column:3;justify-self:start;text-align:left}
 }
-@media(max-width:900px){
+@media(max-width:1080px){
  .desktop-nav{display:none}.nav-actions{margin-left:auto}.menu-toggle{display:grid}
 }
 @media(max-width:760px){
@@ -472,6 +498,8 @@ em{font-style:normal;color:var(--muted)}
  .resource-checks>div,.resource-checks>div+div{padding:12px 0;border-left:0;border-bottom:1px solid var(--line)}
  .resource-checks>div:last-child{border-bottom:0}
  .interfaces-grid{grid-template-columns:1fr}
+ .benchmark-grid{grid-template-columns:1fr}
+ .benchmark-card:last-child{grid-column:auto}
  .interface-card{padding:23px 0 28px}
  .interface-card+.interface-card{padding:23px 0 28px;border-left:0;border-top:1px solid var(--line)}
  .interface-art{height:220px}
