@@ -5,8 +5,8 @@
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#151b17",
-  "theme_color": "#151b17",
+  "background_color": "#fdfcfc",
+  "theme_color": "#fdfcfc",
   "icons": [
     {
       "src": "./assets/mark.svg",
