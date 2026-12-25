@@ -108,8 +108,7 @@ async fn pair_start(
         return (StatusCode::FORBIDDEN, "pairing codes can only be generated from loopback")
             .into_response();
     }
-    let suggested_url = format!("http://{}", state.listen_addr);
-    let resp = state.auth.lock().await.start_pairing(suggested_url);
+    let resp = state.auth.lock().await.start_pairing(&state.listen_addr);
     Json(resp).into_response()
 }
 

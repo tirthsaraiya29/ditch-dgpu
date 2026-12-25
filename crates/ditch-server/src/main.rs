@@ -50,8 +50,11 @@ async fn main() -> Result<()> {
     let auth_path = store.root().parent().unwrap_or(store.root()).join("devices.json");
     let mut auth = AuthStore::open(auth_path)?;
     if args.print_pair_code {
-        let pair = auth.start_pairing(format!("http://{}", args.listen));
-        println!("PAIR_CODE={} EXPIRES_MS={}", pair.code, pair.expires_at_unix_ms);
+        let pair = auth.start_pairing(&args.listen);
+        if !pair.qr_terminal.is_empty() {
+            println!("{}", pair.qr_terminal);
+        }
+        println!("PAIR_CODE={} URL={} EXPIRES_MS={}", pair.code, pair.suggested_url, pair.expires_at_unix_ms);
     }
 
     let (events, _) = broadcast::channel(256);

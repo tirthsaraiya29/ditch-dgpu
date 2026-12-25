@@ -111,6 +111,14 @@ pub struct PairingStartResponse {
     pub code: String,
     pub expires_at_unix_ms: u128,
     pub suggested_url: String,
+    #[serde(default)]
+    pub host_name: String,
+    #[serde(default)]
+    pub qr_payload: String,
+    #[serde(default)]
+    pub qr_terminal: String,
+    #[serde(default)]
+    pub qr_svg: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

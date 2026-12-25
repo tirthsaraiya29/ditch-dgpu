@@ -424,7 +424,7 @@ async fn run_command(client: &DaemonClient, state: &mut AppState, id: &str) -> R
             state.status_msg = format!("Theme: {:?}", state.theme.kind);
         }
         "pair" => match client.pair_start().await {
-            Ok(p) => state.modal = Modal::PairInfo { code: p.code, url: p.suggested_url },
+            Ok(p) => state.modal = Modal::PairInfo { code: p.code, url: p.suggested_url, qr: p.qr_terminal },
             Err(e) => state.status_msg = format!("Pair failed: {e}"),
         },
         "delete" => {

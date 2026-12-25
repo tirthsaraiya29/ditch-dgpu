@@ -456,7 +456,7 @@ impl ToolExecutor {
                     .strip_prefix(&self.root)
                     .unwrap_or(entry.path().as_path())
                     .to_string_lossy()
-                    .into_owned();
+                    .replace('\\', "/");
                 for (line_number, line) in text.lines().enumerate() {
                     if line.to_lowercase().contains(&needle) {
                         let excerpt: String = line.chars().take(240).collect();

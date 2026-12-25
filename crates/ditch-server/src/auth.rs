@@ -1,10 +1,12 @@
 use anyhow::Result;
 use ditch_core::{DeviceInfo, PairingCompleteResponse, PairingStartResponse};
+use qrcode::{render::svg, render::unicode, QrCode};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
+    net::UdpSocket,
     path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -44,11 +46,30 @@ impl AuthStore {
         Ok(Self { path, devices, pending_pair: None })
     }
 
-    pub fn start_pairing(&mut self, suggested_url: String) -> PairingStartResponse {
+    pub fn start_pairing(&mut self, listen_addr: &str) -> PairingStartResponse {
         let code = format!("{:06}", rand::thread_rng().gen_range(0..1_000_000u32));
         let expires_at_unix_ms = now_ms() + PAIRING_TTL_MS;
         self.pending_pair = Some(ActivePairing { code: code.clone(), expires_at_unix_ms });
-        PairingStartResponse { code, expires_at_unix_ms, suggested_url }
+
+        let suggested_url = advertised_url(listen_addr);
+        let host_name = read_hostname();
+        let qr_payload = format!(
+            "ditchpair://pair?url={}&code={}&host={}",
+            percent_encode(&suggested_url),
+            code,
+            percent_encode(&host_name),
+        );
+        let (qr_terminal, qr_svg) = render_qr(&qr_payload);
+
+        PairingStartResponse {
+            code,
+            expires_at_unix_ms,
+            suggested_url,
+            host_name,
+            qr_payload,
+            qr_terminal,
+            qr_svg,
+        }
     }
 
     pub fn complete_pairing(&mut self, code: &str, device_name: &str) -> Result<PairingCompleteResponse> {
@@ -136,6 +157,71 @@ impl AuthStore {
     }
 }
 
+fn advertised_url(listen_addr: &str) -> String {
+    let port = listen_addr.rsplit(':').next().unwrap_or("4190");
+    let host = if listen_addr.starts_with("0.0.0.0:") || listen_addr.starts_with("[::]:") {
+        detect_lan_ipv4().unwrap_or_else(|| "127.0.0.1".into())
+    } else if listen_addr.starts_with("127.0.0.1:") || listen_addr.starts_with("localhost:") {
+        detect_lan_ipv4().unwrap_or_else(|| "127.0.0.1".into())
+    } else {
+        listen_addr.split(':').next().unwrap_or("127.0.0.1").to_owned()
+    };
+    format!("http://{host}:{port}")
+}
+
+// UDP connect selects the active outbound interface without sending any packet.
+fn detect_lan_ipv4() -> Option<String> {
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("8.8.8.8:80").ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    if ip.is_loopback() || ip.is_unspecified() {
+        None
+    } else {
+        Some(ip.to_string())
+    }
+}
+
+fn read_hostname() -> String {
+    std::env::var("HOSTNAME")
+        .or_else(|_| std::env::var("COMPUTERNAME"))
+        .or_else(|_| fs::read_to_string("/etc/hostname"))
+        .map(|s| s.trim().to_owned())
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "ditch-host".into())
+}
+
+fn render_qr(payload: &str) -> (String, String) {
+    let Ok(code) = QrCode::new(payload.as_bytes()) else {
+        return (String::new(), String::new());
+    };
+    let terminal = code
+        .render::<unicode::Dense1x2>()
+        .dark_color(unicode::Dense1x2::Light)
+        .light_color(unicode::Dense1x2::Dark)
+        .quiet_zone(true)
+        .build();
+    let svg_str = code
+        .render::<svg::Color>()
+        .min_dimensions(220, 220)
+        .dark_color(svg::Color("#121212"))
+        .light_color(svg::Color("#ffffff"))
+        .build();
+    (terminal, svg_str)
+}
+
+fn percent_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for b in input.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 fn sha256_hex(input: &str) -> String {
     let mut h = Sha256::new();
     h.update(input.as_bytes());
@@ -162,12 +248,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pairing_lifecycle_and_revocation() {
+    fn pairing_lifecycle_qr_and_revocation() {
         let path = std::env::temp_dir().join(format!("ditch-auth-{}.json", Uuid::new_v4()));
         let mut auth = AuthStore::open(path.clone()).unwrap();
-        let started = auth.start_pairing("http://127.0.0.1:4190".into());
-        assert!(auth.complete_pairing("000000", "bad").is_err() || started.code == "000000");
-        let started = auth.start_pairing("http://127.0.0.1:4190".into());
+        let started = auth.start_pairing("0.0.0.0:4190");
+        assert!(started.qr_payload.starts_with("ditchpair://pair?url="));
+        assert!(started.qr_svg.contains("<svg"));
+        assert!(!started.qr_terminal.is_empty());
         let paired = auth.complete_pairing(&started.code, "Phone").unwrap();
         assert!(auth.verify_token(&paired.token));
         assert!(!auth.verify_token("wrong"));

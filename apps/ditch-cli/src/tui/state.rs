@@ -9,7 +9,7 @@ pub enum Modal {
     Models { query: String, selected: usize },
     Files { query: String, selected: usize },
     Approval(PendingApproval),
-    PairInfo { code: String, url: String },
+    PairInfo { code: String, url: String, qr: String },
 }
 
 #[derive(Clone, Debug)]

@@ -111,7 +111,15 @@ export const api = {
   approvals: () => json<PendingApproval[]>("/v1/approvals"),
   decideApproval: (id: string, approved: boolean, args_sha256: string) =>
     json<unknown>(`/v1/approvals/${id}/decide`, { method: "POST", body: JSON.stringify({ approved, args_sha256 }) }),
-  pairStart: () => json<{ code: string; expires_at_unix_ms: number; suggested_url: string }>("/v1/pair/start", { method: "POST" }),
+  pairStart: () =>
+    json<{
+      code: string;
+      expires_at_unix_ms: number;
+      suggested_url: string;
+      host_name?: string;
+      qr_payload?: string;
+      qr_svg?: string;
+    }>("/v1/pair/start", { method: "POST" }),
   devices: () => json<DeviceInfo[]>("/v1/devices"),
   revokeDevice: (id: string) => json<void>(`/v1/devices/${id}`, { method: "DELETE" }),
 };

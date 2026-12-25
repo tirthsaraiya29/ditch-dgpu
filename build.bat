@@ -9,7 +9,7 @@ if /I not "%MODE%"=="debug" if /I not "%MODE%"=="release" (
 
 set "ROOT=%~dp0"
 for %%I in ("%ROOT%") do set "ROOT=%%~fI"
-set "GRADLE_VERSION=8.11.1"
+set "GRADLE_VERSION=9.9.4"
 if not defined GRADLE_USER_HOME set "GRADLE_USER_HOME=%USERPROFILE%\.gradle"
 set "GRADLE_DIR=%GRADLE_USER_HOME%\bootstrap\gradle-%GRADLE_VERSION%"
 set "GRADLE=%GRADLE_DIR%\bin\gradle.bat"
@@ -66,6 +66,12 @@ if /I "%MODE%"=="debug" (
   echo Build completed successfully.
   echo Rust binaries: %ROOT%\target\debug\
   echo Android APK:   %ROOT%\app\build\outputs\apk\debug\app-debug.apk
+  set "INSTALL_BIN=%LOCALAPPDATA%\ditch-dgpu\bin"
+  if not exist "%INSTALL_BIN%" mkdir "%INSTALL_BIN%"
+  copy /Y "%ROOT%\target\debug\ditch.exe" "%INSTALL_BIN%\" >nul
+  copy /Y "%ROOT%\target\debug\ditchd.exe" "%INSTALL_BIN%\" >nul
+  copy /Y "%ROOT%\target\debug\ditch-desktop.exe" "%INSTALL_BIN%\" >nul
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws=New-Object -ComObject WScript.Shell; $sc=$ws.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'ditchd.lnk')); $sc.TargetPath='%INSTALL_BIN%\ditchd.exe'; $sc.Arguments='--listen 0.0.0.0:4190'; $sc.WindowStyle=7; $sc.Save()"
 ) else (
   echo Building Rust workspace (release)...
   cargo build --workspace --release
@@ -78,5 +84,11 @@ if /I "%MODE%"=="debug" (
   echo Rust binaries: %ROOT%\target\release\
   echo Android APK:   %ROOT%\app\build\outputs\apk\release\app-release-unsigned.apk
   echo NOTE: Release APK is unsigned unless a signing configuration is supplied.
+  set "INSTALL_BIN=%LOCALAPPDATA%\ditch-dgpu\bin"
+  if not exist "%INSTALL_BIN%" mkdir "%INSTALL_BIN%"
+  copy /Y "%ROOT%\target\release\ditch.exe" "%INSTALL_BIN%\" >nul
+  copy /Y "%ROOT%\target\release\ditchd.exe" "%INSTALL_BIN%\" >nul
+  copy /Y "%ROOT%\target\release\ditch-desktop.exe" "%INSTALL_BIN%\" >nul
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws=New-Object -ComObject WScript.Shell; $sc=$ws.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'ditchd.lnk')); $sc.TargetPath='%INSTALL_BIN%\ditchd.exe'; $sc.Arguments='--listen 0.0.0.0:4190'; $sc.WindowStyle=7; $sc.Save()"
 )
 endlocal

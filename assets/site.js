@@ -149,7 +149,7 @@
     ".status-column,.roadmap-list>div,.faq-grid,.closing-inner"
   );
   if (!reducedMotion.matches && "IntersectionObserver" in window) {
-    root.classList.add("has-motion");
+    document.documentElement.classList.add("has-motion");
     const revealObserver = new IntersectionObserver((entries, observer) => {
       entries.forEach(entry => {
         if (!entry.isIntersecting) return;

@@ -80,6 +80,65 @@ fi
 info "Building Android application ($MODE)"
 "$GRADLE_BIN" --no-daemon --stacktrace ":app:$ANDROID_TASK"
 
+info "Installing binaries and configuring ditchd startup service"
+INSTALL_BIN="$HOME/.local/bin"
+INSTALL_UI="$HOME/.local/share/ditch-dgpu/ui"
+mkdir -p "$INSTALL_BIN" "$INSTALL_UI"
+cp "$ROOT/target/$CARGO_PROFILE/ditch" "$ROOT/target/$CARGO_PROFILE/ditch-desktop" "$INSTALL_BIN/"
+# Replace running ditchd atomically to avoid Linux ETXTBSY ("Text file busy").
+install -m 755 "$ROOT/target/$CARGO_PROFILE/ditchd" "$INSTALL_BIN/ditchd.new"
+mv -f "$INSTALL_BIN/ditchd.new" "$INSTALL_BIN/ditchd"
+if [[ -d "$ROOT/apps/ditch-desktop/ui/dist" ]]; then
+  rm -rf "$INSTALL_UI"/*
+  cp -r "$ROOT/apps/ditch-desktop/ui/dist"/* "$INSTALL_UI/"
+fi
+
+if [[ "$(uname -s)" == "Linux" ]] && command -v systemctl >/dev/null 2>&1; then
+  SERVICE_DIR="$HOME/.config/systemd/user"
+  mkdir -p "$SERVICE_DIR"
+  cat > "$SERVICE_DIR/ditchd.service" <<EOF
+[Unit]
+Description=Ditch dGPU local pairing and agent daemon
+After=network-online.target
+
+[Service]
+ExecStart=$INSTALL_BIN/ditchd --listen 0.0.0.0:4190 --static-dir $INSTALL_UI
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+EOF
+  systemctl --user daemon-reload >/dev/null 2>&1 || true
+  systemctl --user enable ditchd.service >/dev/null 2>&1 || true
+  systemctl --user restart ditchd.service >/dev/null 2>&1 || true
+  echo "Configured systemd user service: ditchd.service"
+elif [[ "$(uname -s)" == "Darwin" ]]; then
+  PLIST_DIR="$HOME/Library/LaunchAgents"
+  PLIST="$PLIST_DIR/com.ditchdgpu.ditchd.plist"
+  mkdir -p "$PLIST_DIR"
+  cat > "$PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.ditchdgpu.ditchd</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$INSTALL_BIN/ditchd</string>
+    <string>--listen</string><string>0.0.0.0:4190</string>
+    <string>--static-dir</string><string>$INSTALL_UI</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+</dict>
+</plist>
+EOF
+  launchctl unload "$PLIST" >/dev/null 2>&1 || true
+  launchctl load -w "$PLIST" >/dev/null 2>&1 || true
+  echo "Configured LaunchAgent: $PLIST"
+fi
+
 echo
 echo "Build completed successfully."
 echo "Rust binaries: $ROOT/target/$CARGO_PROFILE/"

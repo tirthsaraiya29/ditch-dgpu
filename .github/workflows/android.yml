@@ -51,7 +51,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@017a9effdb900e5b5b2fddfb590a105619dca3c3
         with:
-          gradle-version: "8.11.1"
+          gradle-version: "9.9.4"
       - name: Validate Gradle configuration
         run: gradle help
       - name: Assemble debug APK

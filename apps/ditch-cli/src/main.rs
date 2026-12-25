@@ -68,9 +68,14 @@ async fn main() -> Result<()> {
         Command::Pair => {
             let client = DaemonClient::new(&args.server)?;
             let pair = client.pair_start().await?;
-            println!("Pairing code: {}", pair.code);
-            println!("Host URL:     {}", pair.suggested_url);
-            println!("Expires (ms): {}", pair.expires_at_unix_ms);
+            if !pair.qr_terminal.is_empty() {
+                println!("{}", pair.qr_terminal);
+                println!();
+            }
+            println!("Scan with your phone camera (opens Ditch dGPU and connects automatically).");
+            println!("Host:         {} ({})", pair.host_name, pair.suggested_url);
+            println!("Pairing code: {}  (expires in 60s)", pair.code);
+            println!("Direct link:  {}", pair.qr_payload);
             Ok(())
         }
         Command::Doctor => {

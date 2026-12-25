@@ -171,9 +171,13 @@ class DitchApiClient(private val baseUrlProvider: () -> String, private val toke
     }
 
     fun events(): Flow<HostEvent> = callbackFlow {
-        val wsUrl = base()
-            .replaceFirst("https://", "wss://")
-            .replaceFirst("http://", "ws://") + "/v1/ws"
+        val rawBase = base()
+        val wsUrl = if (rawBase.startsWith("https://")) {
+            rawBase.replaceFirst("https://", "wss://")
+        } else {
+            // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket -- local LAN companion pairing uses authenticated bearer tokens; remote hosts use https/wss.
+            rawBase.replaceFirst("http://", "ws://")
+        } + "/v1/ws"
         val request = Request.Builder().url(wsUrl)
             .apply {
                 val t = tokenProvider()

@@ -33,11 +33,28 @@ private sealed interface AppScreen {
 }
 
 @Composable
-fun DitchApp(vm: AppViewModel = viewModel()) {
+fun DitchApp(
+    pairUri: android.net.Uri? = null,
+    onPairUriConsumed: () -> Unit = {},
+    vm: AppViewModel = viewModel(),
+) {
     val state by vm.state.collectAsStateWithLifecycle()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var currentScreen by remember { mutableStateOf<AppScreen>(AppScreen.Home) }
+
+    LaunchedEffect(pairUri) {
+        if (pairUri != null) {
+            val url = pairUri.getQueryParameter("url").orEmpty()
+            val code = pairUri.getQueryParameter("code").orEmpty()
+            val host = pairUri.getQueryParameter("host").orEmpty()
+            if (url.isNotBlank() && code.length >= 6) {
+                vm.pair(url, code, if (host.isNotBlank()) "Android (${android.os.Build.MODEL})" else "Android companion")
+                currentScreen = AppScreen.Settings(SettingsRoute.Connections)
+            }
+            onPairUriConsumed()
+        }
+    }
 
     DitchTheme(themeMode = state.themeMode) {
         val c = LocalDitchColors.current

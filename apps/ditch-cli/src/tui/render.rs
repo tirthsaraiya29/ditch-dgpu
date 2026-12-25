@@ -411,16 +411,30 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
             );
             frame.render_widget(p, popup);
         }
-        Modal::PairInfo { code, url } => {
-            let popup = centered(area, 54, 8);
+        Modal::PairInfo { code, url, qr } => {
+            let qr_lines: Vec<&str> = qr.lines().collect();
+            let height = (qr_lines.len() as u16 + 7).min(area.height.saturating_sub(2)).max(10);
+            let width = (qr_lines.first().map(|l| l.chars().count() as u16 + 6).unwrap_or(54))
+                .max(54)
+                .min(area.width.saturating_sub(2));
+            let popup = centered(area, width, height);
             frame.render_widget(Clear, popup);
-            let body = vec![
-                Line::from(""),
-                Line::from(Span::styled(format!("  Code: {code}"), Style::default().fg(t.text).add_modifier(Modifier::BOLD))),
-                Line::from(Span::styled(format!("  URL:  {url}"), Style::default().fg(t.text_secondary))),
-                Line::from(""),
-                Line::from(Span::styled("  Expires in 60 seconds. Press Esc to close.", Style::default().fg(t.text_muted))),
-            ];
+            let mut body: Vec<Line<'static>> = Vec::new();
+            for line in qr_lines {
+                body.push(Line::from(Span::styled(
+                    format!("  {line}"),
+                    Style::default().fg(t.text),
+                )));
+            }
+            body.push(Line::from(""));
+            body.push(Line::from(Span::styled(
+                format!("  Code: {code}   URL: {url}"),
+                Style::default().fg(t.text).add_modifier(Modifier::BOLD),
+            )));
+            body.push(Line::from(Span::styled(
+                "  Scan QR with phone camera (60s expiry). Press Esc to close.",
+                Style::default().fg(t.text_muted),
+            )));
             let p = Paragraph::new(body).block(
                 Block::default()
                     .borders(Borders::ALL)
