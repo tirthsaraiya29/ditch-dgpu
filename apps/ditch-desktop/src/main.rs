@@ -152,13 +152,13 @@ impl DitchDesktop {
 }
 
 impl eframe::App for DitchDesktop {
-    fn update(&mut self,ctx:&egui::Context,_frame:&mut eframe::Frame) {
+    fn ui(&mut self,ui:&mut egui::Ui,_frame:&mut eframe::Frame) {
         self.poll_response();
-        if self.pending {ctx.request_repaint_after(std::time::Duration::from_millis(100));}
+        if self.pending {ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));}
         let tasks=self.tasks();
         let approvals=self.workspace.approvals().unwrap_or_default();
         let pending_count=approvals.iter().filter(|a|a.decision==ApprovalDecision::Pending).count();
-        egui::TopBottomPanel::top("topbar").exact_height(58.0).show(ctx,|ui|{
+        egui::Panel::top("topbar").exact_size(58.0).show(ui,|ui|{
             ui.horizontal_centered(|ui|{
                 ui.add_space(10.0);
                 ui.heading(egui::RichText::new("DITCH").strong().color(egui::Color32::from_rgb(105,220,190)));
@@ -175,7 +175,7 @@ impl eframe::App for DitchDesktop {
                 });
             });
         });
-        egui::SidePanel::left("navigation").resizable(true).default_width(245.0).min_width(190.0).show(ctx,|ui|{
+        egui::Panel::left("navigation").resizable(true).default_size(245.0).min_size(190.0).show(ui,|ui|{
             ui.add_space(8.0);
             ui.label(egui::RichText::new("WORKSPACE").small().weak().strong());
             for view in [View::Chat,View::Tasks,View::Plans,View::Approvals,View::Verification,View::Projects,View::Activity,View::Settings] {
@@ -209,7 +209,7 @@ impl eframe::App for DitchDesktop {
                 ui.label(egui::RichText::new("Local-first · runtime independent").small().weak());
             });
         });
-        egui::TopBottomPanel::bottom("statusbar").exact_height(28.0).show(ctx,|ui|{
+        egui::Panel::bottom("statusbar").exact_size(28.0).show(ui,|ui|{
             ui.horizontal_centered(|ui|{
                 ui.label(egui::RichText::new("●").color(if self.pending{egui::Color32::YELLOW}else{egui::Color32::from_rgb(105,220,190)}));
                 ui.label(egui::RichText::new(&self.status).small());
@@ -218,7 +218,7 @@ impl eframe::App for DitchDesktop {
                 });
             });
         });
-        egui::CentralPanel::default().show(ctx,|ui|{
+        egui::CentralPanel::default().show(ui,|ui|{
             egui::Frame::central_panel(ui.style()).inner_margin(egui::Margin::same(18)).show(ui,|ui|{
                 match self.view {
                     View::Chat=>self.chat_view(ui),
@@ -233,7 +233,7 @@ impl eframe::App for DitchDesktop {
             });
         });
         if let Some(id)=self.confirm_delete {
-            egui::Window::new("Delete conversation?").collapsible(false).resizable(false).show(ctx,|ui|{
+            egui::Window::new("Delete conversation?").collapsible(false).resizable(false).show(ui.ctx(),|ui|{
                 ui.label("This permanently removes the local conversation and its messages.");
                 ui.horizontal(|ui|{
                     if ui.button("Delete session").clicked(){

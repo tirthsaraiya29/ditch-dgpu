@@ -5,7 +5,7 @@ use crossterm::{
 };
 use ditch_core::{
     AgentPlan,ApprovalDecision,AuditEvent,CheckResult,EvidenceKind,InferenceClient,InferenceConfig,Message,MessageRole,
-    PlanStep,Project,Session,SessionStore,StepStatus,Task,TaskStatus,VerificationCheck,VerificationEvidence,
+    PlanStep,Project,SessionStore,StepStatus,Task,TaskStatus,VerificationCheck,VerificationEvidence,
     VerificationReport,StepRisk,WorkspaceStore,
 };
 use ratatui::{

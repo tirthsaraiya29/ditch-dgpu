@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 MODE="${1:-debug}"
-GRADLE_VERSION="8.11.1"
+GRADLE_VERSION="9.9.4"
 GRADLE_HOME_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}/bootstrap/gradle-$GRADLE_VERSION"
 GRADLE_BIN="$GRADLE_HOME_DIR/bin/gradle"
 
