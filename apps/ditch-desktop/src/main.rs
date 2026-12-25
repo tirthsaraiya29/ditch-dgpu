@@ -22,11 +22,11 @@ fn main() -> eframe::Result<()> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum View { Chat, Tasks, Plans, Approvals, Projects, Activity, Settings }
+enum View { Chat, Tasks, Plans, Approvals, Verification, Projects, Activity, Settings }
 impl View {
     fn label(self) -> &'static str {
         match self { Self::Chat=>"Chat",Self::Tasks=>"Tasks",Self::Plans=>"Plans",
-            Self::Approvals=>"Approvals",Self::Projects=>"Projects",Self::Activity=>"Activity",Self::Settings=>"Settings" }
+            Self::Approvals=>"Approvals",Self::Verification=>"Verification",Self::Projects=>"Projects",Self::Activity=>"Activity",Self::Settings=>"Settings" }
     }
     fn icon(self) -> &'static str {
         match self { Self::Chat=>"◈",Self::Tasks=>"▤",Self::Plans=>"⌘",Self::Approvals=>"◇",
@@ -178,7 +178,7 @@ impl eframe::App for DitchDesktop {
         egui::SidePanel::left("navigation").resizable(true).default_width(245.0).min_width(190.0).show(ctx,|ui|{
             ui.add_space(8.0);
             ui.label(egui::RichText::new("WORKSPACE").small().weak().strong());
-            for view in [View::Chat,View::Tasks,View::Plans,View::Approvals,View::Projects,View::Activity,View::Settings] {
+            for view in [View::Chat,View::Tasks,View::Plans,View::Approvals,View::Verification,View::Projects,View::Activity,View::Settings] {
                 let label=if view==View::Approvals{format!("{}  {}  ({pending_count})",view.icon(),view.label())}else{format!("{}  {}",view.icon(),view.label())};
                 if ui.selectable_label(self.view==view,label).clicked(){self.view=view;}
             }
@@ -225,6 +225,7 @@ impl eframe::App for DitchDesktop {
                     View::Tasks=>self.tasks_view(ui,&tasks),
                     View::Plans=>self.plans_view(ui,&tasks),
                     View::Approvals=>self.approvals_view(ui,&approvals),
+                    View::Verification=>self.verification_view(ui,&tasks),
                     View::Projects=>self.projects_view(ui),
                     View::Activity=>self.activity_view(ui),
                     View::Settings=>self.settings_view(ui),
@@ -311,7 +312,7 @@ impl DitchDesktop {
                 columns[1].label(&task.description);
                 columns[1].label(format!("Status: {:?}",task.status));
                 columns[1].horizontal_wrapped(|ui|{
-                    for (label,next) in [("Start planning",TaskStatus::Planning),("Mark running",TaskStatus::Running),("Start verification",TaskStatus::Verifying),("Cancel",TaskStatus::Cancelled),("Fail",TaskStatus::Failed)] {
+                    for (label,next) in [("Start planning",TaskStatus::Planning),("Mark running",TaskStatus::Running),("Start verification",TaskStatus::Verifying),("Complete task",TaskStatus::Completed),("Cancel",TaskStatus::Cancelled),("Fail",TaskStatus::Failed)] {
                         if task.status.can_transition_to(next)&&ui.small_button(label).clicked(){
                             let mut updated=task.clone();
                             match updated.transition(next){Ok(())=>self.save_task(&updated,"task.status_changed"),Err(e)=>self.status=format!("Transition rejected: {e:#}")}
@@ -419,11 +420,48 @@ impl DitchDesktop {
     }
     fn activity_view(&mut self,ui:&mut egui::Ui) {
         Self::page_title(ui,"Activity","Recent local workspace events. This is an audit trail of application-recorded actions, not a security enforcement log.");
-        match self.workspace.audit_events(500){Ok(events)=>egui::ScrollArea::vertical().show(ui,|ui|{
-            for e in events{ui.group(|ui|{ui.horizontal(|ui|{ui.label(egui::RichText::new(&e.action).strong());ui.label(egui::RichText::new(format!("{} · {}",e.actor,e.entity_type)).small().weak());});
-                ui.label(&e.detail);ui.label(egui::RichText::new(format!("{} · {:?}",e.timestamp_unix_ms,e.entity_id)).small().weak());});}
-            if self.workspace.audit_events(1).map(|v|v.is_empty()).unwrap_or(true){ui.label("No activity recorded yet.");}
-        }),Err(e)=>{ui.colored_label(egui::Color32::LIGHT_RED,format!("Could not load activity: {e:#}"));}}
+        match self.workspace.audit_events(500){
+            Ok(events)=>{egui::ScrollArea::vertical().show(ui,|ui|{
+                if events.is_empty(){ui.label("No activity recorded yet.");}
+                for e in events{ui.group(|ui|{ui.horizontal(|ui|{ui.label(egui::RichText::new(&e.action).strong());ui.label(egui::RichText::new(format!("{} · {}",e.actor,e.entity_type)).small().weak());});
+                    ui.label(&e.detail);ui.label(egui::RichText::new(format!("{} · {:?}",e.timestamp_unix_ms,e.entity_id)).small().weak());});}
+            });},
+            Err(e)=>{ui.colored_label(egui::Color32::LIGHT_RED,format!("Could not load activity: {e:#}"));}
+        }
+    }
+    fn verification_view(&mut self,ui:&mut egui::Ui,tasks:&[Task]){
+        Self::page_title(ui,"Verification","Record explicit check results and evidence. These are manual records; this screen does not run tests or inspect files.");
+        let task=self.selected_task().filter(|t|t.session_id==self.session.id).or_else(||tasks.first().cloned());
+        ui.columns(2,|columns|{
+            columns[0].heading("New verification check");
+            if let Some(t)=&task{columns[0].label(format!("Task: {}",t.title));}else{columns[0].label("Create a task first");}
+            columns[0].add(egui::TextEdit::singleline(&mut self.verification_name).hint_text("Check name").desired_width(f32::INFINITY));
+            columns[0].add(egui::TextEdit::multiline(&mut self.verification_evidence).desired_rows(4).hint_text("Evidence description: what was checked and where the result can be inspected").desired_width(f32::INFINITY));
+            columns[0].checkbox(&mut self.verification_passed,"Check passed");
+            if let Some(t)=&task{
+                if columns[0].add_enabled(!self.verification_name.trim().is_empty()&&!self.verification_evidence.trim().is_empty(),egui::Button::new("＋ Save verification report")).clicked(){
+                    let result=if self.verification_passed{CheckResult::Passed}else{CheckResult::Failed};
+                    let report=VerificationReport::new(t.id,vec![VerificationCheck{id:Uuid::new_v4(),name:self.verification_name.trim().to_owned(),result,
+                        evidence:vec![VerificationEvidence{kind:EvidenceKind::ManualReview,description:self.verification_evidence.trim().to_owned(),locator:None,content_digest:None}]}]);
+                    match self.workspace.save_verification(&report){
+                        Ok(())=>{self.record("verification.recorded","verification",Some(report.id),&self.verification_name);self.verification_name.clear();self.verification_evidence.clear();self.status=if report.is_successful(){"Passing manual verification report saved".into()}else{"Failed verification report saved".into()};},
+                        Err(e)=>self.status=format!("Could not save verification: {e:#}")
+                    }
+                }
+            }
+            columns[1].heading("Saved reports");
+            match self.workspace.verifications(){
+                Ok(reports)=>{egui::ScrollArea::vertical().show(&mut columns[1],|ui|{
+                    for report in reports.into_iter().filter(|r|tasks.iter().any(|t|t.id==r.task_id)){
+                        ui.group(|ui|{
+                            ui.horizontal(|ui|{ui.label(egui::RichText::new(if report.is_successful(){"PASS"}else{"REVIEW"}).strong().color(if report.is_successful(){egui::Color32::LIGHT_GREEN}else{egui::Color32::YELLOW}));ui.label(format!("{} checks",report.checks.len()));});
+                            for check in &report.checks{ui.label(format!("{:?} · {}",check.result,check.name));for evidence in &check.evidence{ui.label(egui::RichText::new(&evidence.description).small().weak());}}
+                        });
+                    }
+                });},
+                Err(e)=>{columns[1].colored_label(egui::Color32::LIGHT_RED,format!("Verification store error: {e:#}"));}
+            }
+        });
     }
     fn settings_view(&mut self,ui:&mut egui::Ui) {
         Self::page_title(ui,"Settings & diagnostics","Application configuration and capability boundaries.");

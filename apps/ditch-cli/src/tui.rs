@@ -42,7 +42,7 @@ pub fn run(store:SessionStore)->Result<()>{
     let mut input=String::new();let mut status="Ready · F1–F4 navigate · Ctrl+N new session · Ctrl+T task · Enter send · Esc quit".to_owned();
     let mut pending=false;let mut response_rx:Option<Receiver<Result<String,String>>>=None;
     let mut selected_task:Option<uuid::Uuid>=None;let mut selected_approval:Option<uuid::Uuid>=None;
-    let mut session_index=0usize;let mut message_scroll=0u16;
+    let mut message_scroll=0u16;
     loop{
         if let Some(result)=response_rx.as_ref().and_then(|rx|rx.try_recv().ok()){
             response_rx=None;pending=false;
@@ -137,19 +137,19 @@ pub fn run(store:SessionStore)->Result<()>{
                 KeyCode::Tab=>view=view.next(),KeyCode::BackTab=>view=view.previous(),
                 KeyCode::Char('q') if key.modifiers.contains(KeyModifiers::CONTROL)=>break,
                 KeyCode::Char('n') if key.modifiers.contains(KeyModifiers::CONTROL)&&!pending=>{
-                    session=store.create()?;session_index=0;view=View::Chat;status="New session created".into();
+                    session=store.create()?;view=View::Chat;status="New session created".into();
                 }
                 KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL)&&!pending=>{
-                    let sessions=store.list()?;if sessions.len()>1{session_index=(session_index+1)%sessions.len();session=sessions[session_index].clone();view=View::Chat;status=format!("Opened {}",session.title);}
+                    let sessions=store.list()?;if sessions.len()>1{let current=sessions.iter().position(|s|s.id==session.id).unwrap_or(0);session=sessions[(current+1)%sessions.len()].clone();view=View::Chat;status=format!("Opened {}",session.title);}
                     else{status="No other sessions".into();}
                 }
                 KeyCode::Char('t') if key.modifiers.contains(KeyModifiers::CONTROL)=>{mode=InputMode::Task;view=View::Tasks;input.clear();}
                 KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::CONTROL)=>{mode=InputMode::Criterion;view=View::Tasks;input.clear();}
-                KeyCode::Char('j')|KeyCode::Down=>{
+                KeyCode::Char('j')|KeyCode::Down if view==View::Tasks||view==View::Approvals=>{
                     if view==View::Tasks&&!tasks.is_empty(){let i=tasks.iter().position(|t|Some(t.id)==selected_task).unwrap_or(0);selected_task=Some(tasks[(i+1)%tasks.len()].id);}
                     if view==View::Approvals&&!pending_approvals.is_empty(){let i=pending_approvals.iter().position(|a|Some(a.id)==selected_approval).unwrap_or(0);selected_approval=Some(pending_approvals[(i+1)%pending_approvals.len()].id);}
                 }
-                KeyCode::Char('k')|KeyCode::Up=>{
+                KeyCode::Char('k')|KeyCode::Up if view==View::Tasks||view==View::Approvals=>{
                     if view==View::Tasks&&!tasks.is_empty(){let i=tasks.iter().position(|t|Some(t.id)==selected_task).unwrap_or(0);selected_task=Some(tasks[if i==0{tasks.len()-1}else{i-1}].id);}
                     if view==View::Approvals&&!pending_approvals.is_empty(){let i=pending_approvals.iter().position(|a|Some(a.id)==selected_approval).unwrap_or(0);selected_approval=Some(pending_approvals[if i==0{pending_approvals.len()-1}else{i-1}].id);}
                 }
