@@ -17,6 +17,11 @@ concurrency:
 
 jobs:
   scan:
+    env:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: init.defaultObjectFormat
+      GIT_CONFIG_VALUE_0: sha256
+
     name: Semgrep security scan
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -28,7 +33,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.ref }}
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Set up Python
         run: |
