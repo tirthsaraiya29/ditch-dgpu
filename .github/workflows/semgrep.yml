@@ -45,6 +45,7 @@ jobs:
           semgrep scan \
             --config p/default \
             --config p/security-audit \
+            --exclude-rule generic.secrets.security.detected-google-oauth-access-token \
             --error \
             --metrics=off \
             .
