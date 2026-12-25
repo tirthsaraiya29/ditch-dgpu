@@ -17,6 +17,11 @@ concurrency:
 
 jobs:
   analyze:
+    env:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: init.defaultObjectFormat
+      GIT_CONFIG_VALUE_0: sha256
+
     name: Analyze Kotlin and GitHub Actions
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -30,7 +35,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.ref }}
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Initialize CodeQL
         # github/codeql-action v4 (verified tag v4 resolves to this commit)
