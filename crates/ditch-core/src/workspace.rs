@@ -191,7 +191,9 @@ mod tests {
     use crate::{CheckResult, EvidenceKind, StepStatus, VerificationCheck, VerificationEvidence};
     use std::fs;
 
-    fn journal() -> PathBuf {
+    fn now_ms() -> u128 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() }
+
+fn journal() -> PathBuf {
         std::env::temp_dir().join(format!("ditch-workspace-{}.jsonl", Uuid::new_v4()))
     }
 

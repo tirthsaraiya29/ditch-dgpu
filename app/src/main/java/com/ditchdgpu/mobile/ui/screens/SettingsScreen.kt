@@ -2,7 +2,6 @@ package com.ditchdgpu.mobile.ui.screens
 
 import android.content.Context
 import android.net.Uri
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
@@ -14,7 +13,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import com.ditchdgpu.mobile.BuildConfig
 
 private const val PREFS_NAME="ditch_mobile_settings"
@@ -26,7 +24,7 @@ fun SettingsScreen() {
     val preferences=remember {context.getSharedPreferences(PREFS_NAME,Context.MODE_PRIVATE)}
     var endpoint by remember {mutableStateOf(preferences.getString(PREF_HOST_ENDPOINT,"") ?: "")}
     var status by remember {mutableStateOf("No host endpoint saved")}
-    ScreenColumn(verticalArrangement=Arrangement.spacedBy(12.dp)) {
+    ScreenColumn {
         Eyebrow("CLIENT / CONFIGURATION")
         ScreenTitle("Settings","Configure the host address used by a future authenticated connection.")
         DataRow("APPLICATION","Ditch dGPU for Android")

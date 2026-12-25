@@ -1,4 +1,4 @@
-use ditch_core::{AuditEvent, InferenceClient, InferenceConfig, Message, MessageRole, Project, Session, SessionStore, Task, TaskStatus, WorkspaceStore};
+use ditch_core::{ApprovalDecision, ApprovalRequest, AuditEvent, InferenceClient, InferenceConfig, Message, MessageRole, Project, Session, SessionStore, Task, TaskStatus, WorkspaceStore};
 use eframe::egui;
 use std::sync::mpsc::{self, Receiver};
 
@@ -24,6 +24,8 @@ struct DitchDesktop {
     task_title: String,
     project_name: String,
     project_path: String,
+    approval_tool: String,
+    approval_summary: String,
     client: InferenceClient,
     prompt: String,
     status: String,
@@ -50,6 +52,8 @@ impl DitchDesktop {
             task_title: String::new(),
             project_name: String::new(),
             project_path: String::new(),
+            approval_tool: String::new(),
+            approval_summary: String::new(),
             client: InferenceClient::new(InferenceConfig::default())?,
             prompt: String::new(),
             status: "Workspace ready · external inference endpoint not yet checked".into(),
@@ -217,6 +221,50 @@ impl eframe::App for DitchDesktop {
                 Err(error) => {
                     ui.colored_label(egui::Color32::LIGHT_RED, format!("Task store error: {error:#}"));
                 }
+            }
+            ui.separator();
+            ui.label("APPROVAL LEDGER");
+            ui.label(egui::RichText::new("Manual records only; decisions do not authorize execution in this build.").small().weak());
+            ui.add(egui::TextEdit::singleline(&mut self.approval_tool).hint_text("Proposed tool / action"));
+            ui.add(egui::TextEdit::singleline(&mut self.approval_summary).hint_text("What would it do?"));
+            if ui.add_enabled(!self.approval_tool.trim().is_empty() && !self.approval_summary.trim().is_empty(),
+                egui::Button::new("＋ Record approval request")).clicked() {
+                match self.workspace.tasks() {
+                    Ok(tasks) => if let Some(task)=tasks.iter().find(|task|task.session_id==self.session.id) {
+                        let approval=ApprovalRequest::new(task.id,self.approval_tool.trim(),self.approval_summary.trim());
+                        match self.workspace.save_approval(&approval) {
+                            Ok(())=>{
+                                let _=self.workspace.record_event(&AuditEvent::new("local-user","approval.requested","approval",Some(approval.id),&approval.summary));
+                                self.approval_tool.clear();self.approval_summary.clear();self.status="Approval request recorded; no action was executed".into();
+                            },
+                            Err(error)=>self.status=format!("Could not record approval: {error:#}"),
+                        }
+                    } else { self.status="Create a task in this session before recording an approval".into(); },
+                    Err(error)=>self.status=format!("Could not load tasks: {error:#}"),
+                }
+            }
+            match self.workspace.approvals() {
+                Ok(approvals)=>for mut approval in approvals.into_iter().filter(|item|item.decision==ApprovalDecision::Pending).take(5) {
+                    ui.group(|ui|{
+                        ui.label(egui::RichText::new(&approval.tool_name).strong());
+                        ui.label(egui::RichText::new(&approval.summary).small());
+                        ui.horizontal(|ui|{
+                            if ui.small_button("Record approve").clicked() {
+                                match approval.decide(ApprovalDecision::Approved,"local-user").and_then(|_|self.workspace.save_approval(&approval)) {
+                                    Ok(())=>{let _=self.workspace.record_event(&AuditEvent::new("local-user","approval.approved","approval",Some(approval.id),&approval.summary));self.status="Approval decision recorded; execution remains unavailable".into();},
+                                    Err(error)=>self.status=format!("Could not record decision: {error:#}"),
+                                }
+                            }
+                            if ui.small_button("Record deny").clicked() {
+                                match approval.decide(ApprovalDecision::Denied,"local-user").and_then(|_|self.workspace.save_approval(&approval)) {
+                                    Ok(())=>{let _=self.workspace.record_event(&AuditEvent::new("local-user","approval.denied","approval",Some(approval.id),&approval.summary));self.status="Denial recorded".into();},
+                                    Err(error)=>self.status=format!("Could not record decision: {error:#}"),
+                                }
+                            }
+                        });
+                    });
+                },
+                Err(error)=>{ui.colored_label(egui::Color32::LIGHT_RED,format!("Approval ledger error: {error:#}"));}
             }
             ui.separator();
             ui.label("PROJECTS");
