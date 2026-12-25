@@ -27,6 +27,11 @@ concurrency:
 
 jobs:
   android-debug:
+    env:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: init.defaultObjectFormat
+      GIT_CONFIG_VALUE_0: sha256
+
     name: Android debug build and unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -40,7 +45,7 @@ jobs:
           # Fetch the event ref rather than asking the remote for an unadvertised
           # event SHA; retain history so checkout can resolve the exact event commit.
           ref: ${{ github.ref }}
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Set up JDK 17
         # actions/setup-java v4.7.1
