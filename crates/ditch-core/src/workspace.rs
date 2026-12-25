@@ -96,7 +96,7 @@ impl WorkspaceStore {
     }
 
     pub fn save_task(&self, value: &Task) -> Result<()> {
-        anyhow::ensure!(!value.title.trim().is_empty(), "task title must not be empty");
+        value.validate()?;
         self.append(&WorkspaceRecord::Task(value.clone()))
     }
     pub fn task(&self, id: Uuid) -> Result<Option<Task>> {

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 /// Durable state of a user-requested unit of work. State changes are validated
@@ -67,6 +68,60 @@ pub enum StepStatus {
 }
 
 impl Task {
+    /// Validates deserialized or externally constructed task data. Public
+    /// fields are convenient for wire formats, so persistence must not assume
+    /// every instance was created through the transition methods.
+    pub fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.title.trim().is_empty(), "task title must not be empty");
+        anyhow::ensure!(!self.description.trim().is_empty(), "task description must not be empty");
+        let mut indices = HashMap::new();
+        for (index, step) in self.steps.iter().enumerate() {
+            anyhow::ensure!(!step.title.trim().is_empty(), "task step title must not be empty");
+            anyhow::ensure!(indices.insert(step.id, index).is_none(), "task contains duplicate step identifiers");
+            let mut unique = HashSet::new();
+            for dependency in &step.depends_on {
+                anyhow::ensure!(*dependency != step.id, "task step cannot depend on itself");
+                anyhow::ensure!(unique.insert(*dependency), "task step contains duplicate dependencies");
+            }
+            if step.status == StepStatus::Passed {
+                anyhow::ensure!(!step.evidence.is_empty()
+                    && step.evidence.iter().all(|item| !item.trim().is_empty()),
+                    "passed task steps require non-empty evidence");
+            }
+        }
+        let mut indegree = vec![0usize; self.steps.len()];
+        let mut outgoing = vec![Vec::<usize>::new(); self.steps.len()];
+        for (index, step) in self.steps.iter().enumerate() {
+            for dependency in &step.depends_on {
+                let parent = *indices.get(dependency)
+                    .ok_or_else(|| anyhow::anyhow!("task step references an unknown dependency"))?;
+                indegree[index] += 1;
+                outgoing[parent].push(index);
+                if step.status == StepStatus::Passed {
+                    anyhow::ensure!(self.steps[parent].status == StepStatus::Passed,
+                        "passed task steps require all dependencies to have passed");
+                }
+            }
+        }
+        let mut ready: Vec<usize> = indegree.iter().enumerate()
+            .filter_map(|(index, degree)| (*degree == 0).then_some(index)).collect();
+        let mut visited = 0usize;
+        while let Some(index) = ready.pop() {
+            visited += 1;
+            for next in &outgoing[index] {
+                indegree[*next] -= 1;
+                if indegree[*next] == 0 { ready.push(*next); }
+            }
+        }
+        anyhow::ensure!(visited == self.steps.len(), "task contains a dependency cycle");
+        if self.status == TaskStatus::Completed {
+            anyhow::ensure!(!self.steps.is_empty()
+                && self.steps.iter().all(|step| step.status == StepStatus::Passed),
+                "completed tasks require every acceptance step to pass");
+        }
+        Ok(())
+    }
+
     pub fn new(session_id: Uuid, title: impl Into<String>, description: impl Into<String>) -> Self {
         let now = now_ms();
         Self {
