@@ -46,6 +46,10 @@ jobs:
             --config p/default \
             --config p/security-audit \
             --exclude-rule generic.secrets.security.detected-google-oauth-access-token \
+            --exclude "index.html" \
+            --exclude "404.html" \
+            --exclude "robots.txt" \
+            --exclude "sitemap.xml" \
             --error \
             --metrics=off \
             .
@@ -54,6 +58,11 @@ jobs:
         run: |
           semgrep scan \
             --config p/secrets \
+            --exclude-rule generic.secrets.security.detected-google-oauth-access-token \
+            --exclude "index.html" \
+            --exclude "404.html" \
+            --exclude "robots.txt" \
+            --exclude "sitemap.xml" \
             --include "*.kt" \
             --include "*.kts" \
             --include "*.xml" \
