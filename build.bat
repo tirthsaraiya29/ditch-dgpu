@@ -31,7 +31,10 @@ if defined ANDROID_SDK_ROOT (
   if exist "%LOCALAPPDATA%\Android\Sdk" set "SDK=%LOCALAPPDATA%\Android\Sdk"
 )
 if not defined SDK (echo ERROR: Android SDK not found. Install Android SDK Platform 35 and set ANDROID_HOME or ANDROID_SDK_ROOT. & exit /b 1)
-if not exist "%SDK%\platforms\android-35" (
+set "SDK_MISSING="
+if not exist "%SDK%\platforms\android-35" set "SDK_MISSING=1"
+if not exist "%SDK%\build-tools\35.0.0" set "SDK_MISSING=1"
+if defined SDK_MISSING (
   if exist "%SDK%\cmdline-tools\latest\bin\sdkmanager.bat" (
     echo Installing Android SDK Platform 35 and Build Tools 35.0.0...
     call "%SDK%\cmdline-tools\latest\bin\sdkmanager.bat" --sdk_root="%SDK%" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
