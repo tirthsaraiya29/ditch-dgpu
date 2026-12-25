@@ -73,7 +73,9 @@ fun SettingsScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                WaveformView(connectionState = state.connectionState, height = 38.dp)
+                if (state.connectionState == ServerConnectionState.Online) {
+                    WaveformView(connectionState = state.connectionState, height = 38.dp)
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

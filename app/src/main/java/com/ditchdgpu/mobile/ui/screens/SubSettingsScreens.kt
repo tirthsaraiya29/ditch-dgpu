@@ -86,7 +86,7 @@ fun ConnectionsScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text("No Active Connections", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Pair with a running laptop host using a 6-digit code from `ditch pair`.", color = c.textSecondary, fontSize = 13.sp)
+                        Text("Pair with a running laptop host using a 6-digit code from `ditch pair`. For remote access, expose port 4190 via free blind-TLS tunnel `opentunnel.xyz` (`opentunnel route add 4190`) and set `DITCH_PUBLIC_URL` on the host.", color = c.textSecondary, fontSize = 13.sp)
                     }
                 }
 

@@ -19,7 +19,7 @@ class HostStore(context: Context) {
         set(value) = prefs.edit().putString("device_id", value).apply()
 
     var selectedProject: String
-        get() = prefs.getString("selected_project", "capstone") ?: "capstone"
+        get() = prefs.getString("selected_project", "") ?: ""
         set(value) = prefs.edit().putString("selected_project", value).apply()
 
     var themeMode: ThemeMode

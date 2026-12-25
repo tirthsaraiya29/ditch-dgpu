@@ -26,9 +26,9 @@ data class UiState(
     val syntaxThemeId: String = "opencode",
     val languageCode: String = "system",
     // Workspace
-    val projects: List<ProjectItem> = SampleData.projects,
-    val selectedProject: String = "capstone",
-    val sessions: List<DitchSession> = SampleData.sessions,
+    val projects: List<ProjectItem> = emptyList(),
+    val selectedProject: String = "",
+    val sessions: List<DitchSession> = emptyList(),
     val activeSession: DitchSession? = null,
     val selectedAgent: String = "Build",
     val selectedModel: String = SampleData.models.first(),

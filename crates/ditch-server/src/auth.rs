@@ -164,6 +164,12 @@ impl AuthStore {
 }
 
 fn advertised_url(listen_addr: &str) -> String {
+    if let Ok(public_url) = std::env::var("DITCH_PUBLIC_URL") {
+        let trimmed = public_url.trim().trim_end_matches('/');
+        if !trimmed.is_empty() && (trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+            return trimmed.to_owned();
+        }
+    }
     let port = listen_addr.rsplit(':').next().unwrap_or("4190");
     let host = if listen_addr.starts_with("0.0.0.0:") || listen_addr.starts_with("[::]:") {
         detect_lan_ipv4().unwrap_or_else(|| "127.0.0.1".into())

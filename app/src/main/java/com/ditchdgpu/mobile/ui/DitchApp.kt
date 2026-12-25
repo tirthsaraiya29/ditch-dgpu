@@ -1,5 +1,6 @@
 package com.ditchdgpu.mobile.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -41,7 +42,28 @@ fun DitchApp(
     val state by vm.state.collectAsStateWithLifecycle()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    var currentScreen by remember { mutableStateOf<AppScreen>(AppScreen.Home) }
+    val backStack = remember { mutableStateListOf<AppScreen>(AppScreen.Home) }
+    val currentScreen = backStack.lastOrNull() ?: AppScreen.Home
+
+    fun navigateTo(screen: AppScreen) {
+        if (backStack.lastOrNull() != screen) {
+            backStack.add(screen)
+        }
+    }
+
+    fun goBack() {
+        if (backStack.size > 1) {
+            backStack.removeAt(backStack.lastIndex)
+        }
+    }
+
+    BackHandler(enabled = drawerState.isOpen || backStack.size > 1) {
+        if (drawerState.isOpen) {
+            scope.launch { drawerState.close() }
+        } else {
+            goBack()
+        }
+    }
 
     LaunchedEffect(pairUri) {
         if (pairUri != null) {
@@ -50,7 +72,7 @@ fun DitchApp(
             val host = pairUri.getQueryParameter("host").orEmpty()
             if (url.isNotBlank() && code.length >= 6) {
                 vm.pair(url, code, if (host.isNotBlank()) "Android (${android.os.Build.MODEL})" else "Android companion")
-                currentScreen = AppScreen.Settings(SettingsRoute.Connections)
+                navigateTo(AppScreen.Settings(SettingsRoute.Connections))
             }
             onPairUriConsumed()
         }
@@ -69,16 +91,18 @@ fun DitchApp(
                     activeSessionId = state.activeSession?.id,
                     onSelectSession = { session ->
                         vm.selectSession(session)
-                        currentScreen = AppScreen.Home
+                        backStack.clear()
+                        backStack.add(AppScreen.Home)
                         scope.launch { drawerState.close() }
                     },
                     onNewSession = {
                         vm.newSession()
-                        currentScreen = AppScreen.Home
+                        backStack.clear()
+                        backStack.add(AppScreen.Home)
                         scope.launch { drawerState.close() }
                     },
                     onOpenSettings = {
-                        currentScreen = AppScreen.Settings(SettingsRoute.Hub)
+                        navigateTo(AppScreen.Settings(SettingsRoute.Hub))
                         scope.launch { drawerState.close() }
                     },
                 )
@@ -105,47 +129,47 @@ fun DitchApp(
                         onOpenModelPicker = vm::triggerModelPickerLoad,
                         onSend = vm::sendMessage,
                         onStop = vm::stopGeneration,
-                        onOpenConnections = { currentScreen = AppScreen.Settings(SettingsRoute.Connections) },
+                        onOpenConnections = { navigateTo(AppScreen.Settings(SettingsRoute.Connections)) },
                     )
                     is AppScreen.Settings -> when (screen.route) {
                         SettingsRoute.Hub -> SettingsScreen(
                             state = state,
-                            onBack = { currentScreen = AppScreen.Home },
-                            onNavigate = { currentScreen = AppScreen.Settings(it) },
+                            onBack = ::goBack,
+                            onNavigate = { navigateTo(AppScreen.Settings(it)) },
                         )
                         SettingsRoute.Appearance -> AppearanceScreen(
                             state = state,
-                            onBack = { currentScreen = AppScreen.Settings(SettingsRoute.Hub) },
+                            onBack = ::goBack,
                             onSelectMode = vm::setThemeMode,
-                            onOpenThemes = { currentScreen = AppScreen.Settings(SettingsRoute.Themes) },
+                            onOpenThemes = { navigateTo(AppScreen.Settings(SettingsRoute.Themes)) },
                         )
                         SettingsRoute.Themes -> ThemesPickerScreen(
                             state = state,
-                            onBack = { currentScreen = AppScreen.Settings(SettingsRoute.Appearance) },
+                            onBack = ::goBack,
                             onSelectTheme = vm::setSyntaxTheme,
                         )
                         SettingsRoute.Language -> LanguageScreen(
                             state = state,
-                            onBack = { currentScreen = AppScreen.Settings(SettingsRoute.Hub) },
+                            onBack = ::goBack,
                             onSelectLanguage = vm::setLanguage,
                         )
                         SettingsRoute.Sessions -> SessionsSettingsScreen(
                             state = state,
-                            onBack = { currentScreen = AppScreen.Settings(SettingsRoute.Hub) },
+                            onBack = ::goBack,
                             onToggle = vm::updateToggle,
                             onSelectVerbosity = vm::setVerbosity,
                             onSelectGroupBy = vm::setGroupBy,
                         )
                         SettingsRoute.Connections -> ConnectionsScreen(
                             state = state,
-                            onBack = { currentScreen = AppScreen.Settings(SettingsRoute.Hub) },
+                            onBack = ::goBack,
                             onLoad = vm::loadConnections,
                             onPair = vm::pair,
                             onDisconnect = vm::disconnect,
                         )
                         SettingsRoute.Models -> ModelsSettingsScreen(
                             state = state,
-                            onBack = { currentScreen = AppScreen.Settings(SettingsRoute.Hub) },
+                            onBack = ::goBack,
                             onSelectFilterMode = vm::setModelFilterMode,
                             onToggleModel = vm::toggleModelVisibility,
                             onShowEveryModel = vm::showEveryModel,
@@ -153,27 +177,27 @@ fun DitchApp(
                         )
                         SettingsRoute.Voice -> VoiceScreen(
                             state = state,
-                            onBack = { currentScreen = AppScreen.Settings(SettingsRoute.Hub) },
+                            onBack = ::goBack,
                             onToggleVoice = { vm.updateToggle("enableVoice", it) },
                         )
                         SettingsRoute.Notifications -> NotificationsScreen(
                             state = state,
-                            onBack = { currentScreen = AppScreen.Settings(SettingsRoute.Hub) },
+                            onBack = ::goBack,
                             onToggleNotifications = { vm.updateToggle("notificationsEnabled", it) },
                             onSelectNotifyAbout = vm::setNotifyAbout,
                         )
                         SettingsRoute.WhatsNew -> WhatsNewScreen(
-                            onBack = { currentScreen = AppScreen.Settings(SettingsRoute.Hub) },
+                            onBack = ::goBack,
                         )
                         SettingsRoute.Experimental -> ExperimentalScreen(
                             state = state,
-                            onBack = { currentScreen = AppScreen.Settings(SettingsRoute.Hub) },
+                            onBack = ::goBack,
                             onToggle = vm::updateToggle,
                             onVolumeChange = vm::setSoundVolume,
                         )
                         SettingsRoute.Developer -> DeveloperScreen(
                             state = state,
-                            onBack = { currentScreen = AppScreen.Settings(SettingsRoute.Hub) },
+                            onBack = ::goBack,
                             onToggle = vm::updateToggle,
                             onSelectSlowMotion = vm::setSlowMotion,
                         )

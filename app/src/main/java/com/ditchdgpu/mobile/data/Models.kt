@@ -135,80 +135,12 @@ sealed interface HostEvent {
 }
 
 object SampleData {
-    val defaultServerId = "2cd8a961d08a8ac4"
-    val defaultEndpointHint = "...opentunnel.xyz · Internet"
+    val defaultServerId = "unpaired"
+    val defaultEndpointHint = "Not paired"
 
-    val projects = listOf(
-        ProjectItem("capstone", "capstone", "~/projects/capstone", "main"),
-        ProjectItem("network", "network", "~/projects/network", "dev"),
-        ProjectItem("whisk", "Whisk", "~/projects/Whisk", "main"),
-        ProjectItem("pico", "Pico", "~/projects/Pico", "feat/audio"),
-        ProjectItem("tether", "Tether", "~/projects/Tether", "main"),
-        ProjectItem("wiki", "wiki", "~/projects/wiki", "main"),
-    )
+    val projects: List<ProjectItem> = emptyList()
 
-    val sessions = listOf(
-        DitchSession(
-            id = "s-1",
-            title = "Refactor session drawer spacing",
-            agentMode = "build",
-            model = "qwen3-coder-30b",
-            project = "capstone",
-            preview = "Updated padding tokens and sticky footer alignment to match 48dp targets across narrow phones.",
-            relativeTime = "1d",
-            messages = emptyList(),
-        ),
-        DitchSession(
-            id = "s-2",
-            title = "Debug Vulkan queue submission stall",
-            agentMode = "plan",
-            model = "deepseek-r1-14b",
-            project = "network",
-            preview = "Checked fence timeout handling when resuming from laptop suspend on integrated graphics.",
-            relativeTime = "2d",
-            messages = emptyList(),
-        ),
-        DitchSession(
-            id = "s-3",
-            title = "Add keyboard shortcut sheet",
-            agentMode = "build",
-            model = "qwen3-coder-30b",
-            project = "Whisk",
-            preview = "Wired Escape dismissal and Tab focus traversal for the modal command switcher.",
-            relativeTime = "3d",
-            messages = emptyList(),
-        ),
-        DitchSession(
-            id = "s-4",
-            title = "Trim APK size and remove unused assets",
-            agentMode = "build",
-            model = "llama-3.3-8b-local",
-            project = "Pico",
-            preview = "Dropped redundant vector resources and verified debug assembly builds in under 40s.",
-            relativeTime = "6d",
-            messages = emptyList(),
-        ),
-        DitchSession(
-            id = "s-5",
-            title = "Review pairing token expiry rules",
-            agentMode = "plan",
-            model = "deepseek-r1-14b",
-            project = "Tether",
-            preview = "Confirmed 60-second OTP window and SHA-256 token hashing prevent replay attempts.",
-            relativeTime = "Dec 18",
-            messages = emptyList(),
-        ),
-        DitchSession(
-            id = "s-6",
-            title = "Document offline cache fallback",
-            agentMode = "build",
-            model = "qwen3-coder-30b",
-            project = "wiki",
-            preview = "Added notes describing local-first reads when the laptop tunnel is unreachable.",
-            relativeTime = "Dec 14",
-            messages = emptyList(),
-        ),
-    )
+    val sessions: List<DitchSession> = emptyList()
 
     val models = listOf(
         "qwen3-coder-30b",
