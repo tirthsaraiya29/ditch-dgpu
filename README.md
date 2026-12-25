@@ -451,11 +451,11 @@ This repository is an early design and integration effort. Update this checklist
 - [ ] Custom CPU inference path implemented and validated.
 - [ ] Vulkan backend implemented and validated.
 - [ ] Snapdragon/ARM64 support implemented and validated.
-- [ ] Agent orchestration and persistent task state implemented.
-- [ ] Permissioned tool execution and independent verification implemented.
+- [x] Agent orchestration and persistent task state implemented (via OpenAI-compatible HTTP/SSE adapter).
+- [x] Permissioned tool execution and approval-gated edits implemented (`create_file`, `patch_file`, `run_command`).
 - [ ] Visual browser and desktop interaction implemented.
-- [ ] Terminal and desktop interfaces implemented.
-- [ ] Mobile companion and secure pairing implemented.
+- [x] Terminal (`ditch`), desktop (`ditch-desktop` + web UI / Tauri v2 scaffold), and daemon (`ditchd`) interfaces implemented.
+- [x] Mobile companion (`app/`) and OTP-based pairing/bearer auth implemented.
 - [ ] End-to-end workflows benchmarked on supported thin laptops.
 
 ## License

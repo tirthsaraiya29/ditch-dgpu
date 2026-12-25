@@ -1,0 +1,178 @@
+use anyhow::Result;
+use ditch_core::{DeviceInfo, PairingCompleteResponse, PairingStartResponse};
+use rand::Rng;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use uuid::Uuid;
+
+const PAIRING_TTL_MS: u128 = 60_000;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct StoredDevice {
+    id: Uuid,
+    name: String,
+    token_sha256: String,
+    created_at_unix_ms: u128,
+    last_seen_unix_ms: u128,
+}
+
+#[derive(Clone, Debug)]
+struct ActivePairing {
+    code: String,
+    expires_at_unix_ms: u128,
+}
+
+pub struct AuthStore {
+    path: PathBuf,
+    devices: Vec<StoredDevice>,
+    pending_pair: Option<ActivePairing>,
+}
+
+impl AuthStore {
+    pub fn open(path: PathBuf) -> Result<Self> {
+        let devices = if path.exists() {
+            let raw = fs::read_to_string(&path)?;
+            serde_json::from_str(&raw).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        Ok(Self { path, devices, pending_pair: None })
+    }
+
+    pub fn start_pairing(&mut self, suggested_url: String) -> PairingStartResponse {
+        let code = format!("{:06}", rand::thread_rng().gen_range(0..1_000_000u32));
+        let expires_at_unix_ms = now_ms() + PAIRING_TTL_MS;
+        self.pending_pair = Some(ActivePairing { code: code.clone(), expires_at_unix_ms });
+        PairingStartResponse { code, expires_at_unix_ms, suggested_url }
+    }
+
+    pub fn complete_pairing(&mut self, code: &str, device_name: &str) -> Result<PairingCompleteResponse> {
+        let active = self
+            .pending_pair
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("no active pairing code"))?;
+        if now_ms() > active.expires_at_unix_ms {
+            self.pending_pair = None;
+            anyhow::bail!("pairing code expired");
+        }
+        if active.code != code.trim() {
+            anyhow::bail!("invalid pairing code");
+        }
+        self.pending_pair = None;
+
+        let mut raw_token = [0u8; 32];
+        rand::thread_rng().fill(&mut raw_token);
+        let token = hex::encode(raw_token);
+        let now = now_ms();
+        let name = if device_name.trim().is_empty() {
+            "Paired device".to_owned()
+        } else {
+            device_name.trim().chars().take(64).collect()
+        };
+        let device = StoredDevice {
+            id: Uuid::new_v4(),
+            name: name.clone(),
+            token_sha256: sha256_hex(&token),
+            created_at_unix_ms: now,
+            last_seen_unix_ms: now,
+        };
+        let id = device.id;
+        self.devices.push(device);
+        self.persist()?;
+        Ok(PairingCompleteResponse { device_id: id, token, device_name: name })
+    }
+
+    pub fn verify_token(&mut self, bearer: &str) -> bool {
+        let digest = sha256_hex(bearer.trim());
+        for d in &mut self.devices {
+            if constant_time_eq(d.token_sha256.as_bytes(), digest.as_bytes()) {
+                d.last_seen_unix_ms = now_ms();
+                let _ = self.persist();
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn list_devices(&self) -> Vec<DeviceInfo> {
+        self.devices
+            .iter()
+            .map(|d| DeviceInfo {
+                id: d.id,
+                name: d.name.clone(),
+                created_at_unix_ms: d.created_at_unix_ms,
+                last_seen_unix_ms: d.last_seen_unix_ms,
+            })
+            .collect()
+    }
+
+    pub fn revoke(&mut self, id: Uuid) -> Result<bool> {
+        let before = self.devices.len();
+        self.devices.retain(|d| d.id != id);
+        let removed = self.devices.len() != before;
+        if removed {
+            self.persist()?;
+        }
+        Ok(removed)
+    }
+
+    fn persist(&self) -> Result<()> {
+        if let Some(parent) = self.path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let json = serde_json::to_string_pretty(&self.devices)?;
+        fs::write(&self.path, json)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o600));
+        }
+        Ok(())
+    }
+}
+
+fn sha256_hex(input: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(input.as_bytes());
+    hex::encode(h.finalize())
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn now_ms() -> u128 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pairing_lifecycle_and_revocation() {
+        let path = std::env::temp_dir().join(format!("ditch-auth-{}.json", Uuid::new_v4()));
+        let mut auth = AuthStore::open(path.clone()).unwrap();
+        let started = auth.start_pairing("http://127.0.0.1:4190".into());
+        assert!(auth.complete_pairing("000000", "bad").is_err() || started.code == "000000");
+        let started = auth.start_pairing("http://127.0.0.1:4190".into());
+        let paired = auth.complete_pairing(&started.code, "Phone").unwrap();
+        assert!(auth.verify_token(&paired.token));
+        assert!(!auth.verify_token("wrong"));
+        assert!(auth.revoke(paired.device_id).unwrap());
+        assert!(!auth.verify_token(&paired.token));
+        let _ = fs::remove_file(path);
+    }
+}

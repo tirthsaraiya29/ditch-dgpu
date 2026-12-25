@@ -1,34 +1,96 @@
+mod client;
+mod tui;
+
 use anyhow::Result;
 use clap::{Parser, Subcommand};
+use client::{ensure_daemon, DaemonClient};
 use ditch_core::SessionStore;
-mod tui;
 
 #[derive(Parser)]
 #[command(name = "ditch", version, about = "Ditch dGPU local agent workspace")]
-struct Args { #[command(subcommand)] command: Option<Command> }
+struct Args {
+    #[arg(long, default_value = "http://127.0.0.1:4190", global = true)]
+    server: String,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Open the interactive terminal workspace.
     Tui,
     /// List locally persisted sessions.
     Sessions,
+    /// List models from the configured inference endpoint.
+    Models,
+    /// Generate a short-lived pairing code for the Android companion.
+    Pair,
     /// Print runtime configuration diagnostics.
     Doctor,
 }
-fn main() -> Result<()> {
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let args = Args::parse();
     let store = SessionStore::default_location()?;
-    match Args::parse().command.unwrap_or(Command::Tui) {
-        Command::Tui => tui::run(store),
+
+    match args.command.unwrap_or(Command::Tui) {
+        Command::Tui => {
+            let mut spawned = ensure_daemon(&args.server).await.ok().flatten();
+            let client = DaemonClient::new(&args.server)?;
+            let res = tui::run(client).await;
+            if let Some(mut child) = spawned.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            res
+        }
         Command::Sessions => {
-            for session in store.list()? { println!("{}  {}  ({} messages)", session.id, session.title, session.messages.len()); }
+            for session in store.list()? {
+                println!("{}  {}  ({} messages)", session.id, session.title, session.messages.len());
+            }
+            Ok(())
+        }
+        Command::Models => {
+            let client = DaemonClient::new(&args.server)?;
+            let payload = client.list_models().await?;
+            println!("Endpoint: {}", payload.endpoint);
+            println!("Active model: {}", payload.active_model);
+            if let Some(err) = payload.error {
+                println!("Error: {err}");
+            } else {
+                for m in payload.models {
+                    println!("  {}", m.id);
+                }
+            }
+            Ok(())
+        }
+        Command::Pair => {
+            let client = DaemonClient::new(&args.server)?;
+            let pair = client.pair_start().await?;
+            println!("Pairing code: {}", pair.code);
+            println!("Host URL:     {}", pair.suggested_url);
+            println!("Expires (ms): {}", pair.expires_at_unix_ms);
             Ok(())
         }
         Command::Doctor => {
             println!("Ditch dGPU runtime diagnostics");
-            println!("Session store: {}", store.root().display());
-            println!("Inference endpoint: {}", std::env::var("DITCH_API_BASE").unwrap_or_else(|_| "http://127.0.0.1:8080/v1".into()));
-            println!("Model: {}", std::env::var("DITCH_MODEL").unwrap_or_else(|_| "local-model".into()));
-            println!("A compatible local inference endpoint must be running before chat can generate responses.");
+            println!("Session store:      {}", store.root().display());
+            println!("Daemon URL:         {}", args.server);
+            println!(
+                "Inference endpoint: {}",
+                std::env::var("DITCH_API_BASE").unwrap_or_else(|_| "http://127.0.0.1:8080/v1".into())
+            );
+            println!(
+                "Model:              {}",
+                std::env::var("DITCH_MODEL").unwrap_or_else(|_| "local-model".into())
+            );
+            if let Ok(client) = DaemonClient::new(&args.server) {
+                match client.health().await {
+                    Ok(h) => println!("Daemon status:      ok (v{}, protocol {}.{})", h.version, h.protocol_major, h.protocol_minor),
+                    Err(_) => println!("Daemon status:      not running (ditch tui auto-starts loopback ditchd)"),
+                }
+            }
             Ok(())
         }
     }

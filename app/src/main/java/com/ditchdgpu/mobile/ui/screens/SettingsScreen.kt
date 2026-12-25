@@ -1,56 +1,96 @@
 package com.ditchdgpu.mobile.ui.screens
 
-import android.content.Context
-import android.net.Uri
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import com.ditchdgpu.mobile.BuildConfig
-
-private const val PREFS_NAME="ditch_mobile_settings"
-private const val PREF_HOST_ENDPOINT="host_endpoint"
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ditchdgpu.mobile.ui.UiState
+import com.ditchdgpu.mobile.ui.theme.LocalDitchColors
 
 @Composable
-fun SettingsScreen() {
-    val context=LocalContext.current
-    val preferences=remember {context.getSharedPreferences(PREFS_NAME,Context.MODE_PRIVATE)}
-    var endpoint by remember {mutableStateOf(preferences.getString(PREF_HOST_ENDPOINT,"") ?: "")}
-    var status by remember {mutableStateOf("No host endpoint saved")}
+fun SettingsScreen(
+    state: UiState,
+    onPair: (url: String, code: String, deviceName: String) -> Unit,
+    onDisconnect: () -> Unit,
+    onToggleTheme: () -> Unit,
+    onToggleTokenSpeed: () -> Unit,
+) {
+    val c = LocalDitchColors.current
+    var url by remember(state.hostUrl) { mutableStateOf(state.hostUrl.ifBlank { "http://192.168.1.10:4190" }) }
+    var code by remember { mutableStateOf("") }
+    var deviceName by remember { mutableStateOf("Android companion") }
+
     ScreenColumn {
-        Eyebrow("CLIENT / CONFIGURATION")
-        ScreenTitle("Settings","Configure the host address used by a future authenticated connection.")
-        DataRow("APPLICATION","Ditch dGPU for Android")
-        DataRow("VERSION",BuildConfig.VERSION_NAME)
-        DataRow("APPEARANCE","Dark · fixed")
-        OutlinedTextField(value=endpoint,onValueChange={endpoint=it},modifier=Modifier.fillMaxWidth(),
-            label={Text("Host base URL")},placeholder={Text("https://192.168.1.10:8443")},singleLine=true,
-            supportingText={Text("HTTP(S) URL only. Saving does not connect or authenticate.")})
-        Button(onClick={
-            val parsed=Uri.parse(endpoint.trim())
-            val valid=parsed.scheme in listOf("http","https") && !parsed.host.isNullOrBlank() && parsed.userInfo==null
-            status=if(!valid) "Invalid URL. Use an HTTP(S) URL with a hostname or IP and no embedded credentials."
-            else if(preferences.edit().putString(PREF_HOST_ENDPOINT,endpoint.trim()).commit())
-                "Endpoint saved locally. Host connection is not implemented."
-            else "Could not persist the endpoint on this device."
-        },modifier=Modifier.fillMaxWidth()){Text("Save host address")}
-        Button(onClick={
-            endpoint=""
-            status=if(preferences.edit().remove(PREF_HOST_ENDPOINT).commit()) "Saved host address cleared" else "Could not clear saved address"
-        },modifier=Modifier.fillMaxWidth()){Text("Clear saved address")}
-        DataRow("HOST ENDPOINT",if(endpoint.isBlank()) "Not configured" else endpoint)
-        DataRow("CONNECTION","Not connected · transport unavailable")
-        DataRow("SECURE PAIRING","Not implemented")
-        Text(status)
-        EmptyState("Connection is configuration-only",
-            "No authenticated host transport, discovery, pairing or credential vault is implemented. Saving an address does not claim that a host is reachable or trusted.")
-        Eyebrow("CLIENT FOUNDATION · IN PROGRESS")
+        ScreenTitle("Settings", "Host pairing, appearance, and display options.")
+        StatusLine(if (state.isPaired) "Paired: ${state.hostUrl}" else "Not paired", state.isPaired)
+
+        state.errorMessage?.let { Text(it, color = c.error, fontSize = 12.sp) }
+        state.statusNotice?.let { Text(it, color = c.success, fontSize = 12.sp) }
+
+        if (!state.isPaired) {
+            OutlinedTextField(
+                value = url,
+                onValueChange = { url = it },
+                label = { Text("Host URL") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = code,
+                onValueChange = { code = it },
+                label = { Text("6-digit pairing code") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = deviceName,
+                onValueChange = { deviceName = it },
+                label = { Text("Device name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                "Run `ditchd --listen 0.0.0.0:4190` and `ditch pair` on your laptop to get a one-time code.",
+                color = c.textMuted,
+                fontSize = 12.sp,
+            )
+            Button(
+                onClick = { onPair(url, code, deviceName) },
+                enabled = !state.isLoading && url.isNotBlank() && code.length >= 6,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) {
+                Text(if (state.isLoading) "Pairing..." else "Pair with host")
+            }
+        } else {
+            OutlinedButton(
+                onClick = onDisconnect,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) {
+                Text("Disconnect host", color = c.error)
+            }
+        }
+
+        HorizontalDivider(color = c.border)
+
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Dark theme", color = c.textPrimary, fontSize = 14.sp)
+            Switch(checked = state.darkTheme, onCheckedChange = { onToggleTheme() })
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Show token speed", color = c.textPrimary, fontSize = 14.sp)
+            Switch(checked = state.showTokenSpeed, onCheckedChange = { onToggleTokenSpeed() })
+        }
     }
 }

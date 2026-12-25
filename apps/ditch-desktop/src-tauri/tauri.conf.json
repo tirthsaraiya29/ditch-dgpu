@@ -1,0 +1,24 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Ditch dGPU",
+  "version": "0.1.0",
+  "identifier": "com.ditchdgpu.desktop",
+  "build": {
+    "frontendDist": "../ui/dist",
+    "devUrl": "http://127.0.0.1:4190"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Ditch dGPU",
+        "width": 1240,
+        "height": 820,
+        "minWidth": 640,
+        "minHeight": 480
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' http://127.0.0.1:4190; style-src 'self' 'unsafe-inline'; connect-src 'self' http://127.0.0.1:4190 ws://127.0.0.1:4190"
+    }
+  }
+}

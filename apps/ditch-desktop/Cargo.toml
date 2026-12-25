@@ -7,7 +7,6 @@ rust-version.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-eframe.workspace = true
+clap.workspace = true
+reqwest.workspace = true
 tokio.workspace = true
-uuid.workspace = true
-ditch-core = { path = "../../crates/ditch-core" }

@@ -2,3 +2,8 @@
 **/target/
 *.log
 .DS_Store
+.gradle/
+app/build/
+.kotlin/
+apps/ditch-desktop/ui/node_modules/
+apps/ditch-desktop/ui/dist/

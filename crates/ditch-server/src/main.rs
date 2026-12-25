@@ -1,0 +1,90 @@
+mod auth;
+mod routes;
+mod state;
+
+use anyhow::Result;
+use auth::AuthStore;
+use clap::Parser;
+use ditch_core::{SessionStore, TelemetryCollector, ToolExecutor};
+use state::{AppState, RuntimeConfig};
+use std::{
+    collections::HashMap,
+    net::SocketAddr,
+    path::PathBuf,
+    sync::Arc,
+    time::Instant,
+};
+use tokio::sync::{broadcast, Mutex, RwLock};
+
+#[derive(Parser)]
+#[command(name = "ditchd", version, about = "Ditch dGPU local control-plane daemon")]
+struct Args {
+    #[arg(long, default_value = "127.0.0.1:4190")]
+    listen: String,
+    #[arg(long)]
+    project: Option<PathBuf>,
+    #[arg(long)]
+    api_base: Option<String>,
+    #[arg(long)]
+    model: Option<String>,
+    #[arg(long)]
+    static_dir: Option<PathBuf>,
+    #[arg(long)]
+    print_pair_code: bool,
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let args = Args::parse();
+    let project = args.project.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let store = SessionStore::default_location()?;
+    let tools = ToolExecutor::new(&project)?;
+    let mut cfg = RuntimeConfig::from_env();
+    if let Some(url) = args.api_base {
+        cfg.api_base = url;
+    }
+    if let Some(model) = args.model {
+        cfg.model = model;
+    }
+
+    let auth_path = store.root().parent().unwrap_or(store.root()).join("devices.json");
+    let mut auth = AuthStore::open(auth_path)?;
+    if args.print_pair_code {
+        let pair = auth.start_pairing(format!("http://{}", args.listen));
+        println!("PAIR_CODE={} EXPIRES_MS={}", pair.code, pair.expires_at_unix_ms);
+    }
+
+    let (events, _) = broadcast::channel(256);
+    let state = AppState {
+        store,
+        tools,
+        config: Arc::new(RwLock::new(cfg)),
+        auth: Arc::new(Mutex::new(auth)),
+        telemetry: Arc::new(Mutex::new(TelemetryCollector::new())),
+        events,
+        active_runs: Arc::new(Mutex::new(HashMap::new())),
+        approvals: Arc::new(Mutex::new(HashMap::new())),
+        listen_addr: args.listen.clone(),
+        started_at: Instant::now(),
+    };
+
+    let static_dir = args.static_dir.or_else(|| {
+        let candidate = PathBuf::from("apps/ditch-desktop/ui/dist");
+        candidate.is_dir().then_some(candidate)
+    });
+
+    let app = routes::build_router(state.clone(), static_dir);
+    let addr: SocketAddr = args.listen.parse()?;
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    println!("ditchd listening on http://{addr}");
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+        .with_graceful_shutdown(async move {
+            let _ = tokio::signal::ctrl_c().await;
+            let runs = state.active_runs.lock().await;
+            for tok in runs.values() {
+                tok.cancel();
+            }
+        })
+        .await?;
+    Ok(())
+}
