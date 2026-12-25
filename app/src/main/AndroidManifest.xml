@@ -5,6 +5,7 @@
         android:label="Ditch dGPU"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
+        <!-- nosemgrep: java.android.security.exported_activity.exported_activity -- Android requires the launcher entry point to be exported; it exposes only the MAIN/LAUNCHER intent filter. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
