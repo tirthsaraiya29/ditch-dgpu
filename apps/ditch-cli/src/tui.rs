@@ -1,200 +1,194 @@
 use anyhow::Result;
 use crossterm::{
-    event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
-    execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+    event::{self,Event,KeyCode,KeyEventKind,KeyModifiers},
+    execute,terminal::{disable_raw_mode,enable_raw_mode,EnterAlternateScreen,LeaveAlternateScreen},
 };
-use ditch_core::{AuditEvent, InferenceClient, InferenceConfig, Message, MessageRole, Session, SessionStore, Task, WorkspaceStore};
+use ditch_core::{
+    ApprovalDecision,AuditEvent,InferenceClient,InferenceConfig,Message,MessageRole,
+    Session,SessionStore,StepStatus,Task,TaskStatus,WorkspaceStore,
+};
 use ratatui::{
-    layout::{Constraint, Direction, Layout},
-    style::{Color, Modifier, Style},
-    text::{Line, Span},
-    widgets::{Block, Borders, List, ListItem, Paragraph, Wrap},
+    layout::{Constraint,Direction,Layout},
+    style::{Color,Modifier,Style},
+    text::{Line,Span},
+    widgets::{Block,Borders,List,ListItem,Paragraph,Wrap},
     Terminal,
 };
-use std::{
-    io,
-    sync::mpsc::{self, Receiver},
-    time::Duration,
-};
+use std::{io,sync::mpsc::{self,Receiver},time::Duration};
 
 struct TerminalGuard;
 impl TerminalGuard {
-    fn enter() -> Result<Self> {
-        enable_raw_mode()?;
-        execute!(io::stdout(), EnterAlternateScreen)?;
-        Ok(Self)
-    }
+    fn enter()->Result<Self>{enable_raw_mode()?;execute!(io::stdout(),EnterAlternateScreen)?;Ok(Self)}
 }
 impl Drop for TerminalGuard {
-    fn drop(&mut self) {
-        let _ = disable_raw_mode();
-        let _ = execute!(io::stdout(), LeaveAlternateScreen);
-    }
+    fn drop(&mut self){let _=disable_raw_mode();let _=execute!(io::stdout(),LeaveAlternateScreen);}
 }
-
-pub fn run(store: SessionStore) -> Result<()> {
-    let _guard = TerminalGuard::enter()?;
-    let mut terminal = Terminal::new(ratatui::backend::CrosstermBackend::new(io::stdout()))?;
-    let mut session = match store.list()?.into_iter().next() {
-        Some(session) => session,
-        None => store.create()?,
-    };
-    let mut input = String::new();
-    let mut task_input = String::new();
-    let mut task_input_mode = false;
-    let workspace = WorkspaceStore::open(store.root().parent().unwrap_or(store.root()).join("workspace.jsonl"))?;
-    let mut status = "Ready · Ctrl+N session · Ctrl+T task · Ctrl+P next · Ctrl+Shift+P previous · Enter send · Esc quit".to_owned();
-    let client = InferenceClient::new(InferenceConfig::default())?;
-    let mut response_rx: Option<Receiver<Result<String, String>>> = None;
-    let mut pending = false;
-
-    loop {
-        if let Some(result) = response_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            response_rx = None;
-            pending = false;
-            match result {
-                Ok(answer) => {
-                    session.push(Message::new(MessageRole::Assistant, answer));
-                    store.save(&session)?;
-                    status = "Response saved locally".into();
-                }
-                Err(error) => status = format!("Inference unavailable: {error}"),
-            }
+#[derive(Clone,Copy,PartialEq,Eq)]
+enum View{Chat,Tasks,Approvals,Activity}
+impl View{
+    fn title(self)->&'static str{match self{Self::Chat=>"CHAT",Self::Tasks=>"TASKS",Self::Approvals=>"APPROVALS",Self::Activity=>"ACTIVITY"}}
+    fn next(self)->Self{match self{Self::Chat=>Self::Tasks,Self::Tasks=>Self::Approvals,Self::Approvals=>Self::Activity,Self::Activity=>Self::Chat}}
+    fn previous(self)->Self{match self{Self::Chat=>Self::Activity,Self::Tasks=>Self::Chat,Self::Approvals=>Self::Tasks,Self::Activity=>Self::Approvals}}
+}
+#[derive(Clone,Copy,PartialEq,Eq)]
+enum InputMode{Chat,Task,Criterion}
+pub fn run(store:SessionStore)->Result<()>{
+    let _guard=TerminalGuard::enter()?;
+    let mut terminal=Terminal::new(ratatui::backend::CrosstermBackend::new(io::stdout()))?;
+    let mut session=match store.list()?.into_iter().next(){Some(s)=>s,None=>store.create()?};
+    let workspace=WorkspaceStore::open(store.root().parent().unwrap_or(store.root()).join("workspace.jsonl"))?;
+    let client=InferenceClient::new(InferenceConfig::default())?;
+    let mut view=View::Chat;let mut mode=InputMode::Chat;
+    let mut input=String::new();let mut status="Ready · F1–F4 navigate · Ctrl+N new session · Ctrl+T task · Enter send · Esc quit".to_owned();
+    let mut pending=false;let mut response_rx:Option<Receiver<Result<String,String>>>=None;
+    let mut selected_task:Option<uuid::Uuid>=None;let mut selected_approval:Option<uuid::Uuid>=None;
+    let mut session_index=0usize;let mut message_scroll=0u16;
+    loop{
+        if let Some(result)=response_rx.as_ref().and_then(|rx|rx.try_recv().ok()){
+            response_rx=None;pending=false;
+            match result{Ok(answer)=>{session.push(Message::new(MessageRole::Assistant,answer));store.save(&session)?;status="Response saved locally".into();},
+                Err(e)=>status=format!("Inference unavailable: {e}")}
         }
-
-        let messages = session.messages.iter().map(|message| {
-            let (role, color) = match message.role {
-                MessageRole::User => ("YOU", Color::Cyan),
-                MessageRole::Assistant => ("DITCH", Color::Green),
-                MessageRole::System => ("SYSTEM", Color::Yellow),
-            };
-            ListItem::new(vec![
-                Line::from(Span::styled(role, Style::default().fg(color).add_modifier(Modifier::BOLD))),
-                Line::from(message.content.as_str()),
-                Line::from(""),
-            ])
+        let tasks=workspace.tasks()?.into_iter().filter(|t|t.session_id==session.id).collect::<Vec<_>>();
+        if selected_task.is_none()||!tasks.iter().any(|t|Some(t.id)==selected_task){selected_task=tasks.first().map(|t|t.id);}
+        let approvals=workspace.approvals()?;
+        let pending_approvals=approvals.iter().filter(|a|a.decision==ApprovalDecision::Pending).collect::<Vec<_>>();
+        if selected_approval.is_none()||!pending_approvals.iter().any(|a|Some(a.id)==selected_approval){selected_approval=pending_approvals.first().map(|a|a.id);}
+        let messages=session.messages.iter().skip(message_scroll as usize).map(|m|{
+            let (label,color)=match m.role{MessageRole::User=>("YOU",Color::Cyan),MessageRole::Assistant=>("DITCH",Color::Green),MessageRole::System=>("SYSTEM",Color::Yellow)};
+            ListItem::new(vec![Line::from(Span::styled(label,Style::default().fg(color).add_modifier(Modifier::BOLD))),
+                Line::from(m.content.as_str()),Line::from("")])
         }).collect::<Vec<_>>();
-
-        terminal.draw(|frame| {
-            let columns=Layout::default().direction(Direction::Horizontal)
-                .constraints([Constraint::Percentage(30),Constraint::Percentage(70)]).split(frame.area());
-            let sidebar=Layout::default().direction(Direction::Vertical)
-                .constraints([Constraint::Length(3),Constraint::Min(4)]).split(columns[0]);
-            let main=Layout::default().direction(Direction::Vertical)
-                .constraints([Constraint::Length(3),Constraint::Min(5),Constraint::Length(5),Constraint::Length(1)]).split(columns[1]);
-            let task_items=workspace.tasks().unwrap_or_default().into_iter().filter(|task|task.session_id==session.id)
-                .map(|task|ListItem::new(format!("{:?} · {}",task.status,task.title))).collect::<Vec<_>>();
-            frame.render_widget(Paragraph::new(" DITCH / TASKS ").block(Block::default().borders(Borders::ALL)),sidebar[0]);
-            frame.render_widget(List::new(task_items).block(Block::default().title(" Local tasks ").borders(Borders::ALL)),sidebar[1]);
-            frame.render_widget(
-                Paragraph::new(Line::from(vec![
-                    Span::styled(" DITCH ", Style::default().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD)),
-                    Span::raw(format!("  {}  ·  {}", session.title, session.id)),
-                ])).block(Block::default().borders(Borders::BOTTOM)),
-                main[0],
-            );
-            frame.render_widget(
-                List::new(messages).block(Block::default().title(" Conversation ").borders(Borders::ALL)),
-                main[1],
-            );
-            let prompt_title=if task_input_mode {" New task · Enter saves · Esc cancels "}
-                else if pending {" Request running "} else {" Prompt · Enter to send · Ctrl+T new task "};
-            let prompt_text=if task_input_mode {task_input.as_str()} else {input.as_str()};
-            frame.render_widget(Paragraph::new(prompt_text).wrap(Wrap{trim:false})
-                .block(Block::default().title(prompt_title).borders(Borders::ALL)),main[2]);
-            frame.render_widget(Paragraph::new(status.as_str()).style(Style::default().fg(Color::DarkGray)),main[3]);
-        })?;
-
-        if !event::poll(Duration::from_millis(100))? {
-            continue;
-        }
-        if let Event::Key(key) = event::read()? {
-            if key.kind != KeyEventKind::Press {
-                continue;
+        let task_items=tasks.iter().map(|t|ListItem::new(vec![
+            Line::from(Span::styled(format!("{:?}",t.status),Style::default().fg(match t.status{TaskStatus::Completed=>Color::Green,TaskStatus::Failed|TaskStatus::Cancelled=>Color::Red,_=>Color::Yellow}))),
+            Line::from(t.title.as_str())])).collect::<Vec<_>>();
+        let approval_items=pending_approvals.iter().map(|a|ListItem::new(vec![
+            Line::from(Span::styled(&a.tool_name,Style::default().add_modifier(Modifier::BOLD))),
+            Line::from(a.summary.as_str())])).collect::<Vec<_>>();
+        let events=workspace.audit_events(100)?;
+        terminal.draw(|frame|{
+            let area=frame.area();
+            let rows=Layout::default().direction(Direction::Vertical)
+                .constraints([Constraint::Length(3),Constraint::Min(8),Constraint::Length(5),Constraint::Length(2)]).split(area);
+            frame.render_widget(Paragraph::new(Line::from(vec![
+                Span::styled(" DITCH ",Style::default().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                Span::raw(format!("  {}  ·  {}",view.title(),session.title)),
+                Span::styled(format!("   {} messages",session.messages.len()),Style::default().fg(Color::DarkGray)),
+            ])).block(Block::default().borders(Borders::BOTTOM)),rows[0]);
+            let body=Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(27),Constraint::Percentage(73)]).split(rows[1]);
+            let nav=Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3),Constraint::Min(4)]).split(body[0]);
+            frame.render_widget(Paragraph::new(" F1 Chat  F2 Tasks\n F3 Approvals  F4 Log ").block(Block::default().title(" Navigate ").borders(Borders::ALL)),nav[0]);
+            match view{
+                View::Chat=>{
+                    frame.render_widget(List::new(task_items.clone()).block(Block::default().title(" Current-session tasks ").borders(Borders::ALL)),nav[1]);
+                    frame.render_widget(List::new(messages).block(Block::default().title(" Conversation ").borders(Borders::ALL)),body[1]);
+                }
+                View::Tasks=>{
+                    frame.render_widget(List::new(task_items.clone()).block(Block::default().title(" Tasks · j/k select ").borders(Borders::ALL)),body[1]);
+                }
+                View::Approvals=>{
+                    frame.render_widget(List::new(approval_items).block(Block::default().title(" Pending approvals · a approve · d deny ").borders(Borders::ALL)),body[1]);
+                }
+                View::Activity=>{
+                    let items=events.iter().map(|e|ListItem::new(vec![Line::from(Span::styled(&e.action,Style::default().fg(Color::Cyan))),
+                        Line::from(e.detail.as_str())])).collect::<Vec<_>>();
+                    frame.render_widget(List::new(items).block(Block::default().title(" Recent activity ").borders(Borders::ALL)),body[1]);
+                }
             }
-            if task_input_mode {
-                match key.code {
-                    KeyCode::Esc=>{task_input_mode=false;task_input.clear();status="Task creation cancelled".into();},
+            let prompt_title=match mode{InputMode::Chat=>" Message · Enter sends · Shift+Enter newline ",InputMode::Task=>" New task title · Enter saves · Esc cancels ",InputMode::Criterion=>" Acceptance criterion · Enter saves · Esc cancels "};
+            frame.render_widget(Paragraph::new(input.as_str()).wrap(Wrap{trim:false})
+                .block(Block::default().title(prompt_title).borders(Borders::ALL)),rows[2]);
+            frame.render_widget(Paragraph::new(status.as_str()).style(Style::default().fg(Color::DarkGray)),rows[3]);
+        })?;
+        if !event::poll(Duration::from_millis(100))?{continue}
+        if let Event::Key(key)=event::read()?{
+            if key.kind!=KeyEventKind::Press{continue}
+            if key.code==KeyCode::Esc{if mode!=InputMode::Chat{mode=InputMode::Chat;input.clear();status="Input cancelled".into();continue}else{break}}
+            if mode!=InputMode::Chat{
+                match key.code{
                     KeyCode::Enter=>{
-                        let title=task_input.trim().to_owned();
-                        if !title.is_empty() {
-                            let task=Task::new(session.id,title,"Created from the terminal workspace");
-                            match workspace.save_task(&task) {
-                                Ok(())=>{let _=workspace.record_event(&AuditEvent::new("local-user","task.created","task",Some(task.id),&task.title));status=format!("Task saved: {}",task.title);},
-                                Err(error)=>status=format!("Could not save task: {error:#}"),
+                        let value=input.trim().to_owned();
+                        if value.is_empty(){status="Input cannot be empty".into();}
+                        else{match mode{
+                            InputMode::Task=>{
+                                let task=Task::new(session.id,value,"Created from terminal workspace");
+                                match workspace.save_task(&task){Ok(())=>{selected_task=Some(task.id);let _=workspace.record_event(&AuditEvent::new("local-user","task.created","task",Some(task.id),&task.title));status="Task created".into();},
+                                    Err(e)=>status=format!("Could not create task: {e:#}")}
                             }
-                        } else {status="Task title cannot be empty".into();}
-                        task_input.clear();task_input_mode=false;
-                    },
-                    KeyCode::Backspace=>{task_input.pop();},
-                    KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL)=>task_input.push(ch),
+                            InputMode::Criterion=>{
+                                if let Some(mut task)=tasks.iter().find(|t|Some(t.id)==selected_task).cloned(){
+                                    task.add_step(value,vec![]);
+                                    match workspace.save_task(&task){Ok(())=>{let _=workspace.record_event(&AuditEvent::new("local-user","task.criterion_added","task",Some(task.id),"Added acceptance criterion"));status="Acceptance criterion saved".into();},
+                                        Err(e)=>status=format!("Could not save criterion: {e:#}")}
+                                }else{status="Select a task first".into();}
+                            }
+                            InputMode::Chat=>{}
+                        }}
+                        input.clear();mode=InputMode::Chat;
+                    }
+                    KeyCode::Backspace=>{input.pop();}
+                    KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL)=>input.push(c),
                     _=>{}
                 }
-                continue;
+                continue
             }
-            match key.code {
-                KeyCode::Esc => break,
-                KeyCode::Char('t') if key.modifiers.contains(KeyModifiers::CONTROL) && !pending => {
-                    task_input_mode=true;task_input.clear();status="Enter a task title; this creates a local record only".into();
-                },
-                KeyCode::Char('n') if key.modifiers.contains(KeyModifiers::CONTROL) && !pending => {
-                    session = store.create()?;
-                    status = "Created a new local session".into();
+            match key.code{
+                KeyCode::F(1)=>view=View::Chat,KeyCode::F(2)=>view=View::Tasks,KeyCode::F(3)=>view=View::Approvals,KeyCode::F(4)=>view=View::Activity,
+                KeyCode::Tab=>view=view.next(),KeyCode::BackTab=>view=view.previous(),
+                KeyCode::Char('q') if key.modifiers.contains(KeyModifiers::CONTROL)=>break,
+                KeyCode::Char('n') if key.modifiers.contains(KeyModifiers::CONTROL)&&!pending=>{
+                    session=store.create()?;session_index=0;view=View::Chat;status="New session created".into();
                 }
-                KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) && !pending => {
-                    let sessions = store.list()?;
-                    if sessions.len() > 1 {
-                        let current = sessions.iter().position(|item| item.id == session.id).unwrap_or(0);
-                        let next = (current + 1) % sessions.len();
-                        session = sessions[next].clone();
-                        status = format!("Switched to session: {}", session.title);
-                    } else {
-                        status = "No other saved sessions".into();
+                KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL)&&!pending=>{
+                    let sessions=store.list()?;if sessions.len()>1{session_index=(session_index+1)%sessions.len();session=sessions[session_index].clone();view=View::Chat;status=format!("Opened {}",session.title);}
+                    else{status="No other sessions".into();}
+                }
+                KeyCode::Char('t') if key.modifiers.contains(KeyModifiers::CONTROL)=>{mode=InputMode::Task;view=View::Tasks;input.clear();}
+                KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::CONTROL)=>{mode=InputMode::Criterion;view=View::Tasks;input.clear();}
+                KeyCode::Char('j')|KeyCode::Down=>{
+                    if view==View::Tasks&&!tasks.is_empty(){let i=tasks.iter().position(|t|Some(t.id)==selected_task).unwrap_or(0);selected_task=Some(tasks[(i+1)%tasks.len()].id);}
+                    if view==View::Approvals&&!pending_approvals.is_empty(){let i=pending_approvals.iter().position(|a|Some(a.id)==selected_approval).unwrap_or(0);selected_approval=Some(pending_approvals[(i+1)%pending_approvals.len()].id);}
+                }
+                KeyCode::Char('k')|KeyCode::Up=>{
+                    if view==View::Tasks&&!tasks.is_empty(){let i=tasks.iter().position(|t|Some(t.id)==selected_task).unwrap_or(0);selected_task=Some(tasks[if i==0{tasks.len()-1}else{i-1}].id);}
+                    if view==View::Approvals&&!pending_approvals.is_empty(){let i=pending_approvals.iter().position(|a|Some(a.id)==selected_approval).unwrap_or(0);selected_approval=Some(pending_approvals[if i==0{pending_approvals.len()-1}else{i-1}].id);}
+                }
+                KeyCode::Char('c') if view==View::Tasks=>{
+                    if let Some(mut t)=tasks.iter().find(|t|Some(t.id)==selected_task).cloned(){if t.status==TaskStatus::Queued{match t.transition(TaskStatus::Cancelled).and_then(|_|workspace.save_task(&t)){Ok(())=>{let _=workspace.record_event(&AuditEvent::new("local-user","task.cancelled","task",Some(t.id),&t.title));status="Task cancelled".into();},Err(e)=>status=format!("Could not cancel task: {e:#}")}}else{status="Only queued tasks can be cancelled here".into();}}
+                }
+                KeyCode::Char('a') if view==View::Approvals=>{
+                    if let Some(mut a)=approvals.iter().find(|a|Some(a.id)==selected_approval&&a.decision==ApprovalDecision::Pending).cloned(){
+                        match a.decide(ApprovalDecision::Approved,"local-user").and_then(|_|workspace.save_approval(&a)){Ok(())=>{let _=workspace.record_event(&AuditEvent::new("local-user","approval.approved","approval",Some(a.id),&a.summary));status="Approval decision recorded; nothing was executed".into();},Err(e)=>status=format!("Could not save decision: {e:#}")}}
+                }
+                KeyCode::Char('d') if view==View::Approvals=>{
+                    if let Some(mut a)=approvals.iter().find(|a|Some(a.id)==selected_approval&&a.decision==ApprovalDecision::Pending).cloned(){
+                        match a.decide(ApprovalDecision::Denied,"local-user").and_then(|_|workspace.save_approval(&a)){Ok(())=>{let _=workspace.record_event(&AuditEvent::new("local-user","approval.denied","approval",Some(a.id),&a.summary));status="Approval denied".into();},Err(e)=>status=format!("Could not save decision: {e:#}")}}
+                }
+                KeyCode::Char('r') if view==View::Tasks=>{
+                    if let Some(mut t)=tasks.iter().find(|t|Some(t.id)==selected_task).cloned(){
+                        if let Some(step)=t.steps.iter().find(|s|s.status==StepStatus::Pending).cloned(){
+                            match t.record_step_result(step.id,StepStatus::Passed,vec!["Manually marked passed in TUI".into()]).and_then(|_|workspace.save_task(&t)){
+                                Ok(())=>{let _=workspace.record_event(&AuditEvent::new("local-user","task.step_passed","task",Some(t.id),&step.title));status="Acceptance criterion marked passed".into();},
+                                Err(e)=>status=format!("Could not update criterion: {e:#}")}
+                        }else{status="No pending criterion to mark passed".into();}
                     }
                 }
-                KeyCode::Char('P') if key.modifiers.contains(KeyModifiers::CONTROL) && !pending => {
-                    let sessions = store.list()?;
-                    if sessions.len() > 1 {
-                        let current = sessions.iter().position(|item| item.id == session.id).unwrap_or(0);
-                        let previous = if current == 0 { sessions.len() - 1 } else { current - 1 };
-                        session = sessions[previous].clone();
-                        status = format!("Switched to session: {}", session.title);
-                    } else {
-                        status = "No other saved sessions".into();
-                    }
+                KeyCode::Char('n') if view==View::Tasks=>{mode=InputMode::Criterion;input.clear();}
+                KeyCode::Char('g') if view==View::Chat=>message_scroll=0,
+                KeyCode::Char('G') if view==View::Chat=>message_scroll=session.messages.len().saturating_sub(20) as u16,
+                KeyCode::Up if view==View::Chat=>message_scroll=message_scroll.saturating_sub(1),
+                KeyCode::Down if view==View::Chat=>message_scroll=(message_scroll+1).min(session.messages.len().saturating_sub(1) as u16),
+                KeyCode::Enter if view==View::Chat&&!pending=>{
+                    let prompt=input.trim().to_owned();if prompt.is_empty(){continue}
+                    input.clear();session.push(Message::new(MessageRole::User,prompt));store.save(&session)?;
+                    let client=client.clone();let history=session.messages.clone();let(tx,rx)=mpsc::channel();response_rx=Some(rx);pending=true;status="Waiting for inference…".into();
+                    std::thread::spawn(move||{let result=tokio::runtime::Builder::new_current_thread().enable_all().build()
+                        .map_err(|e|format!("Could not initialize request executor: {e}"))
+                        .and_then(|rt|rt.block_on(client.complete(&history)).map_err(|e|format!("{e:#}")));let _=tx.send(result);});
                 }
-                KeyCode::Enter if !key.modifiers.contains(KeyModifiers::SHIFT) && !pending => {
-                    let prompt = input.trim().to_owned();
-                    if prompt.is_empty() {
-                        continue;
-                    }
-                    input.clear();
-                    session.push(Message::new(MessageRole::User, prompt));
-                    store.save(&session)?;
-                    status = "Waiting for inference endpoint…".into();
-
-                    let client = client.clone();
-                    let history = session.messages.clone();
-                    let (tx, rx) = mpsc::channel();
-                    response_rx = Some(rx);
-                    pending = true;
-                    std::thread::spawn(move || {
-                        let result = tokio::runtime::Builder::new_current_thread()
-                            .enable_all()
-                            .build()
-                            .map_err(|error| format!("Could not initialize request executor: {error}"))
-                            .and_then(|runtime| runtime.block_on(client.complete(&history)).map_err(|error| format!("{error:#}")));
-                        let _ = tx.send(result);
-                    });
-                }
-                KeyCode::Backspace if !pending => {
-                    input.pop();
-                }
-                KeyCode::Char(character) if !pending && !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    input.push(character);
-                }
-                _ => {}
+                KeyCode::Char(c) if view==View::Chat&&!pending&&!key.modifiers.contains(KeyModifiers::CONTROL)=>input.push(c),
+                KeyCode::Backspace if view==View::Chat&&!pending=>{input.pop();}
+                _=>{}
             }
         }
     }
