@@ -25,6 +25,9 @@ struct DitchDesktop {
     status: String,
     pending: bool,
     response_rx: Option<Receiver<Result<String, String>>>,
+    session_query: String,
+    rename_title: String,
+    confirm_delete: Option<uuid::Uuid>,
 }
 
 impl DitchDesktop {
@@ -42,6 +45,9 @@ impl DitchDesktop {
             status: "Workspace ready · external inference endpoint not yet checked".into(),
             pending: false,
             response_rx: None,
+            session_query: String::new(),
+            rename_title: session.title.clone(),
+            confirm_delete: None,
         })
     }
 
@@ -128,17 +134,36 @@ impl eframe::App for DitchDesktop {
             ui.heading("Workspace");
             ui.separator();
             ui.label("SESSIONS");
-            match self.store.list() {
+            ui.add(egui::TextEdit::singleline(&mut self.session_query).hint_text("Search sessions and messages…"));
+            match self.store.search(&self.session_query) {
                 Ok(sessions) => {
                     for session in sessions {
-                        if ui.selectable_label(session.id == self.session.id, &session.title).clicked() && !self.pending {
-                            self.session = session;
-                            self.status = "Session loaded".into();
-                        }
+                        ui.horizontal(|ui| {
+                            if ui.selectable_label(session.id == self.session.id, &session.title).clicked() && !self.pending {
+                                self.session = session.clone();
+                                self.rename_title = session.title.clone();
+                                self.status = "Session loaded".into();
+                            }
+                            if ui.small_button("×").on_hover_text("Delete session").clicked() && !self.pending {
+                                self.confirm_delete = Some(session.id);
+                            }
+                        });
                     }
                 }
                 Err(error) => {
                     ui.colored_label(egui::Color32::LIGHT_RED, format!("Session store error: {error:#}"));
+                }
+            }
+            ui.separator();
+            ui.label("RENAME CURRENT SESSION");
+            ui.add(egui::TextEdit::singleline(&mut self.rename_title).hint_text("Session title"));
+            if ui.add_enabled(!self.pending, egui::Button::new("Save title")).clicked() {
+                match self.store.rename(self.session.id, self.rename_title.clone()) {
+                    Ok(session) => {
+                        self.session = session;
+                        self.status = "Session title updated".into();
+                    }
+                    Err(error) => self.status = format!("Could not rename session: {error:#}"),
                 }
             }
             ui.separator();
@@ -150,6 +175,43 @@ impl eframe::App for DitchDesktop {
             ui.label("TASK CONTROL");
             ui.label(if self.pending { "A request is in progress." } else { "No active request." });
         });
+
+        if let Some(session_id) = self.confirm_delete {
+            egui::Window::new("Delete session?")
+                .collapsible(false)
+                .resizable(false)
+                .show(context, |ui| {
+                    ui.label("This permanently deletes the selected local session and its messages.");
+                    ui.horizontal(|ui| {
+                        if ui.button("Delete permanently").clicked() {
+                            match self.store.delete(session_id) {
+                                Ok(()) => {
+                                    if self.session.id == session_id {
+                                        self.session = match self.store.list().ok().and_then(|mut sessions| sessions.drain(..).next()) {
+                                            Some(session) => session,
+                                            None => match self.store.create() {
+                                                Ok(session) => session,
+                                                Err(error) => {
+                                                    self.status = format!("Deleted session, but could not create a replacement: {error:#}");
+                                                    self.confirm_delete = None;
+                                                    return;
+                                                }
+                                            },
+                                        };
+                                        self.rename_title = self.session.title.clone();
+                                    }
+                                    self.status = "Session deleted".into();
+                                }
+                                Err(error) => self.status = format!("Could not delete session: {error:#}"),
+                            }
+                            self.confirm_delete = None;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            self.confirm_delete = None;
+                        }
+                    });
+                });
+        }
 
         egui::CentralPanel::default().show(context, |ui| {
             ui.heading(&self.session.title);

@@ -41,7 +41,7 @@ pub fn run(store: SessionStore) -> Result<()> {
         None => store.create()?,
     };
     let mut input = String::new();
-    let mut status = "Ready · Ctrl+N new session · Enter send · Esc quit".to_owned();
+    let mut status = "Ready · Ctrl+N new · Ctrl+P next session · Ctrl+Shift+P previous · Enter send · Esc quit".to_owned();
     let client = InferenceClient::new(InferenceConfig::default())?;
     let mut response_rx: Option<Receiver<Result<String, String>>> = None;
     let mut pending = false;
@@ -118,6 +118,28 @@ pub fn run(store: SessionStore) -> Result<()> {
                 KeyCode::Char('n') if key.modifiers.contains(KeyModifiers::CONTROL) && !pending => {
                     session = store.create()?;
                     status = "Created a new local session".into();
+                }
+                KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) && !pending => {
+                    let sessions = store.list()?;
+                    if sessions.len() > 1 {
+                        let current = sessions.iter().position(|item| item.id == session.id).unwrap_or(0);
+                        let next = (current + 1) % sessions.len();
+                        session = sessions[next].clone();
+                        status = format!("Switched to session: {}", session.title);
+                    } else {
+                        status = "No other saved sessions".into();
+                    }
+                }
+                KeyCode::Char('P') if key.modifiers.contains(KeyModifiers::CONTROL) && !pending => {
+                    let sessions = store.list()?;
+                    if sessions.len() > 1 {
+                        let current = sessions.iter().position(|item| item.id == session.id).unwrap_or(0);
+                        let previous = if current == 0 { sessions.len() - 1 } else { current - 1 };
+                        session = sessions[previous].clone();
+                        status = format!("Switched to session: {}", session.title);
+                    } else {
+                        status = "No other saved sessions".into();
+                    }
                 }
                 KeyCode::Enter if !key.modifiers.contains(KeyModifiers::SHIFT) && !pending => {
                     let prompt = input.trim().to_owned();
