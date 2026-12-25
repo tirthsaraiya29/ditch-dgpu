@@ -37,7 +37,7 @@ if not exist "%SDK%\platforms\android-35" (
     call "%SDK%\cmdline-tools\latest\bin\sdkmanager.bat" --sdk_root="%SDK%" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
     if errorlevel 1 exit /b 1
   ) else (
-    echo ERROR: Android SDK Platform 35 is missing and sdkmanager was not found.
+    echo ERROR: Android SDK Platform 35 or Build Tools 35.0.0 is missing and sdkmanager was not found.
     exit /b 1
   )
 )
