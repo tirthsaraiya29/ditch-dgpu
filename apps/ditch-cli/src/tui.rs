@@ -65,7 +65,9 @@ pub fn run(store:SessionStore)->Result<()>{
         let approval_items=pending_approvals.iter().map(|a|ListItem::new(vec![
             Line::from(Span::styled(&a.tool_name,Style::default().add_modifier(Modifier::BOLD))),
             Line::from(a.summary.as_str())])).collect::<Vec<_>>();
-        let events=workspace.audit_events(100)?;\n        let plans=workspace.plans()?;\n        let verifications=workspace.verifications()?;
+        let events=workspace.audit_events(100)?;
+        let plans=workspace.plans()?;
+        let verifications=workspace.verifications()?;
         terminal.draw(|frame|{
             let area=frame.area();
             let rows=Layout::default().direction(Direction::Vertical)
