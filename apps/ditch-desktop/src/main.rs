@@ -30,7 +30,7 @@ impl View {
     }
     fn icon(self) -> &'static str {
         match self { Self::Chat=>"◈",Self::Tasks=>"▤",Self::Plans=>"⌘",Self::Approvals=>"◇",
-            Self::Projects=>"▦",Self::Activity=>"◷",Self::Settings=>"⚙" }
+            Self::Verification=>"✓",Self::Projects=>"▦",Self::Activity=>"◷",Self::Settings=>"⚙" }
     }
 }
 
