@@ -1,0 +1,78 @@
+name: Semgrep
+
+on:
+  push:
+    branches: [app]
+  pull_request:
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: semgrep-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    env:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: init.defaultObjectFormat
+      GIT_CONFIG_VALUE_0: sha256
+
+    name: Semgrep security scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        # actions/checkout v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 1
+
+      - name: Set up Python
+        run: |
+          python3 --version
+          python3 -m pip install --disable-pip-version-check --no-input "semgrep==1.190.0"
+
+      - name: Run code security rulesets
+        run: |
+          semgrep scan \
+            --config p/default \
+            --config p/security-audit \
+            --exclude-rule generic.secrets.security.detected-google-oauth-access-token \
+            --exclude "index.html" \
+            --exclude "404.html" \
+            --exclude "robots.txt" \
+            --exclude "sitemap.xml" \
+            --exclude "README.md" \
+            --exclude "WEBSITE.md" \
+            --error \
+            --metrics=off \
+            .
+
+      - name: Scan source and build configuration for secrets
+        run: |
+          semgrep scan \
+            --config p/secrets \
+            --exclude-rule generic.secrets.security.detected-google-oauth-access-token \
+            --exclude "index.html" \
+            --exclude "404.html" \
+            --exclude "robots.txt" \
+            --exclude "sitemap.xml" \
+            --exclude "README.md" \
+            --exclude "WEBSITE.md" \
+            --include "*.kt" \
+            --include "*.kts" \
+            --include "*.xml" \
+            --include "*.yml" \
+            --include "*.yaml" \
+            --include "*.properties" \
+            --error \
+            --metrics=off \
+            .
