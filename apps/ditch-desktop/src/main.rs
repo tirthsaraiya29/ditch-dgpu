@@ -39,7 +39,7 @@ impl DitchDesktop {
         };
         Ok(Self {
             store,
-            session,
+            session: session.clone(),
             client: InferenceClient::new(InferenceConfig::default())?,
             prompt: String::new(),
             status: "Workspace ready · external inference endpoint not yet checked".into(),

@@ -44,7 +44,7 @@ impl WorkspaceStore {
     /// callers should keep one open store per journal in a process.
     pub fn open(path: impl Into<PathBuf>) -> Result<Self> {
         let path = path.into();
-        if let Some(parent) = path.parent() {
+        if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("creating workspace data directory {}", parent.display()))?;
         }
