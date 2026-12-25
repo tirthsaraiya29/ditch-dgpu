@@ -33,12 +33,12 @@ fi
 export ANDROID_HOME="$SDK_ROOT"
 export ANDROID_SDK_ROOT="$SDK_ROOT"
 
-if [[ ! -d "$SDK_ROOT/platforms/android-35" ]]; then
+if [[ ! -d "$SDK_ROOT/platforms/android-35" || ! -d "$SDK_ROOT/build-tools/35.0.0" ]]; then
   if [[ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]]; then
     info "Installing Android SDK Platform 35 and Build Tools 35.0.0"
     "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
   else
-    fail "Android SDK Platform 35 is missing and sdkmanager was not found at cmdline-tools/latest/bin/sdkmanager."
+    fail "Android SDK Platform 35 or Build Tools 35.0.0 is missing and sdkmanager was not found at cmdline-tools/latest/bin/sdkmanager."
   fi
 fi
 
