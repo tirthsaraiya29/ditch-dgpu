@@ -5,10 +5,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,6 +37,7 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -95,7 +99,7 @@ fun DitchApp() {
         },
         containerColor = Canvas,
         topBar = {
-            Column {
+            Column(modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().background(SurfacePrimary)
                         .padding(horizontal = 20.dp, vertical = 16.dp),
@@ -109,10 +113,11 @@ fun DitchApp() {
                             fontWeight = FontWeight.SemiBold, letterSpacing = 1.4.sp)
                     }
                     Text(
-                        "⌘K",
-                        modifier = Modifier.clickable { showPalette = true }.padding(8.dp),
+                        "CTRL K",
+                        modifier = Modifier.clickable(role = Role.Button) { showPalette = true }
+                            .padding(8.dp),
                         color = TextMuted,
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace
                     )
                 }
@@ -173,10 +178,7 @@ fun DitchApp() {
                 it.route.contains(commandQuery, ignoreCase = true)
         }
         Dialog(onDismissRequest = { showPalette = false; commandQuery = "" }) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = SurfaceElevated
-            ) {
+            Surface(shape = RoundedCornerShape(10.dp), color = SurfaceElevated) {
                 Column(modifier = Modifier.fillMaxWidth().padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("COMMAND PALETTE", color = TextSecondary, fontSize = 10.sp,
@@ -192,7 +194,7 @@ fun DitchApp() {
                         items(filtered) { destination ->
                             Row(
                                 modifier = Modifier.fillMaxWidth()
-                                    .clickable { navigateTo(destination.route) }
+                                    .clickable(role = Role.Button) { navigateTo(destination.route) }
                                     .padding(vertical = 14.dp, horizontal = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
