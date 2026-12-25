@@ -16,3 +16,4 @@ crossterm.workspace = true
 ratatui.workspace = true
 tokio.workspace = true
 ditch-core = { path = "../../crates/ditch-core" }
+uuid.workspace = true

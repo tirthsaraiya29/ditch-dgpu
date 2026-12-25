@@ -55,6 +55,31 @@ impl SessionStore {
         sessions.sort_by_key(|s| std::cmp::Reverse(s.updated_at_unix_ms));
         Ok(sessions)
     }
+
+    pub fn rename(&self, id: Uuid, title: impl Into<String>) -> Result<Session> {
+        let mut session = self.load(id)?;
+        session.rename(title)?;
+        self.save(&session)?;
+        Ok(session)
+    }
+
+    pub fn delete(&self, id: Uuid) -> Result<()> {
+        let path = self.root.join(format!("{id}.json"));
+        fs::remove_file(&path).with_context(|| format!("deleting session {id}"))?;
+        Ok(())
+    }
+
+    pub fn search(&self, query: &str) -> Result<Vec<Session>> {
+        let query = query.trim().to_lowercase();
+        let sessions = self.list()?;
+        if query.is_empty() {
+            return Ok(sessions);
+        }
+        Ok(sessions.into_iter().filter(|session| {
+            session.title.to_lowercase().contains(&query)
+                || session.messages.iter().any(|message| message.content.to_lowercase().contains(&query))
+        }).collect())
+    }
 }
 
 #[cfg(test)]
@@ -70,6 +95,35 @@ mod tests {
         store.save(&session).unwrap();
         assert_eq!(store.load(session.id).unwrap(), session);
         assert_eq!(store.list().unwrap().len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn sessions_can_be_renamed_searched_and_deleted() {
+        let root = std::env::temp_dir().join(format!("ditch-store-{}", Uuid::new_v4()));
+        let store = SessionStore::new(&root).unwrap();
+        let mut session = store.create().unwrap();
+        session.push(Message::new(MessageRole::User, "Investigate Vulkan adapter"));
+        store.save(&session).unwrap();
+
+        let renamed = store.rename(session.id, "GPU investigation").unwrap();
+        assert_eq!(renamed.title, "GPU investigation");
+        assert_eq!(store.search("gpu").unwrap().len(), 1);
+        assert_eq!(store.search("vulkan").unwrap().len(), 1);
+        assert!(store.search("missing").unwrap().is_empty());
+
+        store.delete(session.id).unwrap();
+        assert!(store.load(session.id).is_err());
+        assert!(store.delete(session.id).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rename_rejects_empty_titles() {
+        let root = std::env::temp_dir().join(format!("ditch-store-{}", Uuid::new_v4()));
+        let store = SessionStore::new(&root).unwrap();
+        let session = store.create().unwrap();
+        assert!(store.rename(session.id, "   ").is_err());
         fs::remove_dir_all(root).unwrap();
     }
 }

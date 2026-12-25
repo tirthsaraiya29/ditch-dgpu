@@ -40,6 +40,16 @@ impl Session {
         self.messages.push(message);
         self.updated_at_unix_ms = now_ms();
     }
+
+    pub fn rename(&mut self, title: impl Into<String>) -> anyhow::Result<()> {
+        let title = title.into();
+        let title = title.trim();
+        anyhow::ensure!(!title.is_empty(), "session title must not be empty");
+        anyhow::ensure!(title.chars().count() <= 120, "session title must not exceed 120 characters");
+        self.title = title.to_owned();
+        self.updated_at_unix_ms = now_ms();
+        Ok(())
+    }
 }
 fn now_ms() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis()
