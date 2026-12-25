@@ -4,14 +4,15 @@
 **Status: complete for the current repository snapshot.**
 - Inspected the full recursive `main` Git tree, README, website notes and current-status checklist.
 - Confirmed there is no host runtime/API implementation or Android project in the inspected tree.
-- Created the feature compatibility matrix, API gap report, architecture and design-system documents.
+- Created the feature compatibility matrix, API gap report, architecture, design-system and OpenCode-reference documents.
 
 ## Phase 2 — application foundation
 **Status: partially implemented on `app`.**
 - Native Kotlin/Compose Gradle project and Android entry point.
 - Fixed dark palette and five-destination navigation shell.
+- Searchable command palette for implemented destinations, including Ctrl+K for external keyboards.
 - Explicit unavailable states for host-dependent destinations.
-- CI build workflow.
+- Android CI workflow.
 - Still required: real build verification, adaptive layouts, accessibility pass, automated UI tests and device screenshots.
 
 ## Phase 3 — host connectivity

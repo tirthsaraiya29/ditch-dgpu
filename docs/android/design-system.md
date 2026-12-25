@@ -2,9 +2,9 @@
 
 ## Direction
 
-OpenCode is the primary interaction reference: compact technical hierarchy, session-first navigation, terminal-inspired metadata, restrained surfaces and contextual controls. The Android app translates these principles into touch-first native navigation rather than copying a desktop terminal layout.
+OpenCode is the primary interaction reference: compact technical hierarchy, session-first navigation, terminal-inspired metadata, restrained surfaces and contextual controls. Its session commands, model picker, command palette, permission prompts and mobile session library informed the interaction mapping documented in [OpenCode interaction research](opencode-reference.md).
 
-The existing website's editorial typography and restrained high-contrast approach are compatible secondary context. The Android app follows the mobile brief's neutral monochrome palette rather than inheriting a bright brand accent.
+The Android app translates these principles into touch-first native navigation rather than copying a desktop terminal layout. The existing website's editorial typography and restrained high-contrast approach are compatible secondary context. The Android app follows the mobile brief's neutral monochrome palette rather than inheriting a bright brand accent.
 
 ## Tokens
 
@@ -38,17 +38,18 @@ Dark appearance is fixed. There is no light-mode setting.
 - Flat surfaces and fine separators instead of large rounded cards.
 - Host status appears as explicitly disconnected until a real authenticated connection is established.
 - Host-dependent screens use honest unavailable states; no sample hosts, sessions, models, tool events or telemetry.
+- Command palette is searchable, keyboard-accessible with Ctrl+K and currently exposes only destination navigation.
 - Use sheets for contextual selection once the corresponding data and actions exist.
 - Use Android insets and lifecycle-aware state collection as interactive flows are implemented.
 - Primary controls must have meaningful semantics and behavior.
 
 ## Component inventory
 
-The first foundation commit implements a subset: app chrome, destination navigation, eyebrow labels, screen titles, host status and unavailable states. The following are design targets and must not be reported as implemented yet:
+The foundation implements app chrome, destination navigation, command palette, eyebrow labels, screen titles, host status and unavailable states. The following remain design targets and must not be reported as implemented yet:
 
 - TechnicalLabel
 - StatusIndicator
-- HostStatusRow
+- HostStatusRow with live connection state
 - ModelSelector
 - SessionListItem
 - MessageBlock
@@ -60,6 +61,5 @@ The first foundation commit implements a subset: app chrome, destination navigat
 - TokenSpeedIndicator
 - HardwareMetric
 - ConnectionStatus
-- CommandPalette
 - SettingsSection
 - InlineError
