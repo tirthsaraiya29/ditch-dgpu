@@ -4,8 +4,9 @@ use crossterm::{
     execute,terminal::{disable_raw_mode,enable_raw_mode,EnterAlternateScreen,LeaveAlternateScreen},
 };
 use ditch_core::{
-    AgentPlan,ApprovalDecision,AuditEvent,InferenceClient,InferenceConfig,Message,MessageRole,PlanStep,StepRisk,
-    Session,SessionStore,StepStatus,Task,TaskStatus,WorkspaceStore,
+    AgentPlan,ApprovalDecision,AuditEvent,CheckResult,EvidenceKind,InferenceClient,InferenceConfig,Message,MessageRole,
+    PlanStep,Project,Session,SessionStore,StepStatus,Task,TaskStatus,VerificationCheck,VerificationEvidence,
+    VerificationReport,StepRisk,WorkspaceStore,
 };
 use ratatui::{
     layout::{Constraint,Direction,Layout},
@@ -24,14 +25,14 @@ impl Drop for TerminalGuard {
     fn drop(&mut self){let _=disable_raw_mode();let _=execute!(io::stdout(),LeaveAlternateScreen);}
 }
 #[derive(Clone,Copy,PartialEq,Eq)]
-enum View{Chat,Tasks,Plans,Approvals,Verification,Activity}
+enum View{Chat,Tasks,Plans,Approvals,Verification,Projects,Activity}
 impl View{
-    fn title(self)->&'static str{match self{Self::Chat=>"CHAT",Self::Tasks=>"TASKS",Self::Plans=>"PLANS",Self::Approvals=>"APPROVALS",Self::Verification=>"VERIFY",Self::Activity=>"ACTIVITY"}}
-    fn next(self)->Self{match self{Self::Chat=>Self::Tasks,Self::Tasks=>Self::Plans,Self::Plans=>Self::Approvals,Self::Approvals=>Self::Verification,Self::Verification=>Self::Activity,Self::Activity=>Self::Chat}}
-    fn previous(self)->Self{match self{Self::Chat=>Self::Activity,Self::Tasks=>Self::Chat,Self::Plans=>Self::Tasks,Self::Approvals=>Self::Plans,Self::Verification=>Self::Approvals,Self::Activity=>Self::Verification}}
+    fn title(self)->&'static str{match self{Self::Chat=>"CHAT",Self::Tasks=>"TASKS",Self::Plans=>"PLANS",Self::Approvals=>"APPROVALS",Self::Verification=>"VERIFY",Self::Projects=>"PROJECTS",Self::Activity=>"ACTIVITY"}}
+    fn next(self)->Self{match self{Self::Chat=>Self::Tasks,Self::Tasks=>Self::Plans,Self::Plans=>Self::Approvals,Self::Approvals=>Self::Verification,Self::Verification=>Self::Projects,Self::Projects=>Self::Activity,Self::Activity=>Self::Chat}}
+    fn previous(self)->Self{match self{Self::Chat=>Self::Activity,Self::Tasks=>Self::Chat,Self::Plans=>Self::Tasks,Self::Approvals=>Self::Plans,Self::Verification=>Self::Approvals,Self::Projects=>Self::Verification,Self::Activity=>Self::Projects}}
 }
 #[derive(Clone,Copy,PartialEq,Eq)]
-enum InputMode{Chat,Task,Criterion,PlanObjective,PlanStep,PlanAction,PlanOutcome}
+enum InputMode{Chat,Task,Criterion,PlanObjective,PlanStep,PlanAction,PlanOutcome,ProjectName,ProjectPath,VerificationName,VerificationEvidence}
 pub fn run(store:SessionStore)->Result<()>{
     let _guard=TerminalGuard::enter()?;
     let mut terminal=Terminal::new(ratatui::backend::CrosstermBackend::new(io::stdout()))?;
@@ -39,7 +40,7 @@ pub fn run(store:SessionStore)->Result<()>{
     let workspace=WorkspaceStore::open(store.root().parent().unwrap_or(store.root()).join("workspace.jsonl"))?;
     let client=InferenceClient::new(InferenceConfig::default())?;
     let mut view=View::Chat;let mut mode=InputMode::Chat;
-    let mut input=String::new();let mut plan_objective=String::new();let mut plan_step=String::new();let mut plan_action=String::new();let mut status="Ready · F1–F6 navigate · Ctrl+N new session · Ctrl+T task · Ctrl+S criterion · Ctrl+L plan · Enter send · Esc quit".to_owned();
+    let mut input=String::new();let mut plan_objective=String::new();let mut plan_step=String::new();let mut plan_action=String::new();let mut project_name=String::new();let mut verification_name=String::new();let mut status="Ready · F1–F6 navigate · Ctrl+N new session · Ctrl+T task · Ctrl+S criterion · Ctrl+L plan · Enter send · Esc quit".to_owned();
     let mut pending=false;let mut response_rx:Option<Receiver<Result<String,String>>>=None;
     let mut selected_task:Option<uuid::Uuid>=None;let mut selected_approval:Option<uuid::Uuid>=None;
     let mut message_scroll=session.messages.len().saturating_sub(15) as u16;
@@ -67,7 +68,7 @@ pub fn run(store:SessionStore)->Result<()>{
             Line::from(a.summary.as_str())])).collect::<Vec<_>>();
         let events=workspace.audit_events(100)?;
         let plans=workspace.plans()?;
-        let verifications=workspace.verifications()?;
+        let verifications=workspace.verifications()?;\n        let projects=workspace.projects()?;
         terminal.draw(|frame|{
             let area=frame.area();
             let rows=Layout::default().direction(Direction::Vertical)
@@ -125,7 +126,14 @@ pub fn run(store:SessionStore)->Result<()>{
                             for evidence in &check.evidence{lines.push(Line::from(Span::styled(evidence.description.as_str(),Style::default().fg(Color::DarkGray))));}}
                         ListItem::new(lines)
                     }).collect::<Vec<_>>();
-                    frame.render_widget(List::new(items).block(Block::default().title(" Verification reports · manual records only ").borders(Borders::ALL)),body[1]);
+                    frame.render_widget(List::new(items).block(Block::default().title(" Verification reports · Ctrl+V records a manual check ").borders(Borders::ALL)),body[1]);
+                }
+                View::Projects=>{
+                    let items=projects.iter().map(|p|ListItem::new(vec![
+                        Line::from(Span::styled(&p.name,Style::default().add_modifier(Modifier::BOLD))),
+                        Line::from(Span::styled(p.root_path.as_str(),Style::default().fg(Color::DarkGray)))
+                    ])).collect::<Vec<_>>();
+                    frame.render_widget(List::new(items).block(Block::default().title(" Registered project folders · Ctrl+O adds a folder ").borders(Borders::ALL)),body[1]);
                 }
                 View::Activity=>{
                     let items=events.iter().map(|e|ListItem::new(vec![Line::from(Span::styled(&e.action,Style::default().fg(Color::Cyan))),
@@ -133,7 +141,7 @@ pub fn run(store:SessionStore)->Result<()>{
                     frame.render_widget(List::new(items).block(Block::default().title(" Recent activity ").borders(Borders::ALL)),body[1]);
                 }
             }
-            let prompt_title=match mode{InputMode::Chat=>" Message · Enter sends · Shift+Enter newline ",InputMode::Task=>" New task title · Enter saves · Esc cancels ",InputMode::Criterion=>" Acceptance criterion · Enter saves · Esc cancels ",InputMode::PlanObjective=>" Plan objective · Enter continues ",InputMode::PlanStep=>" First step title · Enter continues ",InputMode::PlanAction=>" Step action · Enter continues ",InputMode::PlanOutcome=>" Expected outcome · Enter saves "};
+            let prompt_title=match mode{InputMode::Chat=>" Message · Enter sends · Shift+Enter newline ",InputMode::Task=>" New task title · Enter saves · Esc cancels ",InputMode::Criterion=>" Acceptance criterion · Enter saves · Esc cancels ",InputMode::PlanObjective=>" Plan objective · Enter continues ",InputMode::PlanStep=>" First step title · Enter continues ",InputMode::PlanAction=>" Step action · Enter continues ",InputMode::PlanOutcome=>" Expected outcome · Enter saves ",InputMode::ProjectName=>" Project display name · Enter continues ",InputMode::ProjectPath=>" Absolute folder path · Enter registers ",InputMode::VerificationName=>" Verification check name · Enter continues ",InputMode::VerificationEvidence=>" Evidence description · Enter saves report "};
             frame.render_widget(Paragraph::new(input.as_str()).wrap(Wrap{trim:false})
                 .block(Block::default().title(prompt_title).borders(Borders::ALL)),rows[2]);
             frame.render_widget(Paragraph::new(status.as_str()).style(Style::default().fg(Color::DarkGray)),rows[3]);
@@ -175,6 +183,27 @@ pub fn run(store:SessionStore)->Result<()>{
                                 }else{status="Create and select a task before making a plan".into();}
                                 plan_objective.clear();plan_step.clear();plan_action.clear();
                             }
+                            InputMode::ProjectName=>{project_name=value;input.clear();mode=InputMode::ProjectPath;status="Enter an existing absolute directory path".into();continue;}
+                            InputMode::ProjectPath=>{
+                                let project=Project::new(project_name.clone(),value);
+                                match workspace.save_project(&project){
+                                    Ok(())=>{let _=workspace.record_event(&AuditEvent::new("local-user","project.registered","project",Some(project.id),&project.name));status="Project registered locally".into();},
+                                    Err(e)=>status=format!("Could not register project: {e:#}")
+                                }
+                                project_name.clear();
+                            }
+                            InputMode::VerificationName=>{verification_name=value;input.clear();mode=InputMode::VerificationEvidence;status="Describe the manual evidence for this check".into();continue;}
+                            InputMode::VerificationEvidence=>{
+                                if let Some(task)=tasks.iter().find(|t|Some(t.id)==selected_task){
+                                    let report=VerificationReport::new(task.id,vec![VerificationCheck{id:uuid::Uuid::new_v4(),name:verification_name.clone(),
+                                        result:CheckResult::Passed,evidence:vec![VerificationEvidence{kind:EvidenceKind::ManualReview,description:value,locator:None,content_digest:None}]}]);
+                                    match workspace.save_verification(&report){
+                                        Ok(())=>{let _=workspace.record_event(&AuditEvent::new("local-user","verification.recorded","verification",Some(report.id),&verification_name));status="Manual verification report saved".into();},
+                                        Err(e)=>status=format!("Could not save verification report: {e:#}")
+                                    }
+                                }else{status="Create and select a task before recording verification".into();}
+                                verification_name.clear();
+                            }
                             InputMode::Chat=>{}
                         }}
                         input.clear();mode=InputMode::Chat;
@@ -186,7 +215,7 @@ pub fn run(store:SessionStore)->Result<()>{
                 continue
             }
             match key.code{
-                KeyCode::F(1)=>view=View::Chat,KeyCode::F(2)=>view=View::Tasks,KeyCode::F(3)=>view=View::Plans,KeyCode::F(4)=>view=View::Approvals,KeyCode::F(5)=>view=View::Verification,KeyCode::F(6)=>view=View::Activity,
+                KeyCode::F(1)=>view=View::Chat,KeyCode::F(2)=>view=View::Tasks,KeyCode::F(3)=>view=View::Plans,KeyCode::F(4)=>view=View::Approvals,KeyCode::F(5)=>view=View::Verification,KeyCode::F(6)=>view=View::Projects,KeyCode::F(7)=>view=View::Activity,
                 KeyCode::Tab=>view=view.next(),KeyCode::BackTab=>view=view.previous(),
                 KeyCode::Char('q') if key.modifiers.contains(KeyModifiers::CONTROL)=>break,
                 KeyCode::Char('n') if key.modifiers.contains(KeyModifiers::CONTROL)&&!pending=>{
@@ -201,6 +230,11 @@ pub fn run(store:SessionStore)->Result<()>{
                 KeyCode::Char('l') if key.modifiers.contains(KeyModifiers::CONTROL)=>{
                     if selected_task.is_some(){mode=InputMode::PlanObjective;view=View::Plans;input.clear();}
                     else{status="Create and select a task before creating a plan".into();}
+                }
+                KeyCode::Char('o') if key.modifiers.contains(KeyModifiers::CONTROL)=>{mode=InputMode::ProjectName;view=View::Projects;input.clear();}
+                KeyCode::Char('v') if key.modifiers.contains(KeyModifiers::CONTROL)=>{
+                    if selected_task.is_some(){mode=InputMode::VerificationName;view=View::Verification;input.clear();}
+                    else{status="Create and select a task before recording verification".into();}
                 }
                 KeyCode::Char('j')|KeyCode::Down if view==View::Tasks||view==View::Approvals=>{
                     if view==View::Tasks&&!tasks.is_empty(){let i=tasks.iter().position(|t|Some(t.id)==selected_task).unwrap_or(0);selected_task=Some(tasks[(i+1)%tasks.len()].id);}
