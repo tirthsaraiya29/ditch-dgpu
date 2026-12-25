@@ -39,7 +39,7 @@ pub fn run(store:SessionStore)->Result<()>{
     let workspace=WorkspaceStore::open(store.root().parent().unwrap_or(store.root()).join("workspace.jsonl"))?;
     let client=InferenceClient::new(InferenceConfig::default())?;
     let mut view=View::Chat;let mut mode=InputMode::Chat;
-    let mut input=String::new();let mut plan_objective=String::new();let mut plan_step=String::new();let mut plan_action=String::new();let mut status="Ready · F1–F4 navigate · Ctrl+N new session · Ctrl+T task · Enter send · Esc quit".to_owned();
+    let mut input=String::new();let mut plan_objective=String::new();let mut plan_step=String::new();let mut plan_action=String::new();let mut status="Ready · F1–F6 navigate · Ctrl+N new session · Ctrl+T task · Ctrl+S criterion · Ctrl+L plan · Enter send · Esc quit".to_owned();
     let mut pending=false;let mut response_rx:Option<Receiver<Result<String,String>>>=None;
     let mut selected_task:Option<uuid::Uuid>=None;let mut selected_approval:Option<uuid::Uuid>=None;
     let mut message_scroll=0u16;
@@ -79,7 +79,7 @@ pub fn run(store:SessionStore)->Result<()>{
             ])).block(Block::default().borders(Borders::BOTTOM)),rows[0]);
             let body=Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(27),Constraint::Percentage(73)]).split(rows[1]);
             let nav=Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3),Constraint::Min(4)]).split(body[0]);
-            frame.render_widget(Paragraph::new(" F1 Chat  F2 Tasks\n F3 Approvals  F4 Log ").block(Block::default().title(" Navigate ").borders(Borders::ALL)),nav[0]);
+            frame.render_widget(Paragraph::new(" F1 Chat F2 Tasks F3 Plans\n F4 Approvals F5 Verify F6 Log ").block(Block::default().title(" Navigate ").borders(Borders::ALL)),nav[0]);
             match view{
                 View::Chat=>{
                     frame.render_widget(List::new(task_items.clone()).block(Block::default().title(" Current-session tasks ").borders(Borders::ALL)),nav[1]);
