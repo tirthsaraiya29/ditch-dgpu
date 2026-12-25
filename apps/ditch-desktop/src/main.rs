@@ -1,4 +1,4 @@
-use ditch_core::{InferenceClient, InferenceConfig, Message, MessageRole, Session, SessionStore};
+use ditch_core::{InferenceClient, InferenceConfig, Message, MessageRole, Session, SessionStore, Task, WorkspaceStore};
 use eframe::egui;
 use std::sync::mpsc::{self, Receiver};
 
@@ -19,7 +19,9 @@ fn main() -> eframe::Result<()> {
 
 struct DitchDesktop {
     store: SessionStore,
+    workspace: WorkspaceStore,
     session: Session,
+    task_title: String,
     client: InferenceClient,
     prompt: String,
     status: String,
@@ -37,9 +39,13 @@ impl DitchDesktop {
             Some(session) => session,
             None => store.create()?,
         };
+        let workspace_path = store.root().parent().unwrap_or(store.root()).join("workspace.jsonl");
+        let workspace = WorkspaceStore::open(workspace_path)?;
         Ok(Self {
             store,
+            workspace,
             session: session.clone(),
+            task_title: String::new(),
             client: InferenceClient::new(InferenceConfig::default())?,
             prompt: String::new(),
             status: "Workspace ready · external inference endpoint not yet checked".into(),
@@ -164,6 +170,37 @@ impl eframe::App for DitchDesktop {
                         self.status = "Session title updated".into();
                     }
                     Err(error) => self.status = format!("Could not rename session: {error:#}"),
+                }
+            }
+            ui.separator();
+            ui.label("TASKS");
+            ui.add(egui::TextEdit::singleline(&mut self.task_title)
+                .hint_text("New task title…"));
+            if ui.add_enabled(!self.task_title.trim().is_empty(), egui::Button::new("＋ Create local task")).clicked() {
+                let title = self.task_title.trim().to_owned();
+                let task = Task::new(self.session.id, title, "Created from the desktop workspace");
+                match self.workspace.save_task(&task) {
+                    Ok(()) => {
+                        self.task_title.clear();
+                        self.status = "Task saved to the local workspace".into();
+                    }
+                    Err(error) => self.status = format!("Could not save task: {error:#}"),
+                }
+            }
+            match self.workspace.tasks() {
+                Ok(tasks) => {
+                    if tasks.is_empty() {
+                        ui.label(egui::RichText::new("No tasks yet").weak().small());
+                    }
+                    for task in tasks.iter().filter(|task| task.session_id == self.session.id).take(8) {
+                        ui.group(|ui| {
+                            ui.label(egui::RichText::new(&task.title).strong());
+                            ui.label(egui::RichText::new(format!("{:?}", task.status)).small().weak());
+                        });
+                    }
+                }
+                Err(error) => {
+                    ui.colored_label(egui::Color32::LIGHT_RED, format!("Task store error: {error:#}"));
                 }
             }
             ui.separator();
