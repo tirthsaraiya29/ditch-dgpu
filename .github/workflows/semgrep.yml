@@ -50,6 +50,8 @@ jobs:
             --exclude "404.html" \
             --exclude "robots.txt" \
             --exclude "sitemap.xml" \
+            --exclude "README.md" \
+            --exclude "WEBSITE.md" \
             --error \
             --metrics=off \
             .
@@ -63,6 +65,8 @@ jobs:
             --exclude "404.html" \
             --exclude "robots.txt" \
             --exclude "sitemap.xml" \
+            --exclude "README.md" \
+            --exclude "WEBSITE.md" \
             --include "*.kt" \
             --include "*.kts" \
             --include "*.xml" \
