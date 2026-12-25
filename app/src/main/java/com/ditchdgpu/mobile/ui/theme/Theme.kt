@@ -1,5 +1,6 @@
 package com.ditchdgpu.mobile.ui.theme
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -8,6 +9,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+
+enum class ThemeMode(val label: String) {
+    System("System"),
+    Light("Light"),
+    Dark("Dark"),
+}
 
 @Immutable
 data class DitchColors(
@@ -38,8 +45,8 @@ private val DarkPalette = DitchColors(
     accent = DarkAccent,
     accentInk = DarkAccentInk,
     warning = DarkWarning,
-    error = DarkError,
-    success = DarkSuccess,
+    error = DarkOffline,
+    success = DarkOnline,
 )
 
 private val LightPalette = DitchColors(
@@ -54,16 +61,21 @@ private val LightPalette = DitchColors(
     accent = LightAccent,
     accentInk = LightAccentInk,
     warning = LightWarning,
-    error = LightError,
-    success = LightSuccess,
+    error = LightOffline,
+    success = LightOnline,
 )
 
 val LocalDitchColors = staticCompositionLocalOf { DarkPalette }
 
 @Composable
-fun DitchTheme(darkTheme: Boolean = true, content: @Composable () -> Unit) {
-    val palette = if (darkTheme) DarkPalette else LightPalette
-    val scheme = if (darkTheme) {
+fun DitchTheme(themeMode: ThemeMode = ThemeMode.Dark, content: @Composable () -> Unit) {
+    val isDark = when (themeMode) {
+        ThemeMode.System -> isSystemInDarkTheme()
+        ThemeMode.Light -> false
+        ThemeMode.Dark -> true
+    }
+    val palette = if (isDark) DarkPalette else LightPalette
+    val scheme = if (isDark) {
         darkColorScheme(
             background = palette.canvas,
             surface = palette.surface,

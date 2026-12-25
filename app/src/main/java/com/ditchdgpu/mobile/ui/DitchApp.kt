@@ -1,5 +1,11 @@
 package com.ditchdgpu.mobile.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -15,81 +21,146 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ditchdgpu.mobile.ui.components.SessionDrawerContent
 import com.ditchdgpu.mobile.ui.screens.*
 import com.ditchdgpu.mobile.ui.theme.DitchTheme
 import com.ditchdgpu.mobile.ui.theme.LocalDitchColors
+import kotlinx.coroutines.launch
 
-private enum class Dest(val label: String) {
-    Chat("Chat"),
-    Sessions("Sessions"),
-    Models("Models"),
-    Hardware("Host"),
-    Settings("Settings"),
+private sealed interface AppScreen {
+    data object Home : AppScreen
+    data class Settings(val route: SettingsRoute) : AppScreen
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DitchApp(vm: AppViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
-    var current by remember { mutableStateOf(Dest.Chat) }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    var currentScreen by remember { mutableStateOf<AppScreen>(AppScreen.Home) }
 
-    DitchTheme(darkTheme = state.darkTheme) {
+    DitchTheme(themeMode = state.themeMode) {
         val c = LocalDitchColors.current
-        Scaffold(
-            modifier = Modifier.fillMaxSize().background(c.canvas),
-            containerColor = c.canvas,
-            bottomBar = {
-                NavigationBar(
-                    containerColor = c.surface,
-                    modifier = Modifier.navigationBarsPadding(),
-                ) {
-                    Dest.entries.forEach { dest ->
-                        NavigationBarItem(
-                            selected = current == dest,
-                            onClick = { current = dest },
-                            icon = { Text(dest.label.take(1), fontWeight = FontWeight.Bold) },
-                            label = { Text(dest.label, fontSize = 11.sp) },
-                        )
-                    }
-                }
+
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            gesturesEnabled = currentScreen == AppScreen.Home,
+            drawerContent = {
+                SessionDrawerContent(
+                    serverId = state.serverId,
+                    sessions = state.sessions,
+                    activeSessionId = state.activeSession?.id,
+                    onSelectSession = { session ->
+                        vm.selectSession(session)
+                        currentScreen = AppScreen.Home
+                        scope.launch { drawerState.close() }
+                    },
+                    onNewSession = {
+                        vm.newSession()
+                        currentScreen = AppScreen.Home
+                        scope.launch { drawerState.close() }
+                    },
+                    onOpenSettings = {
+                        currentScreen = AppScreen.Settings(SettingsRoute.Hub)
+                        scope.launch { drawerState.close() }
+                    },
+                )
             },
-        ) { inner ->
-            Box(modifier = Modifier.fillMaxSize().padding(inner)) {
-                when (current) {
-                    Dest.Chat -> ChatScreen(
+        ) {
+            AnimatedContent(
+                targetState = currentScreen,
+                transitionSpec = {
+                    if (targetState is AppScreen.Home) {
+                        (slideInHorizontally { -it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { it / 4 } + fadeOut())
+                    } else {
+                        (slideInHorizontally { it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { -it / 4 } + fadeOut())
+                    }
+                },
+                label = "appScreen",
+            ) { screen ->
+                when (screen) {
+                    AppScreen.Home -> HomeScreen(
                         state = state,
+                        onOpenDrawer = { scope.launch { drawerState.open() } },
+                        onSelectProject = vm::selectProject,
+                        onSelectAgent = vm::selectAgent,
+                        onSelectModel = vm::selectModel,
+                        onOpenModelPicker = vm::triggerModelPickerLoad,
                         onSend = vm::sendMessage,
                         onStop = vm::stopGeneration,
-                        onToggleMode = vm::toggleMode,
-                        onOpenSettings = { current = Dest.Settings },
-                        onDismissError = vm::clearError,
+                        onOpenConnections = { currentScreen = AppScreen.Settings(SettingsRoute.Connections) },
                     )
-                    Dest.Sessions -> SessionsScreen(
-                        state = state,
-                        onSelect = { id -> vm.selectSession(id); current = Dest.Chat },
-                        onCreate = { vm.createSession(); current = Dest.Chat },
-                        onDelete = vm::deleteSession,
-                        onRefresh = vm::refreshAll,
-                        onOpenSettings = { current = Dest.Settings },
-                    )
-                    Dest.Models -> ModelsScreen(
-                        state = state,
-                        onRefresh = vm::refreshModels,
-                        onSelect = vm::selectModel,
-                        onOpenSettings = { current = Dest.Settings },
-                    )
-                    Dest.Hardware -> HardwareScreen(
-                        state = state,
-                        onRefresh = vm::refreshTelemetry,
-                        onOpenSettings = { current = Dest.Settings },
-                    )
-                    Dest.Settings -> SettingsScreen(
-                        state = state,
-                        onPair = vm::pair,
-                        onDisconnect = vm::disconnect,
-                        onToggleTheme = vm::toggleTheme,
-                        onToggleTokenSpeed = vm::toggleTokenSpeed,
-                    )
+                    is AppScreen.Settings -> when (screen.route) {
+                        SettingsRoute.Hub -> SettingsScreen(
+                            state = state,
+                            onBack = { currentScreen = AppScreen.Home },
+                            onNavigate = { currentScreen = AppScreen.Settings(it) },
+                        )
+                        SettingsRoute.Appearance -> AppearanceScreen(
+                            state = state,
+                            onBack = { currentScreen = AppScreen.Settings(SettingsRoute.Hub) },
+                            onSelectMode = vm::setThemeMode,
+                            onOpenThemes = { currentScreen = AppScreen.Settings(SettingsRoute.Themes) },
+                        )
+                        SettingsRoute.Themes -> ThemesPickerScreen(
+                            state = state,
+                            onBack = { currentScreen = AppScreen.Settings(SettingsRoute.Appearance) },
+                            onSelectTheme = vm::setSyntaxTheme,
+                        )
+                        SettingsRoute.Language -> LanguageScreen(
+                            state = state,
+                            onBack = { currentScreen = AppScreen.Settings(SettingsRoute.Hub) },
+                            onSelectLanguage = vm::setLanguage,
+                        )
+                        SettingsRoute.Sessions -> SessionsSettingsScreen(
+                            state = state,
+                            onBack = { currentScreen = AppScreen.Settings(SettingsRoute.Hub) },
+                            onToggle = vm::updateToggle,
+                            onSelectVerbosity = vm::setVerbosity,
+                            onSelectGroupBy = vm::setGroupBy,
+                        )
+                        SettingsRoute.Connections -> ConnectionsScreen(
+                            state = state,
+                            onBack = { currentScreen = AppScreen.Settings(SettingsRoute.Hub) },
+                            onLoad = vm::loadConnections,
+                            onPair = vm::pair,
+                            onDisconnect = vm::disconnect,
+                        )
+                        SettingsRoute.Models -> ModelsSettingsScreen(
+                            state = state,
+                            onBack = { currentScreen = AppScreen.Settings(SettingsRoute.Hub) },
+                            onSelectFilterMode = vm::setModelFilterMode,
+                            onToggleModel = vm::toggleModelVisibility,
+                            onShowEveryModel = vm::showEveryModel,
+                            onLoadModels = vm::triggerModelPickerLoad,
+                        )
+                        SettingsRoute.Voice -> VoiceScreen(
+                            state = state,
+                            onBack = { currentScreen = AppScreen.Settings(SettingsRoute.Hub) },
+                            onToggleVoice = { vm.updateToggle("enableVoice", it) },
+                        )
+                        SettingsRoute.Notifications -> NotificationsScreen(
+                            state = state,
+                            onBack = { currentScreen = AppScreen.Settings(SettingsRoute.Hub) },
+                            onToggleNotifications = { vm.updateToggle("notificationsEnabled", it) },
+                            onSelectNotifyAbout = vm::setNotifyAbout,
+                        )
+                        SettingsRoute.WhatsNew -> WhatsNewScreen(
+                            onBack = { currentScreen = AppScreen.Settings(SettingsRoute.Hub) },
+                        )
+                        SettingsRoute.Experimental -> ExperimentalScreen(
+                            state = state,
+                            onBack = { currentScreen = AppScreen.Settings(SettingsRoute.Hub) },
+                            onToggle = vm::updateToggle,
+                            onVolumeChange = vm::setSoundVolume,
+                        )
+                        SettingsRoute.Developer -> DeveloperScreen(
+                            state = state,
+                            onBack = { currentScreen = AppScreen.Settings(SettingsRoute.Hub) },
+                            onToggle = vm::updateToggle,
+                            onSelectSlowMotion = vm::setSlowMotion,
+                        )
+                    }
                 }
             }
         }
@@ -114,8 +185,8 @@ fun DitchApp(vm: AppViewModel = viewModel()) {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(max = 200.dp)
-                                .border(1.dp, c.border, RoundedCornerShape(4.dp))
-                                .background(c.canvas, RoundedCornerShape(4.dp))
+                                .border(1.dp, c.border, RoundedCornerShape(8.dp))
+                                .background(c.canvas, RoundedCornerShape(8.dp))
                                 .horizontalScroll(rememberScrollState())
                                 .padding(8.dp),
                         ) {
