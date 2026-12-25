@@ -84,10 +84,11 @@ info "Installing binaries and configuring ditchd startup service"
 INSTALL_BIN="$HOME/.local/bin"
 INSTALL_UI="$HOME/.local/share/ditch-dgpu/ui"
 mkdir -p "$INSTALL_BIN" "$INSTALL_UI"
-cp "$ROOT/target/$CARGO_PROFILE/ditch" "$ROOT/target/$CARGO_PROFILE/ditch-desktop" "$INSTALL_BIN/"
-# Replace running ditchd atomically to avoid Linux ETXTBSY ("Text file busy").
-install -m 755 "$ROOT/target/$CARGO_PROFILE/ditchd" "$INSTALL_BIN/ditchd.new"
-mv -f "$INSTALL_BIN/ditchd.new" "$INSTALL_BIN/ditchd"
+# Replace binaries atomically to avoid Linux ETXTBSY ("Text file busy").
+for bin in ditch ditch-desktop ditchd; do
+  install -m 755 "$ROOT/target/$CARGO_PROFILE/$bin" "$INSTALL_BIN/$bin.new"
+  mv -f "$INSTALL_BIN/$bin.new" "$INSTALL_BIN/$bin"
+done
 if [[ -d "$ROOT/apps/ditch-desktop/ui/dist" ]]; then
   rm -rf "$INSTALL_UI"/*
   cp -r "$ROOT/apps/ditch-desktop/ui/dist"/* "$INSTALL_UI/"
