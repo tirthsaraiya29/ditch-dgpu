@@ -19,6 +19,10 @@ export interface MessageMeta {
   model?: string | null;
   prompt_tokens?: number | null;
   completion_tokens?: number | null;
+  reasoning_tokens?: number | null;
+  cache_read_tokens?: number | null;
+  cache_write_tokens?: number | null;
+  cost_usd?: number | null;
   tokens_per_sec?: number | null;
   duration_ms?: number | null;
 }
@@ -27,6 +31,7 @@ export interface Message {
   id: string;
   role: "system" | "user" | "assistant" | "tool";
   content: string;
+  created_at_unix_ms?: number;
   parts: MessagePart[];
   meta: MessageMeta;
 }
@@ -34,10 +39,35 @@ export interface Message {
 export interface Session {
   id: string;
   title: string;
+  created_at_unix_ms?: number;
   updated_at_unix_ms: number;
   messages: Message[];
+  project_path?: string | null;
   agent_mode: AgentMode;
   model?: string | null;
+  reasoning_effort?: string | null;
+  compacted_count?: number;
+}
+
+export interface ContextTelemetry {
+  session_id: string;
+  model: string;
+  context_limit: number;
+  usage_percent: number;
+  message_count: number;
+  assistant_messages: number;
+  input_tokens: number;
+  output_tokens: number;
+  reasoning_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  total_cost_usd: number;
+  breakdown_assistant_tokens: number;
+  breakdown_tool_tokens: number;
+  breakdown_other_tokens: number;
+  created_at_unix_ms: number;
+  updated_at_unix_ms: number;
+  compacted_count: number;
 }
 
 export interface PendingApproval {
@@ -71,7 +101,50 @@ export interface RuntimeConfig {
   has_api_key: boolean;
   default_mode: AgentMode;
   auto_approve_reads: boolean;
+  auto_accept_permissions?: boolean;
+  context_limit?: number;
   theme: "dark" | "light" | "system";
+}
+
+export interface ProviderEntry {
+  id: string;
+  name: string;
+  api_base: string;
+  api_key_env?: string | null;
+  has_api_key: boolean;
+  kind: string;
+  enabled: boolean;
+  default_model?: string | null;
+  context_limit?: number | null;
+}
+
+export interface GitChange {
+  status: string;
+  path: string;
+}
+
+export interface GitInfo {
+  is_repo: boolean;
+  branch: string | null;
+  changes: GitChange[];
+}
+
+export interface WorkspaceStatus {
+  project_root: string;
+  config_path: string | null;
+  agents_md_present: boolean;
+  mcp_servers: { name: string; transport: string; target: string; enabled: boolean; status: string }[];
+  lsp_servers: { name: string; transport: string; target: string; enabled: boolean; status: string }[];
+  plugins: string[];
+  skills: { name: string; description: string; path: string }[];
+  loaded_at_unix_ms: number;
+}
+
+export interface ProjectEntry {
+  name: string;
+  path: string;
+  is_git: boolean;
+  branch: string | null;
 }
 
 export interface DeviceInfo {
@@ -92,21 +165,67 @@ const json = async <T>(url: string, init?: RequestInit): Promise<T> => {
 };
 
 export const api = {
-  health: () => json<{ project_root: string; active_model: string; inference_endpoint: string; version: string }>("/v1/health"),
+  health: () =>
+    json<{ project_root: string; active_model: string; inference_endpoint: string; version: string }>("/v1/health"),
   sessions: (q = "") => json<Session[]>(`/v1/sessions${q ? `?q=${encodeURIComponent(q)}` : ""}`),
-  createSession: (agent_mode: AgentMode) => json<Session>("/v1/sessions", { method: "POST", body: JSON.stringify({ agent_mode }) }),
+  createSession: (agent_mode: AgentMode, model?: string, reasoning_effort?: string) =>
+    json<Session>("/v1/sessions", { method: "POST", body: JSON.stringify({ agent_mode, model, reasoning_effort }) }),
   getSession: (id: string) => json<Session>(`/v1/sessions/${id}`),
-  updateSession: (id: string, body: Partial<{ title: string; agent_mode: AgentMode; model: string }>) =>
-    json<Session>(`/v1/sessions/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  updateSession: (
+    id: string,
+    body: Partial<{ title: string; agent_mode: AgentMode; model: string; reasoning_effort: string }>,
+  ) => json<Session>(`/v1/sessions/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteSession: (id: string) => json<void>(`/v1/sessions/${id}`, { method: "DELETE" }),
-  sendMessage: (id: string, content: string, attachments: string[], agent_mode: AgentMode) =>
-    json<Message>(`/v1/sessions/${id}/messages`, { method: "POST", body: JSON.stringify({ content, attachments, agent_mode }) }),
+  sessionContext: (id: string) => json<ContextTelemetry>(`/v1/sessions/${id}/context`),
+  compactSession: (id: string) =>
+    json<{ compacted_messages: number; telemetry: ContextTelemetry; session: Session }>(
+      `/v1/sessions/${id}/compact`,
+      { method: "POST" },
+    ),
+  sendMessage: (id: string, content: string, attachments: string[], agent_mode: AgentMode, model?: string) =>
+    json<Message>(`/v1/sessions/${id}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ content, attachments, agent_mode, model }),
+    }),
   abort: (id: string) => json<{ cancelled: boolean }>(`/v1/sessions/${id}/abort`, { method: "POST" }),
-  models: () => json<{ active_model: string; endpoint: string; models: { id: string }[]; error?: string }>("/v1/models"),
+  models: () =>
+    json<{ active_model: string; endpoint: string; context_limit?: number; models: { id: string; owned_by?: string }[]; error?: string }>(
+      "/v1/models",
+    ),
+  providers: () => json<ProviderEntry[]>("/v1/providers"),
+  upsertProvider: (p: ProviderEntry) =>
+    json<ProviderEntry[]>("/v1/providers", { method: "POST", body: JSON.stringify(p) }),
   files: (q = "") => json<string[]>(`/v1/files${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+  fileContent: (path: string) =>
+    json<{ path: string; content: string }>(`/v1/files/content?path=${encodeURIComponent(path)}`),
+  gitStatus: () => json<GitInfo>("/v1/git/status"),
+  gitDiff: (path?: string) =>
+    json<{ diff: string }>(`/v1/git/diff${path ? `?path=${encodeURIComponent(path)}` : ""}`),
+  gitInit: () => json<{ message: string; git?: GitInfo }>("/v1/git/init", { method: "POST" }),
+  workspaceStatus: () => json<WorkspaceStatus>("/v1/workspace/status"),
+  workspaceReload: () => json<WorkspaceStatus>("/v1/workspace/reload", { method: "POST" }),
+  projectInit: () => json<{ path: string; content: string }>("/v1/project/init", { method: "POST" }),
+  projects: () => json<{ active: string; projects: ProjectEntry[] }>("/v1/projects"),
+  addProject: (path: string) => json<ProjectEntry>("/v1/projects", { method: "POST", body: JSON.stringify({ path }) }),
+  selectProject: (path: string) =>
+    json<{ project_root: string; git: GitInfo }>("/v1/projects/select", { method: "POST", body: JSON.stringify({ path }) }),
+  terminalExec: (command: string, shell?: string) =>
+    json<{ exit_code: number; output: string; duration_ms: number; cwd: string }>("/v1/terminal/exec", {
+      method: "POST",
+      body: JSON.stringify({ command, shell }),
+    }),
   config: () => json<RuntimeConfig>("/v1/config"),
-  updateConfig: (body: Partial<{ api_base: string; model: string; api_key: string; theme: string }>) =>
-    json<RuntimeConfig>("/v1/config", { method: "PATCH", body: JSON.stringify(body) }),
+  updateConfig: (
+    body: Partial<{
+      api_base: string;
+      model: string;
+      api_key: string;
+      default_mode: AgentMode;
+      auto_accept_permissions: boolean;
+      context_limit: number;
+      theme: string;
+    }>,
+  ) => json<RuntimeConfig>("/v1/config", { method: "PATCH", body: JSON.stringify(body) }),
   telemetry: () => json<TelemetrySnapshot>("/v1/telemetry"),
   approvals: () => json<PendingApproval[]>("/v1/approvals"),
   decideApproval: (id: string, approved: boolean, args_sha256: string) =>

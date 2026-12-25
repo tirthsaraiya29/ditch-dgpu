@@ -272,8 +272,8 @@ mod tests {
     fn pairing_lifecycle_qr_and_revocation() {
         let path = std::env::temp_dir().join(format!("ditch-auth-{}.json", Uuid::new_v4()));
         let mut auth = AuthStore::open(path.clone()).unwrap();
-        let first = auth.start_pairing("0.0.0.0:4190");
-        let second = auth.start_pairing("0.0.0.0:4190");
+        let first = auth.start_pairing("0.0.0.0:4190", None);
+        let second = auth.start_pairing("0.0.0.0:4190", None);
         assert!(first.qr_payload.starts_with("ditchpair://pair?url="));
         assert!(first.qr_svg.contains("<svg"));
         assert!(!first.qr_terminal.is_empty());

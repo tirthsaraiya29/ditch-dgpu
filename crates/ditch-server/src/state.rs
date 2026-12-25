@@ -1,10 +1,11 @@
 use crate::auth::AuthStore;
 use ditch_core::{
-    AgentHost, AgentMode, InferenceClient, InferenceConfig, PendingApproval, RuntimeConfigView,
-    ServerEvent, SessionStore, TelemetryCollector, ToolExecutor,
+    AgentHost, AgentMode, InferenceClient, InferenceConfig, PendingApproval, ProviderEntry,
+    RuntimeConfigView, ServerEvent, SessionStore, TelemetryCollector, ToolExecutor,
 };
 use std::{
     collections::HashMap,
+    path::PathBuf,
     sync::Arc,
     time::Instant,
 };
@@ -19,6 +20,8 @@ pub struct RuntimeConfig {
     pub api_key: Option<String>,
     pub default_mode: AgentMode,
     pub auto_approve_reads: bool,
+    pub auto_accept_permissions: bool,
+    pub context_limit: u64,
     pub theme: String,
 }
 
@@ -31,6 +34,8 @@ impl RuntimeConfig {
             api_key: defaults.api_key,
             default_mode: AgentMode::Build,
             auto_approve_reads: true,
+            auto_accept_permissions: false,
+            context_limit: 128_000,
             theme: "dark".into(),
         }
     }
@@ -56,6 +61,66 @@ impl RuntimeConfig {
     }
 }
 
+pub fn default_providers(api_base: &str, model: &str, has_api_key: bool) -> Vec<ProviderEntry> {
+    vec![
+        ProviderEntry {
+            id: "local".into(),
+            name: "Local / Active Endpoint".into(),
+            api_base: api_base.to_owned(),
+            api_key_env: None,
+            has_api_key,
+            kind: "local".into(),
+            enabled: true,
+            default_model: Some(model.to_owned()),
+            context_limit: Some(128_000),
+        },
+        ProviderEntry {
+            id: "ollama".into(),
+            name: "Ollama (Local)".into(),
+            api_base: "http://127.0.0.1:11434/v1".into(),
+            api_key_env: None,
+            has_api_key: false,
+            kind: "local".into(),
+            enabled: true,
+            default_model: None,
+            context_limit: Some(32_768),
+        },
+        ProviderEntry {
+            id: "openai".into(),
+            name: "OpenAI".into(),
+            api_base: "https://api.openai.com/v1".into(),
+            api_key_env: Some("OPENAI_API_KEY".into()),
+            has_api_key: std::env::var("OPENAI_API_KEY").ok().map(|s| !s.is_empty()).unwrap_or(false),
+            kind: "remote".into(),
+            enabled: true,
+            default_model: Some("gpt-4o-mini".into()),
+            context_limit: Some(128_000),
+        },
+        ProviderEntry {
+            id: "anthropic".into(),
+            name: "Anthropic".into(),
+            api_base: "https://api.anthropic.com/v1".into(),
+            api_key_env: Some("ANTHROPIC_API_KEY".into()),
+            has_api_key: std::env::var("ANTHROPIC_API_KEY").ok().map(|s| !s.is_empty()).unwrap_or(false),
+            kind: "remote".into(),
+            enabled: false,
+            default_model: None,
+            context_limit: Some(200_000),
+        },
+        ProviderEntry {
+            id: "openrouter".into(),
+            name: "OpenRouter".into(),
+            api_base: "https://openrouter.ai/api/v1".into(),
+            api_key_env: Some("OPENROUTER_API_KEY".into()),
+            has_api_key: std::env::var("OPENROUTER_API_KEY").ok().map(|s| !s.is_empty()).unwrap_or(false),
+            kind: "remote".into(),
+            enabled: false,
+            default_model: None,
+            context_limit: Some(128_000),
+        },
+    ]
+}
+
 pub struct ApprovalEntry {
     pub info: PendingApproval,
     pub tx: Option<oneshot::Sender<bool>>,
@@ -65,7 +130,9 @@ pub struct ApprovalEntry {
 #[derive(Clone)]
 pub struct AppState {
     pub store: SessionStore,
-    pub tools: ToolExecutor,
+    pub tools: Arc<RwLock<ToolExecutor>>,
+    pub projects: Arc<RwLock<Vec<PathBuf>>>,
+    pub providers: Arc<RwLock<Vec<ProviderEntry>>>,
     pub config: Arc<RwLock<RuntimeConfig>>,
     pub auth: Arc<Mutex<AuthStore>>,
     pub telemetry: Arc<Mutex<TelemetryCollector>>,
@@ -80,6 +147,10 @@ impl AppState {
     pub fn inference_client(&self, cfg: &RuntimeConfig) -> anyhow::Result<InferenceClient> {
         InferenceClient::new(cfg.inference_config())
     }
+
+    pub async fn active_root(&self) -> PathBuf {
+        self.tools.read().await.root().to_path_buf()
+    }
 }
 
 impl AgentHost for AppState {
@@ -88,6 +159,14 @@ impl AgentHost for AppState {
     }
 
     async fn request_approval(&self, approval: PendingApproval, cancel: CancellationToken) -> bool {
+        if self.config.read().await.auto_accept_permissions {
+            let _ = self.events.send(ServerEvent::ApprovalResolved {
+                approval_id: approval.id,
+                session_id: approval.session_id,
+                approved: true,
+            });
+            return true;
+        }
         let id = approval.id;
         let session_id = approval.session_id;
         let (tx, rx) = oneshot::channel();

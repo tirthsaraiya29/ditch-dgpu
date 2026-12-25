@@ -13,6 +13,7 @@ mod telemetry;
 mod tools;
 mod verification;
 mod workspace;
+mod workspace_config;
 
 pub use agent::{run_agent_turn, AgentHost};
 pub use approval::{ApprovalDecision, ApprovalRequest};
@@ -25,10 +26,18 @@ pub use protocol::{
     PairingCompleteRequest, PairingCompleteResponse, PairingStartResponse, PendingApproval,
     RuntimeConfigView, ServerEvent, PROTOCOL_MAJOR, PROTOCOL_MINOR,
 };
-pub use session::{AgentMode, Message, MessageMeta, MessagePart, MessageRole, Session, ToolCallStatus};
+pub use session::{
+    AgentMode, ContextTelemetry, Message, MessageMeta, MessagePart, MessageRole, Session,
+    ToolCallStatus,
+};
 pub use store::SessionStore;
 pub use task::{StepStatus, Task, TaskStatus, TaskStep};
 pub use telemetry::{TelemetryCollector, TelemetrySnapshot};
 pub use tools::{tool_schemas, unified_diff, Approval, ToolAction, ToolExecutor, ToolOutput};
 pub use verification::{CheckResult, EvidenceKind, VerificationCheck, VerificationEvidence, VerificationReport};
 pub use workspace::WorkspaceStore;
+pub use workspace_config::{
+    discover_skills, git_diff_path, git_info, git_init, load_agents_md, load_workspace_config,
+    workspace_status, write_agents_md, GitChange, GitInfo, McpServerConfig, McpServerStatus,
+    ProjectEntry, ProviderEntry, SkillInfo, WorkspaceConfig, WorkspaceStatus,
+};

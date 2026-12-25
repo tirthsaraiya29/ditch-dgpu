@@ -31,14 +31,25 @@ pub async fn run_agent_turn<H: AgentHost>(
     cancel: CancellationToken,
 ) -> Result<()> {
     let schemas = tool_schemas(mode == AgentMode::Build);
-    let system_prompt = match mode {
+    let mut system_prompt = match mode {
         AgentMode::Build => {
-            "You are Ditch dGPU, a concise local-first engineering agent. Use tools to inspect and edit the workspace. Keep edits minimal and verify with tests when relevant."
+            "You are Ditch dGPU, a concise local-first engineering agent. Use tools to inspect and edit the workspace. Keep edits minimal and verify with tests when relevant.".to_owned()
         }
         AgentMode::Plan => {
-            "You are Ditch dGPU in Plan mode. Inspect the workspace with read-only tools and present a concise, concrete plan. Do not attempt to modify files or run commands."
+            "You are Ditch dGPU in Plan mode. Inspect the workspace with read-only tools and present a concise, concrete plan. Do not attempt to modify files or run commands.".to_owned()
         }
     };
+    if let Some(agents_md) = crate::load_agents_md(tools.root()) {
+        system_prompt.push_str("\n\n--- Workspace Rules (AGENTS.md) ---\n");
+        system_prompt.push_str(&agents_md);
+    }
+    let skills = crate::discover_skills(tools.root());
+    if !skills.is_empty() {
+        system_prompt.push_str("\n\n--- Available Skills ---\n");
+        for sk in skills {
+            system_prompt.push_str(&format!("- {} ({}): {}\n", sk.name, sk.path, sk.description));
+        }
+    }
 
     for _step in 0..MAX_AGENT_STEPS {
         if cancel.is_cancelled() {
@@ -51,7 +62,7 @@ pub async fn run_agent_turn<H: AgentHost>(
 
         let session = store.load(session_id).context("loading session for agent step")?;
         let mut history = Vec::with_capacity(session.messages.len() + 1);
-        history.push(Message::new(MessageRole::System, system_prompt));
+        history.push(Message::new(MessageRole::System, system_prompt.as_str()));
         history.extend(session.messages.clone());
 
         let assistant_id = Uuid::new_v4();
@@ -92,6 +103,7 @@ pub async fn run_agent_turn<H: AgentHost>(
         };
 
         let mut parts = Vec::new();
+        let reasoning_len = summary.reasoning.len();
         if !summary.reasoning.is_empty() {
             parts.push(MessagePart::Reasoning { text: summary.reasoning });
         }
@@ -196,8 +208,10 @@ pub async fn run_agent_turn<H: AgentHost>(
             model: Some(active_model),
             prompt_tokens: summary.usage.prompt_tokens,
             completion_tokens: summary.usage.completion_tokens,
+            reasoning_tokens: if reasoning_len > 0 { Some((reasoning_len as u64 + 3) / 4) } else { None },
             tokens_per_sec: summary.tokens_per_sec,
             duration_ms: Some(summary.duration_ms),
+            ..Default::default()
         };
 
         let mut assistant_msg = Message::assistant_with_parts(parts.clone(), meta.clone());

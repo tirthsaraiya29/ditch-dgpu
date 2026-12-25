@@ -58,9 +58,17 @@ async fn main() -> Result<()> {
     }
 
     let (events, _) = broadcast::channel(256);
+    let root_path = tools.root().to_path_buf();
+    let initial_providers = state::default_providers(
+        &cfg.api_base,
+        &cfg.model,
+        cfg.api_key.as_ref().map(|s| !s.is_empty()).unwrap_or(false),
+    );
     let state = AppState {
         store,
-        tools,
+        tools: Arc::new(RwLock::new(tools)),
+        projects: Arc::new(RwLock::new(vec![root_path])),
+        providers: Arc::new(RwLock::new(initial_providers)),
         config: Arc::new(RwLock::new(cfg)),
         auth: Arc::new(Mutex::new(auth)),
         telemetry: Arc::new(Mutex::new(TelemetryCollector::new())),
