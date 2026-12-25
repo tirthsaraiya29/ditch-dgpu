@@ -1,4 +1,4 @@
-use crate::{AgentPlan, ApprovalRequest, Task, VerificationReport};
+use crate::{AgentPlan, ApprovalRequest, AuditEvent, Project, Task, VerificationReport};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -25,10 +25,13 @@ enum WorkspaceRecord {
     Plan(AgentPlan),
     Approval(ApprovalRequest),
     Verification(VerificationReport),
+    Project(Project),
+    Audit(AuditEvent),
     DeleteTask(Uuid),
     DeletePlan(Uuid),
     DeleteApproval(Uuid),
     DeleteVerification(Uuid),
+    DeleteProject(Uuid),
 }
 
 #[derive(Default)]
@@ -37,6 +40,8 @@ struct WorkspaceSnapshot {
     plans: HashMap<Uuid, AgentPlan>,
     approvals: HashMap<Uuid, ApprovalRequest>,
     verifications: HashMap<Uuid, VerificationReport>,
+    projects: HashMap<Uuid, Project>,
+    audit_events: Vec<AuditEvent>,
 }
 
 impl WorkspaceStore {
@@ -86,10 +91,13 @@ impl WorkspaceStore {
                 WorkspaceRecord::Plan(value) => { snapshot.plans.insert(value.id, value); }
                 WorkspaceRecord::Approval(value) => { snapshot.approvals.insert(value.id, value); }
                 WorkspaceRecord::Verification(value) => { snapshot.verifications.insert(value.id, value); }
+                WorkspaceRecord::Project(value) => { snapshot.projects.insert(value.id, value); }
+                WorkspaceRecord::Audit(value) => { snapshot.audit_events.push(value); }
                 WorkspaceRecord::DeleteTask(id) => { snapshot.tasks.remove(&id); }
                 WorkspaceRecord::DeletePlan(id) => { snapshot.plans.remove(&id); }
                 WorkspaceRecord::DeleteApproval(id) => { snapshot.approvals.remove(&id); }
                 WorkspaceRecord::DeleteVerification(id) => { snapshot.verifications.remove(&id); }
+                WorkspaceRecord::DeleteProject(id) => { snapshot.projects.remove(&id); }
             }
         }
         Ok(snapshot)
@@ -154,8 +162,26 @@ impl WorkspaceStore {
         values.sort_by_key(|value| std::cmp::Reverse(value.created_at_unix_ms));
         Ok(values)
     }
-    pub fn delete_verification(&self, id: Uuid) -> Result<()> {
-        self.append(&WorkspaceRecord::DeleteVerification(id))
+    pub fn delete_verification(&self, id: Uuid) -> Result<()> { self.append(&WorkspaceRecord::DeleteVerification(id)) }
+    pub fn save_project(&self, value:&Project)->Result<()> {
+        anyhow::ensure!(!value.name.trim().is_empty(),"project name must not be empty");
+        anyhow::ensure!(value.name.len()<=120,"project name exceeds 120 bytes");
+        let path=Path::new(&value.root_path);
+        anyhow::ensure!(path.is_absolute(),"project root must be an absolute path");
+        anyhow::ensure!(path.is_dir(),"project root must exist and be a directory");
+        let canonical=std::fs::canonicalize(path).context("canonicalizing project root")?;
+        let mut project=value.clone(); project.root_path=canonical.to_string_lossy().into_owned(); project.updated_at_unix_ms=now_ms();
+        self.append(&WorkspaceRecord::Project(project))
+    }
+    pub fn projects(&self)->Result<Vec<Project>> {
+        let mut values:Vec<_>=self.snapshot()?.projects.into_values().collect();
+        values.sort_by(|a,b|a.name.to_lowercase().cmp(&b.name.to_lowercase())); Ok(values)
+    }
+    pub fn delete_project(&self,id:Uuid)->Result<()> { self.append(&WorkspaceRecord::DeleteProject(id)) }
+    pub fn record_event(&self,event:&AuditEvent)->Result<()> { event.validate()?; self.append(&WorkspaceRecord::Audit(event.clone())) }
+    pub fn audit_events(&self,limit:usize)->Result<Vec<AuditEvent>> {
+        let mut events=self.snapshot()?.audit_events;
+        events.sort_by_key(|event|std::cmp::Reverse(event.timestamp_unix_ms)); events.truncate(limit.min(1000)); Ok(events)
     }
 }
 

@@ -1,4 +1,4 @@
-use ditch_core::{InferenceClient, InferenceConfig, Message, MessageRole, Session, SessionStore, Task, WorkspaceStore};
+use ditch_core::{AuditEvent, InferenceClient, InferenceConfig, Message, MessageRole, Project, Session, SessionStore, Task, TaskStatus, WorkspaceStore};
 use eframe::egui;
 use std::sync::mpsc::{self, Receiver};
 
@@ -22,6 +22,8 @@ struct DitchDesktop {
     workspace: WorkspaceStore,
     session: Session,
     task_title: String,
+    project_name: String,
+    project_path: String,
     client: InferenceClient,
     prompt: String,
     status: String,
@@ -46,6 +48,8 @@ impl DitchDesktop {
             workspace,
             session: session.clone(),
             task_title: String::new(),
+            project_name: String::new(),
+            project_path: String::new(),
             client: InferenceClient::new(InferenceConfig::default())?,
             prompt: String::new(),
             status: "Workspace ready · external inference endpoint not yet checked".into(),
@@ -196,12 +200,45 @@ impl eframe::App for DitchDesktop {
                         ui.group(|ui| {
                             ui.label(egui::RichText::new(&task.title).strong());
                             ui.label(egui::RichText::new(format!("{:?}", task.status)).small().weak());
+                            ui.label(egui::RichText::new(&task.description).small().weak());
+                            if task.status == TaskStatus::Queued && ui.small_button("Cancel queued task").clicked() {
+                                let mut updated=task.clone();
+                                match updated.transition(TaskStatus::Cancelled) {
+                                    Ok(())=>match self.workspace.save_task(&updated) {
+                                        Ok(())=>{let _=self.workspace.record_event(&AuditEvent::new("local-user","task.cancelled","task",Some(task.id),&task.title));self.status="Queued task cancelled".into();},
+                                        Err(error)=>self.status=format!("Could not persist cancellation: {error:#}"),
+                                    },
+                                    Err(error)=>self.status=format!("Could not cancel task: {error:#}"),
+                                }
+                            }
                         });
                     }
                 }
                 Err(error) => {
                     ui.colored_label(egui::Color32::LIGHT_RED, format!("Task store error: {error:#}"));
                 }
+            }
+            ui.separator();
+            ui.label("PROJECTS");
+            ui.add(egui::TextEdit::singleline(&mut self.project_name).hint_text("Project name"));
+            ui.add(egui::TextEdit::singleline(&mut self.project_path).hint_text("Absolute project folder path"));
+            if ui.add_enabled(!self.project_name.trim().is_empty() && !self.project_path.trim().is_empty(), egui::Button::new("＋ Register project")).clicked() {
+                let project=Project::new(self.project_name.trim(),self.project_path.trim());
+                match self.workspace.save_project(&project) {
+                    Ok(())=>{ let _=self.workspace.record_event(&AuditEvent::new("local-user","project.registered","project",Some(project.id),format!("Registered {}",project.name))); self.project_name.clear(); self.project_path.clear(); self.status="Project registered locally; no files were executed or modified".into(); }
+                    Err(error)=>self.status=format!("Could not register project: {error:#}"),
+                }
+            }
+            match self.workspace.projects() {
+                Ok(projects)=>for project in projects { ui.group(|ui|{ui.label(egui::RichText::new(&project.name).strong());ui.label(egui::RichText::new(&project.root_path).small().weak());});},
+                Err(error)=>{ui.colored_label(egui::Color32::LIGHT_RED,format!("Project store error: {error:#}"));}
+            }
+            ui.separator();
+            ui.label("RECENT ACTIVITY");
+            match self.workspace.audit_events(5) {
+                Ok(events) if events.is_empty()=>{ui.label(egui::RichText::new("No recorded activity").weak().small());},
+                Ok(events)=>for event in events {ui.label(egui::RichText::new(format!("{} · {}",event.action,event.detail)).small());},
+                Err(error)=>{ui.colored_label(egui::Color32::LIGHT_RED,format!("Audit log error: {error:#}"));}
             }
             ui.separator();
             ui.label("CONNECTION");
