@@ -4,7 +4,7 @@ use crossterm::{
     execute,terminal::{disable_raw_mode,enable_raw_mode,EnterAlternateScreen,LeaveAlternateScreen},
 };
 use ditch_core::{
-    ApprovalDecision,AuditEvent,InferenceClient,InferenceConfig,Message,MessageRole,
+    AgentPlan,ApprovalDecision,AuditEvent,InferenceClient,InferenceConfig,Message,MessageRole,PlanStep,StepRisk,
     Session,SessionStore,StepStatus,Task,TaskStatus,WorkspaceStore,
 };
 use ratatui::{
@@ -31,7 +31,7 @@ impl View{
     fn previous(self)->Self{match self{Self::Chat=>Self::Activity,Self::Tasks=>Self::Chat,Self::Plans=>Self::Tasks,Self::Approvals=>Self::Plans,Self::Verification=>Self::Approvals,Self::Activity=>Self::Verification}}
 }
 #[derive(Clone,Copy,PartialEq,Eq)]
-enum InputMode{Chat,Task,Criterion}
+enum InputMode{Chat,Task,Criterion,PlanObjective,PlanStep,PlanAction,PlanOutcome}
 pub fn run(store:SessionStore)->Result<()>{
     let _guard=TerminalGuard::enter()?;
     let mut terminal=Terminal::new(ratatui::backend::CrosstermBackend::new(io::stdout()))?;
@@ -39,7 +39,7 @@ pub fn run(store:SessionStore)->Result<()>{
     let workspace=WorkspaceStore::open(store.root().parent().unwrap_or(store.root()).join("workspace.jsonl"))?;
     let client=InferenceClient::new(InferenceConfig::default())?;
     let mut view=View::Chat;let mut mode=InputMode::Chat;
-    let mut input=String::new();let mut status="Ready · F1–F4 navigate · Ctrl+N new session · Ctrl+T task · Enter send · Esc quit".to_owned();
+    let mut input=String::new();let mut plan_objective=String::new();let mut plan_step=String::new();let mut plan_action=String::new();let mut status="Ready · F1–F4 navigate · Ctrl+N new session · Ctrl+T task · Enter send · Esc quit".to_owned();
     let mut pending=false;let mut response_rx:Option<Receiver<Result<String,String>>>=None;
     let mut selected_task:Option<uuid::Uuid>=None;let mut selected_approval:Option<uuid::Uuid>=None;
     let mut message_scroll=0u16;
@@ -112,7 +112,7 @@ pub fn run(store:SessionStore)->Result<()>{
                             lines.push(Line::from(Span::styled(format!("   {} → {}",step.action,step.expected_outcome),Style::default().fg(Color::DarkGray))));}
                         ListItem::new(lines)
                     }).collect::<Vec<_>>();
-                    frame.render_widget(List::new(items).block(Block::default().title(" Saved plans · edit and create plans in desktop ").borders(Borders::ALL)),body[1]);
+                    frame.render_widget(List::new(items).block(Block::default().title(" Saved plans · Ctrl+L creates a one-step draft ").borders(Borders::ALL)),body[1]);
                 }
                 View::Approvals=>{
                     frame.render_widget(List::new(approval_items).block(Block::default().title(" Pending approvals · a approve · d deny ").borders(Borders::ALL)),body[1]);
@@ -133,7 +133,7 @@ pub fn run(store:SessionStore)->Result<()>{
                     frame.render_widget(List::new(items).block(Block::default().title(" Recent activity ").borders(Borders::ALL)),body[1]);
                 }
             }
-            let prompt_title=match mode{InputMode::Chat=>" Message · Enter sends · Shift+Enter newline ",InputMode::Task=>" New task title · Enter saves · Esc cancels ",InputMode::Criterion=>" Acceptance criterion · Enter saves · Esc cancels "};
+            let prompt_title=match mode{InputMode::Chat=>" Message · Enter sends · Shift+Enter newline ",InputMode::Task=>" New task title · Enter saves · Esc cancels ",InputMode::Criterion=>" Acceptance criterion · Enter saves · Esc cancels ",InputMode::PlanObjective=>" Plan objective · Enter continues ",InputMode::PlanStep=>" First step title · Enter continues ",InputMode::PlanAction=>" Step action · Enter continues ",InputMode::PlanOutcome=>" Expected outcome · Enter saves "};
             frame.render_widget(Paragraph::new(input.as_str()).wrap(Wrap{trim:false})
                 .block(Block::default().title(prompt_title).borders(Borders::ALL)),rows[2]);
             frame.render_widget(Paragraph::new(status.as_str()).style(Style::default().fg(Color::DarkGray)),rows[3]);
@@ -160,6 +160,21 @@ pub fn run(store:SessionStore)->Result<()>{
                                         Err(e)=>status=format!("Could not save criterion: {e:#}")}
                                 }else{status="Select a task first".into();}
                             }
+                            InputMode::PlanObjective=>{plan_objective=value;input.clear();mode=InputMode::PlanStep;status="Enter the first step title".into();continue;}
+                            InputMode::PlanStep=>{plan_step=value;input.clear();mode=InputMode::PlanAction;status="Describe the action. It will not be executed here.".into();continue;}
+                            InputMode::PlanAction=>{plan_action=value;input.clear();mode=InputMode::PlanOutcome;status="Describe the expected outcome".into();continue;}
+                            InputMode::PlanOutcome=>{
+                                if let Some(task)=tasks.iter().find(|t|Some(t.id)==selected_task){
+                                    let plan=AgentPlan{id:uuid::Uuid::new_v4(),task_id:task.id,objective:plan_objective.clone(),
+                                        steps:vec![PlanStep{id:uuid::Uuid::new_v4(),title:plan_step.clone(),action:plan_action.clone(),
+                                            expected_outcome:value,depends_on:vec![],risk:StepRisk::ReadOnly}]};
+                                    match workspace.save_plan(&plan){
+                                        Ok(())=>{let _=workspace.record_event(&AuditEvent::new("local-user","plan.created","plan",Some(plan.id),&plan.objective));status="Plan saved; no action was executed".into();},
+                                        Err(e)=>status=format!("Could not save plan: {e:#}")
+                                    }
+                                }else{status="Create and select a task before making a plan".into();}
+                                plan_objective.clear();plan_step.clear();plan_action.clear();
+                            }
                             InputMode::Chat=>{}
                         }}
                         input.clear();mode=InputMode::Chat;
@@ -183,6 +198,10 @@ pub fn run(store:SessionStore)->Result<()>{
                 }
                 KeyCode::Char('t') if key.modifiers.contains(KeyModifiers::CONTROL)=>{mode=InputMode::Task;view=View::Tasks;input.clear();}
                 KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::CONTROL)=>{mode=InputMode::Criterion;view=View::Tasks;input.clear();}
+                KeyCode::Char('l') if key.modifiers.contains(KeyModifiers::CONTROL)=>{
+                    if selected_task.is_some(){mode=InputMode::PlanObjective;view=View::Plans;input.clear();}
+                    else{status="Create and select a task before creating a plan".into();}
+                }
                 KeyCode::Char('j')|KeyCode::Down if view==View::Tasks||view==View::Approvals=>{
                     if view==View::Tasks&&!tasks.is_empty(){let i=tasks.iter().position(|t|Some(t.id)==selected_task).unwrap_or(0);selected_task=Some(tasks[(i+1)%tasks.len()].id);}
                     if view==View::Approvals&&!pending_approvals.is_empty(){let i=pending_approvals.iter().position(|a|Some(a.id)==selected_approval).unwrap_or(0);selected_approval=Some(pending_approvals[(i+1)%pending_approvals.len()].id);}
