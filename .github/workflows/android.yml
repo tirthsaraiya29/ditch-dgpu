@@ -35,7 +35,7 @@ jobs:
     steps:
       - name: Check out source
         # actions/checkout v4.2.2
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           # Fetch the event ref rather than asking the remote for an unadvertised
           # event SHA; retain history so checkout can resolve the exact event commit.
@@ -44,14 +44,14 @@ jobs:
 
       - name: Set up JDK 17
         # actions/setup-java v4.7.1
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Set up Gradle
         # gradle/actions v4.4.2
-        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        uses: gradle/actions/setup-gradle@017a9effdb900e5b5b2fddfb590a105619dca3c3
         with:
           gradle-version: "8.11.1"
 
