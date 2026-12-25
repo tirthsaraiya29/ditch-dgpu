@@ -1,10 +1,15 @@
 @echo off
 setlocal EnableExtensions
-set "MODE=%~1"
-if "%MODE%"=="" set "MODE=debug"
-if /I not "%MODE%"=="debug" if /I not "%MODE%"=="release" (
-  echo Usage: build.bat [debug^|release]
-  exit /b 2
+set "MODE=debug"
+set "BUILD_ENGINE=1"
+for %%A in (%*) do (
+  if /I "%%~A"=="debug" set "MODE=debug"
+  if /I "%%~A"=="release" set "MODE=release"
+  if /I "%%~A"=="--no-engine" set "BUILD_ENGINE=0"
+  if /I not "%%~A"=="debug" if /I not "%%~A"=="release" if /I not "%%~A"=="--no-engine" (
+    echo Usage: build.bat [debug^|release] [--no-engine]
+    exit /b 2
+  )
 )
 
 set "ROOT=%~dp0"
@@ -55,6 +60,25 @@ if not exist "%GRADLE%" (
 )
 
 cd /d "%ROOT%"
+if "%BUILD_ENGINE%"=="1" (
+  where cmake >nul 2>nul || (echo ERROR: CMake 3.20+ is required for engine build. Pass --no-engine to skip. & exit /b 1)
+  set "ENGINE_CMAKE_TYPE=Debug"
+  if /I "%MODE%"=="release" set "ENGINE_CMAKE_TYPE=Release"
+  set "HAS_VULKAN=OFF"
+  if defined VULKAN_SDK set "HAS_VULKAN=ON"
+  set "HAS_NEON=OFF"
+  if /I "%PROCESSOR_ARCHITECTURE%"=="ARM64" set "HAS_NEON=ON"
+  set "BUILD_JOBS=%NUMBER_OF_PROCESSORS%"
+  if not defined BUILD_JOBS set "BUILD_JOBS=4"
+  echo Probing device: arch=%PROCESSOR_ARCHITECTURE% jobs=%BUILD_JOBS% vulkan=%HAS_VULKAN% neon=%HAS_NEON%
+  echo Building C/C++ inference engine (%ENGINE_CMAKE_TYPE%)...
+  cmake -S "%ROOT%\engine" -B "%ROOT%\build-engine" -DCMAKE_BUILD_TYPE=%ENGINE_CMAKE_TYPE% -DDITCH_VULKAN=%HAS_VULKAN% -DDITCH_NEON=%HAS_NEON% -DDITCH_NPU=ON -DDITCH_TESTS=ON
+  if errorlevel 1 exit /b 1
+  cmake --build "%ROOT%\build-engine" --config %ENGINE_CMAKE_TYPE% --parallel %BUILD_JOBS%
+  if errorlevel 1 exit /b 1
+  ctest --test-dir "%ROOT%\build-engine" -C %ENGINE_CMAKE_TYPE% --output-on-failure
+  if errorlevel 1 exit /b 1
+)
 if /I "%MODE%"=="debug" (
   echo Building Rust workspace (debug)...
   cargo build --workspace

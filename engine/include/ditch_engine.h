@@ -1,0 +1,102 @@
+#ifndef DITCH_ENGINE_H
+#define DITCH_ENGINE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define DITCH_ABI_MAJOR 0
+#define DITCH_ABI_MINOR 1
+
+typedef enum ditch_status {
+    DITCH_OK = 0,
+    DITCH_ERR_INVALID_ARG = 1,
+    DITCH_ERR_OUT_OF_MEMORY = 2,
+    DITCH_ERR_IO = 3,
+    DITCH_ERR_PARSE = 4,
+    DITCH_ERR_UNSUPPORTED = 5,
+    DITCH_ERR_CANCELLED = 6,
+    DITCH_ERR_BACKEND = 7,
+    DITCH_ERR_CACHE_MISMATCH = 8
+} ditch_status_t;
+
+typedef enum ditch_backend_kind {
+    DITCH_BACKEND_AUTO = 0,
+    DITCH_BACKEND_CPU = 1,
+    DITCH_BACKEND_VULKAN = 2,
+    DITCH_BACKEND_MLX = 3,
+    DITCH_BACKEND_NPU = 4
+} ditch_backend_kind_t;
+
+typedef enum ditch_power_mode {
+    DITCH_POWER_PERFORMANCE = 0,
+    DITCH_POWER_BALANCED = 1,
+    DITCH_POWER_BATTERY = 2,
+    DITCH_POWER_QUIET = 3
+} ditch_power_mode_t;
+
+typedef struct ditch_engine_config {
+    ditch_backend_kind_t backend;
+    ditch_power_mode_t power_mode;
+    uint32_t max_threads;
+    uint64_t memory_reserve_bytes;
+    uint64_t kv_cache_budget_bytes;
+    uint8_t dory_loop_count; /* 1..4 for Dory 2.0 */
+    uint8_t allow_ssd_stream;
+    uint8_t reserved[6];
+} ditch_engine_config_t;
+
+typedef struct ditch_capabilities {
+    uint32_t abi_major;
+    uint32_t abi_minor;
+    uint32_t logical_cores;
+    uint64_t total_ram_bytes;
+    uint64_t available_ram_bytes;
+    uint8_t has_sse2;
+    uint8_t has_avx2;
+    uint8_t has_avx512;
+    uint8_t has_neon;
+    uint8_t has_vulkan;
+    uint8_t has_mlx;
+    uint8_t has_npu;
+    uint8_t reserved;
+} ditch_capabilities_t;
+
+typedef struct ditch_memory_stats {
+    uint64_t budget_bytes;
+    uint64_t weights_bytes;
+    uint64_t kv_cache_bytes;
+    uint64_t recurrent_state_bytes;
+    uint64_t scratch_bytes;
+    uint64_t reserve_bytes;
+    uint64_t peak_bytes;
+    uint64_t active_allocations;
+} ditch_memory_stats_t;
+
+typedef struct ditch_engine ditch_engine_t;
+typedef struct ditch_session ditch_session_t;
+
+ditch_engine_config_t ditch_default_config(void);
+ditch_status_t ditch_probe_capabilities(ditch_capabilities_t* out);
+ditch_status_t ditch_engine_create(const ditch_engine_config_t* cfg, ditch_engine_t** out);
+void ditch_engine_destroy(ditch_engine_t* engine);
+ditch_status_t ditch_engine_memory_stats(const ditch_engine_t* engine, ditch_memory_stats_t* out);
+ditch_status_t ditch_engine_set_power_mode(ditch_engine_t* engine, ditch_power_mode_t mode);
+
+ditch_status_t ditch_session_create(ditch_engine_t* engine, uint64_t session_id, uint8_t dory_loops, ditch_session_t** out);
+void ditch_session_destroy(ditch_session_t* session);
+ditch_status_t ditch_session_set_dory_loops(ditch_session_t* session, uint8_t loops);
+ditch_status_t ditch_session_clear_cache(ditch_session_t* session);
+ditch_status_t ditch_session_cancel(ditch_session_t* session);
+uint64_t ditch_session_committed_tokens(const ditch_session_t* session);
+
+const char* ditch_status_str(ditch_status_t status);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* DITCH_ENGINE_H */

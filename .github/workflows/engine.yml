@@ -1,0 +1,63 @@
+name: Engine validation
+
+on:
+  push:
+    branches: [app, main]
+    paths: ["engine/**", "scripts/check-no-cuda.sh", "scripts/check-clean-brand.sh", ".github/workflows/engine.yml"]
+  pull_request:
+    branches: [app, main]
+    paths: ["engine/**", "scripts/check-no-cuda.sh", "scripts/check-clean-brand.sh", ".github/workflows/engine.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-validation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hygiene:
+    name: Engine hygiene checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 1
+      - name: Check brand hygiene
+        run: bash scripts/check-clean-brand.sh
+      - name: Check no CUDA dependencies
+        run: |
+          if [ -f scripts/check-no-cuda.sh ]; then
+            bash scripts/check-no-cuda.sh
+          else
+            echo "scripts/check-no-cuda.sh not present yet; skipping until engine scripts land."
+          fi
+
+  build-and-test:
+    name: Engine CMake (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 1
+      - name: Configure, build, and test engine
+        shell: bash
+        run: |
+          if [ ! -f engine/CMakeLists.txt ]; then
+            echo "engine/CMakeLists.txt not present yet; skipping CMake build."
+            exit 0
+          fi
+          cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build engine/build --config Release
+          ctest --test-dir engine/build --output-on-failure -C Release

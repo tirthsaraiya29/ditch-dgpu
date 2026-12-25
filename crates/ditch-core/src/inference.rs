@@ -7,12 +7,17 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct InferenceConfig {
     pub base_url: String,
     pub model: String,
     pub api_key: Option<String>,
     pub request_timeout: Duration,
+    pub dory_loops: Option<u8>,
+    pub power_mode: Option<String>,
+    pub backend: Option<String>,
+    pub memory_reserve_mb: Option<u64>,
 }
 
 impl Default for InferenceConfig {
@@ -23,7 +28,44 @@ impl Default for InferenceConfig {
             model: std::env::var("DITCH_MODEL").unwrap_or_else(|_| "local-model".into()),
             api_key: std::env::var("DITCH_API_KEY").ok(),
             request_timeout: Duration::from_secs(180),
+            dory_loops: None,
+            power_mode: None,
+            backend: None,
+            memory_reserve_mb: None,
         }
+    }
+}
+
+impl InferenceConfig {
+    pub fn validate(&self) -> Result<()> {
+        if let Some(loops) = self.dory_loops {
+            if !(1..=4).contains(&loops) {
+                bail!("dory_loops must be between 1 and 4, got {loops}");
+            }
+        }
+        if let Some(ref mode) = self.power_mode {
+            let normalized = mode.trim().to_ascii_lowercase();
+            if !matches!(
+                normalized.as_str(),
+                "performance" | "balanced" | "battery" | "quiet"
+            ) {
+                bail!(
+                    "unknown power_mode '{mode}': expected performance, balanced, battery, or quiet"
+                );
+            }
+        }
+        if let Some(ref backend) = self.backend {
+            let normalized = backend.trim().to_ascii_lowercase();
+            if matches!(normalized.as_str(), "cuda" | "cublas" | "tensorrt") {
+                bail!("unsupported backend '{backend}': Ditch dGPU does not allow CUDA backends");
+            }
+            if !matches!(normalized.as_str(), "auto" | "cpu" | "vulkan" | "mlx" | "npu") {
+                bail!(
+                    "unknown backend '{backend}': expected auto, cpu, vulkan, mlx, or npu"
+                );
+            }
+        }
+        Ok(())
     }
 }
 
@@ -65,6 +107,7 @@ pub struct InferenceClient {
 
 impl InferenceClient {
     pub fn new(config: InferenceConfig) -> Result<Self> {
+        config.validate()?;
         let http = Client::builder()
             .connect_timeout(Duration::from_secs(5))
             .timeout(config.request_timeout)
@@ -134,6 +177,8 @@ impl InferenceClient {
             messages,
             stream: true,
             tools: if tools.is_empty() { None } else { Some(tools) },
+            dory_loops: self.config.dory_loops,
+            power_mode: self.config.power_mode.as_deref(),
         };
 
         let mut req = self.http.post(&endpoint).json(&body);
@@ -355,6 +400,10 @@ struct ChatRequest<'a> {
     stream: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     tools: Option<&'a [serde_json::Value]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dory_loops: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    power_mode: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -487,5 +536,225 @@ mod tests {
         assert_eq!(tools[&0].arguments, r#"{"path":"README.md"}"#);
         assert_eq!(usage.completion_tokens, Some(5));
         assert_eq!(seen.len(), 3);
+    }
+
+    #[test]
+    fn config_validate_checks_dory_loops_power_mode_and_non_cuda_backends() {
+        let base = InferenceConfig::default();
+        assert!(base.validate().is_ok());
+
+        for loops in [1, 2, 3, 4] {
+            let cfg = InferenceConfig {
+                dory_loops: Some(loops),
+                ..base.clone()
+            };
+            assert!(cfg.validate().is_ok(), "dory_loops={loops} should be valid");
+        }
+        for loops in [0, 5, 255] {
+            let cfg = InferenceConfig {
+                dory_loops: Some(loops),
+                ..base.clone()
+            };
+            assert!(cfg.validate().is_err(), "dory_loops={loops} should fail");
+        }
+
+        for mode in ["performance", "balanced", "battery", "quiet", "Balanced"] {
+            let cfg = InferenceConfig {
+                power_mode: Some(mode.into()),
+                ..base.clone()
+            };
+            assert!(cfg.validate().is_ok(), "power_mode={mode} should be valid");
+        }
+        for mode in ["", "turbo", "eco"] {
+            let cfg = InferenceConfig {
+                power_mode: Some(mode.into()),
+                ..base.clone()
+            };
+            assert!(cfg.validate().is_err(), "power_mode={mode} should fail");
+        }
+
+        for backend in ["auto", "cpu", "vulkan", "mlx", "npu", "Vulkan"] {
+            let cfg = InferenceConfig {
+                backend: Some(backend.into()),
+                ..base.clone()
+            };
+            assert!(cfg.validate().is_ok(), "backend={backend} should be valid");
+        }
+        for forbidden in ["cuda", "CUDA", "cublas", "tensorrt"] {
+            let cfg = InferenceConfig {
+                backend: Some(forbidden.into()),
+                ..base.clone()
+            };
+            let err = cfg.validate().unwrap_err().to_string();
+            assert!(err.contains("CUDA"), "expected CUDA rejection for {forbidden}, got: {err}");
+        }
+        assert!(InferenceConfig {
+            backend: Some("rocm".into()),
+            ..base.clone()
+        }
+        .validate()
+        .is_err());
+        assert!(InferenceConfig {
+            memory_reserve_mb: Some(512),
+            ..base
+        }
+        .validate()
+        .is_ok());
+    }
+
+    #[test]
+    fn config_serde_defaults_missing_optional_fields() {
+        let cfg: InferenceConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(cfg.dory_loops, None);
+        assert_eq!(cfg.power_mode, None);
+        assert_eq!(cfg.backend, None);
+        assert_eq!(cfg.memory_reserve_mb, None);
+        assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn inference_client_new_rejects_invalid_config() {
+        let cfg = InferenceConfig {
+            backend: Some("cuda".into()),
+            ..InferenceConfig::default()
+        };
+        assert!(InferenceClient::new(cfg).is_err());
+    }
+
+    #[test]
+    fn chat_request_serializes_engine_fields_only_when_set() {
+        let plain = ChatRequest {
+            model: "local-model".into(),
+            messages: vec![],
+            stream: true,
+            tools: None,
+            dory_loops: None,
+            power_mode: None,
+        };
+        let plain_json = serde_json::to_value(&plain).unwrap();
+        assert!(plain_json.get("dory_loops").is_none());
+        assert!(plain_json.get("power_mode").is_none());
+        assert!(plain_json.get("tools").is_none());
+
+        let with_opts = ChatRequest {
+            model: "local-model".into(),
+            messages: vec![],
+            stream: true,
+            tools: None,
+            dory_loops: Some(2),
+            power_mode: Some("balanced"),
+        };
+        let opts_json = serde_json::to_value(&with_opts).unwrap();
+        assert_eq!(opts_json["dory_loops"], 2);
+        assert_eq!(opts_json["power_mode"], "balanced");
+    }
+
+    #[test]
+    fn sse_parser_handles_edge_cases() {
+        let mut text = String::new();
+        let mut reasoning = String::new();
+        let mut tools = BTreeMap::new();
+        let mut usage = StreamUsage::default();
+        let mut events = Vec::new();
+
+        for line in ["", "   ", ": keepalive", "event: ping"] {
+            let done = parse_sse_line(
+                line,
+                &mut text,
+                &mut reasoning,
+                &mut tools,
+                &mut usage,
+                &mut |ev| events.push(ev),
+            )
+            .unwrap();
+            assert!(!done);
+        }
+        assert!(events.is_empty());
+
+        let invalid = parse_sse_line(
+            "data: {not-json",
+            &mut text,
+            &mut reasoning,
+            &mut tools,
+            &mut usage,
+            &mut |ev| events.push(ev),
+        );
+        assert!(invalid.is_err());
+
+        let lines = [
+            r#"data: {"choices":[{"delta":{"reasoning_content":"R1"}}]}"#,
+            r#"data: {"choices":[{"delta":{"content":"A"}}]}"#,
+            r#"data: {"choices":[{"delta":{"reasoning_content":"R2"}}]}"#,
+            r#"data: {"choices":[{"delta":{"content":"B"}}]}"#,
+            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":1,"id":"c2","function":{"name":"grep","arguments":"{\"q\":"}}]}}]}"#,
+            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"ls","arguments":"{}"}}]}}]}"#,
+            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"arguments":"\"ok\"}"}}]}}]}"#,
+            r#"data: {"usage":{"prompt_tokens":12,"completion_tokens":34}}"#,
+            "data: [DONE]",
+        ];
+        let mut done = false;
+        for line in lines {
+            done = parse_sse_line(
+                line,
+                &mut text,
+                &mut reasoning,
+                &mut tools,
+                &mut usage,
+                &mut |ev| events.push(ev),
+            )
+            .unwrap();
+        }
+        assert!(done);
+        assert_eq!(reasoning, "R1R2");
+        assert_eq!(text, "AB");
+        assert_eq!(tools.len(), 2);
+        assert_eq!(tools[&0].id, "c1");
+        assert_eq!(tools[&0].name, "ls");
+        assert_eq!(tools[&0].arguments, "{}");
+        assert_eq!(tools[&1].id, "c2");
+        assert_eq!(tools[&1].name, "grep");
+        assert_eq!(tools[&1].arguments, r#"{"q":"ok"}"#);
+        assert_eq!(usage.prompt_tokens, Some(12));
+        assert_eq!(usage.completion_tokens, Some(34));
+        assert!(matches!(events.last(), Some(StreamEvent::Usage(_))));
+    }
+
+    #[test]
+    fn build_api_messages_maps_roles_and_empty_assistant_with_tools() {
+        let sys = Message::new(MessageRole::System, "system prompt");
+        let user = Message::new(MessageRole::User, "hi");
+        let mut tool = Message::new(MessageRole::Tool, "result");
+        tool.tool_call_id = Some("call-1".into());
+        let mut assistant_tools = Message::new(MessageRole::Assistant, "");
+        assistant_tools.parts = vec![crate::MessagePart::ToolCall {
+            id: "call-1".into(),
+            name: "read_file".into(),
+            args_json: r#"{"path":"a.rs"}"#.into(),
+            status: crate::ToolCallStatus::Succeeded,
+            output: None,
+            diff: None,
+            duration_ms: None,
+        }];
+        let assistant_text = Message::new(MessageRole::Assistant, "done");
+
+        let api = build_api_messages(&[sys, user, assistant_tools, tool, assistant_text]);
+        assert_eq!(api.len(), 5);
+        assert_eq!(api[0].role, "system");
+        assert_eq!(api[0].content.as_deref(), Some("system prompt"));
+        assert_eq!(api[1].role, "user");
+        assert_eq!(api[1].content.as_deref(), Some("hi"));
+        assert_eq!(api[2].role, "assistant");
+        assert!(api[2].content.is_none());
+        let tcs = api[2].tool_calls.as_ref().unwrap();
+        assert_eq!(tcs.len(), 1);
+        assert_eq!(tcs[0].id, "call-1");
+        assert_eq!(tcs[0].kind, "function");
+        assert_eq!(tcs[0].function.name, "read_file");
+        assert_eq!(tcs[0].function.arguments, r#"{"path":"a.rs"}"#);
+        assert_eq!(api[3].role, "tool");
+        assert_eq!(api[3].tool_call_id.as_deref(), Some("call-1"));
+        assert_eq!(api[4].role, "assistant");
+        assert_eq!(api[4].content.as_deref(), Some("done"));
+        assert!(api[4].tool_calls.is_none());
     }
 }

@@ -75,6 +75,17 @@ pub fn default_providers(api_base: &str, model: &str, has_api_key: bool) -> Vec<
             context_limit: Some(128_000),
         },
         ProviderEntry {
+            id: "ditch-engine".into(),
+            name: "Ditch dGPU Engine (Local)".into(),
+            api_base: "http://127.0.0.1:8080/v1".into(),
+            api_key_env: None,
+            has_api_key: false,
+            kind: "local".into(),
+            enabled: true,
+            default_model: None,
+            context_limit: Some(32_768),
+        },
+        ProviderEntry {
             id: "ollama".into(),
             name: "Ollama (Local)".into(),
             api_base: "http://127.0.0.1:11434/v1".into(),
@@ -194,5 +205,28 @@ impl AgentHost for AppState {
             approved: decision,
         });
         decision
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_providers_includes_ditch_engine_loopback() {
+        let providers = default_providers("http://127.0.0.1:9999/v1", "test-model", false);
+        let engine = providers
+            .iter()
+            .find(|p| p.id == "ditch-engine")
+            .expect("ditch-engine provider should be registered by default");
+        assert_eq!(engine.api_base, "http://127.0.0.1:8080/v1");
+        assert_eq!(engine.kind, "local");
+        assert!(engine.enabled);
+        for existing in ["local", "ollama", "openai", "anthropic", "openrouter"] {
+            assert!(
+                providers.iter().any(|p| p.id == existing),
+                "missing existing provider: {existing}"
+            );
+        }
     }
 }

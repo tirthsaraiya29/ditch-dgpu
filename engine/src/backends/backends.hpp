@@ -1,0 +1,38 @@
+#pragma once
+
+#include "ditch_engine.h"
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+namespace ditch::backends {
+
+struct BackendCapabilities {
+    ditch_backend_kind_t kind = DITCH_BACKEND_CPU;
+    std::string device_name;
+    bool available = false;
+    bool shared_memory = true;
+    uint64_t reported_memory_bytes = 0;
+    std::string notes;
+};
+
+// CPU backend kernels (runtime-dispatched AVX2 when compiled & supported, scalar fallback always).
+float cpu_dot_f32_scalar(const float* a, const float* b, size_t n) noexcept;
+float cpu_dot_f32_dispatch(const float* a, const float* b, size_t n) noexcept;
+void cpu_rmsnorm(const float* x, const float* weight, float* out, size_t n, float eps) noexcept;
+void cpu_rope(float* qk, size_t head_dim, uint32_t pos, float theta_base) noexcept;
+void cpu_swiglu(const float* gate, const float* up, float* out, size_t n) noexcept;
+void cpu_matmul_f32(const float* a, const float* b, float* c, size_t m, size_t n, size_t k) noexcept;
+
+#if defined(DITCH_HAS_AVX2)
+float cpu_dot_f32_avx2(const float* a, const float* b, size_t n) noexcept;
+#endif
+
+BackendCapabilities probe_cpu() noexcept;
+BackendCapabilities probe_vulkan() noexcept;
+BackendCapabilities probe_mlx() noexcept;
+BackendCapabilities probe_npu() noexcept;
+
+uint32_t recommended_threads(uint32_t logical_cores, ditch_power_mode_t mode) noexcept;
+
+} // namespace ditch::backends

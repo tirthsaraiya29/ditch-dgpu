@@ -1,0 +1,157 @@
+#include "ditch_engine.h"
+#include "runtime/runtime.hpp"
+#include <new>
+
+extern "C" {
+
+ditch_engine_config_t ditch_default_config(void) {
+    ditch_engine_config_t cfg{};
+    cfg.backend = DITCH_BACKEND_AUTO;
+    cfg.power_mode = DITCH_POWER_BALANCED;
+    cfg.max_threads = 0;
+    cfg.memory_reserve_bytes = 512ull * 1024ull * 1024ull;
+    cfg.kv_cache_budget_bytes = 256ull * 1024ull * 1024ull;
+    cfg.dory_loop_count = 1;
+    cfg.allow_ssd_stream = 1;
+    return cfg;
+}
+
+ditch_status_t ditch_probe_capabilities(ditch_capabilities_t* out) {
+    if (!out) return DITCH_ERR_INVALID_ARG;
+    auto hw = ditch::core::probe_hardware();
+    auto vk = ditch::backends::probe_vulkan();
+    auto mlx = ditch::backends::probe_mlx();
+    auto npu = ditch::backends::probe_npu();
+
+    out->abi_major = DITCH_ABI_MAJOR;
+    out->abi_minor = DITCH_ABI_MINOR;
+    out->logical_cores = hw.logical_cores;
+    out->total_ram_bytes = hw.total_ram_bytes;
+    out->available_ram_bytes = hw.available_ram_bytes;
+    out->has_sse2 = hw.has_sse2 ? 1 : 0;
+    out->has_avx2 = hw.has_avx2 ? 1 : 0;
+    out->has_avx512 = hw.has_avx512 ? 1 : 0;
+    out->has_neon = hw.has_neon ? 1 : 0;
+    out->has_vulkan = vk.available ? 1 : 0;
+    out->has_mlx = mlx.available ? 1 : 0;
+    out->has_npu = npu.available ? 1 : 0;
+    out->reserved = 0;
+    return DITCH_OK;
+}
+
+ditch_status_t ditch_engine_create(const ditch_engine_config_t* cfg, ditch_engine_t** out) {
+    if (!cfg || !out) return DITCH_ERR_INVALID_ARG;
+    *out = nullptr;
+    if (cfg->dory_loop_count < 1 || cfg->dory_loop_count > 4) {
+        return DITCH_ERR_INVALID_ARG;
+    }
+
+    auto engine = std::unique_ptr<ditch_engine>(new (std::nothrow) ditch_engine());
+    if (!engine) return DITCH_ERR_OUT_OF_MEMORY;
+
+    engine->config = *cfg;
+    engine->hw = ditch::core::probe_hardware();
+    engine->cpu_caps = ditch::backends::probe_cpu();
+    engine->vulkan_caps = ditch::backends::probe_vulkan();
+    engine->mlx_caps = ditch::backends::probe_mlx();
+    engine->npu_caps = ditch::backends::probe_npu();
+
+    uint64_t total = engine->hw.total_ram_bytes > 0 ? engine->hw.total_ram_bytes : (4ull * 1024ull * 1024ull * 1024ull);
+    engine->budget = std::make_unique<ditch::memory::MemoryBudget>(total, cfg->memory_reserve_bytes);
+    *out = engine.release();
+    return DITCH_OK;
+}
+
+void ditch_engine_destroy(ditch_engine_t* engine) {
+    delete engine;
+}
+
+ditch_status_t ditch_engine_memory_stats(const ditch_engine_t* engine, ditch_memory_stats_t* out) {
+    if (!engine || !out || !engine->budget) return DITCH_ERR_INVALID_ARG;
+    *out = engine->budget->snapshot();
+    return DITCH_OK;
+}
+
+ditch_status_t ditch_engine_set_power_mode(ditch_engine_t* engine, ditch_power_mode_t mode) {
+    if (!engine) return DITCH_ERR_INVALID_ARG;
+    if (mode > DITCH_POWER_QUIET) return DITCH_ERR_INVALID_ARG;
+    engine->config.power_mode = mode;
+    return DITCH_OK;
+}
+
+ditch_status_t ditch_session_create(
+    ditch_engine_t* engine,
+    uint64_t session_id,
+    uint8_t dory_loops,
+    ditch_session_t** out
+) {
+    if (!engine || !out) return DITCH_ERR_INVALID_ARG;
+    *out = nullptr;
+    if (dory_loops < 1 || dory_loops > 4) return DITCH_ERR_INVALID_ARG;
+
+    auto sess = std::unique_ptr<ditch_session>(new (std::nothrow) ditch_session());
+    if (!sess) return DITCH_ERR_OUT_OF_MEMORY;
+
+    ditch::cache::CacheKeyIdentity id;
+    id.model_hash = "no-model-loaded";
+    id.tokenizer_hash = "byte-fallback-v1";
+    id.context_length = 4096;
+    id.dory_loop_count = dory_loops;
+
+    sess->engine = engine;
+    sess->session_id = session_id;
+    sess->kv = std::make_unique<ditch::cache::PagedKvCache>(id, 16, 16, engine->budget.get());
+    sess->dory_state = std::make_unique<ditch::cache::DoryRecurrentState>(dory_loops, 32, engine->budget.get());
+    *out = sess.release();
+    return DITCH_OK;
+}
+
+void ditch_session_destroy(ditch_session_t* session) {
+    delete session;
+}
+
+ditch_status_t ditch_session_set_dory_loops(ditch_session_t* session, uint8_t loops) {
+    if (!session || !session->dory_state || !session->kv) return DITCH_ERR_INVALID_ARG;
+    if (loops < 1 || loops > 4) return DITCH_ERR_INVALID_ARG;
+    if (loops != session->dory_state->loop_count()) {
+        // Semantics change: clear KV cache and rebuild recurrent state.
+        session->kv->clear();
+        return session->dory_state->set_loop_count(loops);
+    }
+    return DITCH_OK;
+}
+
+ditch_status_t ditch_session_clear_cache(ditch_session_t* session) {
+    if (!session) return DITCH_ERR_INVALID_ARG;
+    if (session->kv) session->kv->clear();
+    if (session->dory_state) session->dory_state->clear();
+    return DITCH_OK;
+}
+
+ditch_status_t ditch_session_cancel(ditch_session_t* session) {
+    if (!session) return DITCH_ERR_INVALID_ARG;
+    session->cancelled.store(true, std::memory_order_release);
+    return DITCH_OK;
+}
+
+uint64_t ditch_session_committed_tokens(const ditch_session_t* session) {
+    if (!session || !session->kv) return 0;
+    return static_cast<uint64_t>(session->kv->committed_len());
+}
+
+const char* ditch_status_str(ditch_status_t status) {
+    switch (status) {
+        case DITCH_OK: return "ok";
+        case DITCH_ERR_INVALID_ARG: return "invalid argument";
+        case DITCH_ERR_OUT_OF_MEMORY: return "out of memory";
+        case DITCH_ERR_IO: return "io error";
+        case DITCH_ERR_PARSE: return "parse error";
+        case DITCH_ERR_UNSUPPORTED: return "unsupported";
+        case DITCH_ERR_CANCELLED: return "cancelled";
+        case DITCH_ERR_BACKEND: return "backend error";
+        case DITCH_ERR_CACHE_MISMATCH: return "cache key mismatch";
+    }
+    return "unknown";
+}
+
+} // extern "C"

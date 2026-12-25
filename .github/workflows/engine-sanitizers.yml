@@ -1,0 +1,48 @@
+name: Engine sanitizers
+
+on:
+  push:
+    branches: [app, main]
+    paths: ["engine/**", ".github/workflows/engine-sanitizers.yml"]
+  pull_request:
+    branches: [app, main]
+    paths: ["engine/**", ".github/workflows/engine-sanitizers.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-sanitizers-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sanitizers:
+    name: ASan + UBSan + LSan (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ASAN_OPTIONS: "detect_leaks=1:halt_on_error=1:strict_string_checks=1"
+      UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+      LSAN_OPTIONS: "halt_on_error=1"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 1
+      - name: Configure, build, and test with sanitizers
+        run: |
+          if [ ! -f engine/CMakeLists.txt ]; then
+            echo "engine/CMakeLists.txt not present yet; skipping sanitizer run."
+            exit 0
+          fi
+          cmake -S engine -B engine/build-sanitizers \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined,leak -fno-omit-frame-pointer -g" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined,leak -fno-omit-frame-pointer -g" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined,leak"
+          cmake --build engine/build-sanitizers
+          ctest --test-dir engine/build-sanitizers --output-on-failure

@@ -1,29 +1,41 @@
 # Ditch dGPU implementation scope
 
-This document tracks the work authorized for the application branch. The custom inference engine and the host/runtime implementation are explicitly excluded from this workstream. Their interfaces may be specified, but no model execution engine or long-running host service is claimed or implemented here.
+This document tracks the work across the application workspace and the standalone C++20/C11 inference engine (`engine/`).
 
 ## Delivery rules
 
-- Commit all implementation work directly to `app`, in small, reviewable commits.
-- Never claim a capability is implemented because a screen, type, or interface exists.
+- Never claim a capability is implemented or validated because a screen, type, interface, or design doc exists.
 - Every completed feature requires tests at the layer where its behavior can be verified.
 - Keep desktop, TUI, and Android clients aligned to shared domain and protocol contracts.
 - Preserve `main`; integration into it is a separate decision.
 - Do not introduce fake telemetry, sample sessions, placeholder successful responses, or silent fallback behavior.
-- Keep model inference and host/runtime work out of this branch scope unless separately authorized.
+- Do not claim model compatibility until real checkpoints are loaded and verified on disk.
 
 ## Workstreams
 
 | Workstream | Included | Excluded boundary |
 |---|---|---|
-| Shared domain contracts | Tasks, steps, approvals, events, protocol versioning | Runtime execution and transport server |
-| Agent harness | Planning contracts, task lifecycle, context abstractions, verification contracts | Model-driven orchestration loop hosted by runtime |
-| Tool ecosystem | Typed tool definitions, filesystem/Git/project tools, policy and audit interfaces | Daemon/process supervisor |
-| Security | Threat model, identity and pairing specifications, protocol security requirements, client-side secure storage | Production cryptographic handshake without matching host implementation |
-| Desktop | Complete workspace UI, project/session/task/approval views | Runtime service implementation |
-| TUI | Complete keyboard-first task/session/tool/approval interface | Runtime service implementation |
-| Android | Native companion screens, state handling, secure client storage, protocol client abstractions | Host listener and discovery responder |
-| Quality | CI, unit/UI/integration tests, packaging and documentation | Inference benchmarks for an engine not in scope |
+| Shared domain contracts | Tasks, steps, approvals, events, protocol versioning | N/A |
+| Agent harness | Planning contracts, task lifecycle, context abstractions, verification contracts | Remote cloud dependencies required for local operation |
+| Standalone inference engine (`engine/`) | C++20/C11 non-NVIDIA engine targeting CPU SIMD, Vulkan iGPU, Apple Silicon / MLX (unvalidated on Linux), capability-gated NPU, SSD streaming, and Dory 2.0 4B (loops 1..4) | CUDA, cuBLAS, TensorRT, and discrete NVIDIA stacks |
+| Upstream engine audit | Option A external reference audit against `https://github.com/ggml-org/llama.cpp` ([UPSTREAM_AUDIT.md](engine/UPSTREAM_AUDIT.md)) | Unaudited vendoring or unpinned branch tracking |
+| Tool ecosystem | Typed tool definitions, filesystem/Git/project tools, policy and audit interfaces | Unbounded arbitrary execution without policy checks |
+| Security | Threat model, engine parsing/overflow checks, loopback-only binding, session isolation, identity/pairing specs | Unverified cryptographic or post-quantum claims |
+| Desktop | Workspace UI, project/session/task/approval views | Fake runtime telemetry |
+| TUI | Keyboard-first task/session/tool/approval interface | Fake runtime telemetry |
+| Android | Native companion screens, state handling, secure client storage, OTP pairing client | Unauthenticated remote exposure |
+| Quality | CI (Rust, Android, Engine, Sanitizers, CodeQL, brand and no-CUDA checks), docs | Unmeasured benchmark claims |
+
+## Engine scope and validation status
+
+See [docs/engine/MODEL_SUPPORT_MATRIX.md](engine/MODEL_SUPPORT_MATRIX.md) for the honest per-architecture matrix:
+
+- **Dense decoder:** target architecture; pending checkpoint validation (no weights on disk).
+- **MoE:** target architecture with memory-budgeted expert residency and SSD streaming; pending checkpoint validation.
+- **Dory 2.0 4B (loops 1..4):** non-NVIDIA compatibility target; pending checkpoint validation.
+- **Apple Silicon / MLX:** target unified-memory backend; unvalidated on Linux hosts.
+- **NPU:** capability-gated only; never assumed present.
+- **Build scripts (`build.sh` / `build.bat`):** device-aware default-on integration plan documented in [../BUILDING.md](../BUILDING.md).
 
 ## Initial shared contracts
 
@@ -32,9 +44,18 @@ This document tracks the work authorized for the application branch. The custom 
 - A task may only enter `completed` after every declared acceptance step has passed.
 - `ApprovalRequest` records a one-time decision and its actor.
 - `Envelope<T>` carries a protocol version and request identifier.
-- `ClientRequest` and `HostEvent` define typed protocol vocabulary without claiming that a transport or host exists.
+- `ClientRequest` and `HostEvent` define typed protocol vocabulary.
 
 ## Work remaining
+
+### Inference engine (`engine/`)
+- [ ] Pin and audit an upstream `llama.cpp` revision when network access is available; record SHA in [PATCH_LEDGER.md](engine/PATCH_LEDGER.md).
+- [ ] Validate Dense decoder, MoE, and Dory 2.0 4B (loops 1..4) against real checkpoints on disk.
+- [ ] Validate Vulkan iGPU backend on representative integrated-graphics laptops.
+- [ ] Validate Apple Silicon / MLX backend on macOS Apple Silicon hardware.
+- [ ] Validate capability-gated NPU path on hardware with public driver support.
+- [ ] Measure SSD streaming throughput and latency under real memory pressure.
+- [ ] Expand fuzzing corpus for untrusted model headers, tensor descriptors, and tokenizers.
 
 ### Agent and project domain
 - [ ] Context/project/workspace models and indexing contracts.
@@ -60,6 +81,7 @@ This document tracks the work authorized for the application branch. The custom 
 
 ### Quality and delivery
 - [ ] Rust unit and property tests for domain contracts.
+- [ ] Engine CTest and ASan/UBSan/LSan zero-leak verification in CI.
 - [ ] Desktop UI and interaction tests.
 - [ ] TUI event/state tests.
 - [ ] Android ViewModel, Compose UI and lifecycle tests.
@@ -73,5 +95,5 @@ This document tracks the work authorized for the application branch. The custom 
 - **Implemented:** behavior exists in source and has direct tests.
 - **Partial:** a real subset exists; limitations are explicit.
 - **Specified:** contract/documentation exists, but behavior is not implemented.
-- **Blocked:** requires the excluded host/runtime or inference engine.
+- **Pending checkpoint validation:** engine architecture or target exists without verified model weights on disk.
 - **Not started:** no implementation or specification exists.

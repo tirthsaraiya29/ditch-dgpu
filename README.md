@@ -33,7 +33,8 @@ The project deliberately targets a narrow class of portable hardware.
 | Hardware class | Intended execution path |
 |---|---|
 | Thin laptops with integrated GPUs exposing Vulkan | Vulkan-based GPU acceleration, with CPU fallback |
-| Snapdragon-based laptops | ARM64 and Qualcomm-platform-aware execution, using supported graphics or compute facilities |
+| Apple Silicon laptops | Unified-memory target via Metal / MLX (macOS only; unvalidated on Linux hosts) |
+| Snapdragon-based laptops | ARM64 and Qualcomm-platform-aware execution, with capability-gated NPU probing |
 | CPU-only thin laptops | Optimized CPU inference with runtime feature detection and power-aware scheduling |
 
 **Discrete GPUs are outside the intended product scope.** The project is not trying to scale up to large workstation GPUs. It is intended to make the best practical use of the hardware already inside a thin laptop.
@@ -147,9 +148,17 @@ The permission system, sandboxing model, and platform-specific isolation mechani
 
 ## 2. Custom inference engine
 
-ditch-dgpu will contain its own native inference engine. The intent is to control the execution path, memory policy, model loading, scheduling, and hardware-specific optimization as one integrated system.
+ditch-dgpu targets a standalone C++20/C11 native inference engine (`engine/`) with no discrete NVIDIA dependencies (no CUDA, cuBLAS, or TensorRT). The intent is to control the execution path, memory policy, model loading, scheduling, and hardware-specific optimization as one integrated system.
 
-The engine should prioritize the model architectures and quantization formats that provide the best practical local-agent experience within thin-laptop resource limits. Broad compatibility is useful, but not at the cost of an unmaintainable runtime or an unusable resource footprint.
+The engine follows an Option A external upstream reference audit against `https://github.com/ggml-org/llama.cpp`. See:
+
+- [Upstream Reference Audit](docs/engine/UPSTREAM_AUDIT.md)
+- [Patch Ledger](docs/engine/PATCH_LEDGER.md)
+- [Upstream Sync Strategy](docs/engine/UPSTREAM_SYNC.md)
+- [Model Support Matrix](docs/engine/MODEL_SUPPORT_MATRIX.md)
+- [Security and Parsing](docs/engine/SECURITY_AND_PARSING.md)
+
+The engine prioritizes the model architectures and quantization formats that provide the best practical local-agent experience within thin-laptop resource limits. Broad compatibility is useful, but not at the cost of an unmaintainable runtime or an unusable resource footprint.
 
 ### Runtime responsibilities
 
@@ -208,9 +217,18 @@ The runtime should:
 - Account for memory bandwidth as well as compute throughput.
 - Adapt thread counts and workload scheduling to thermal and power conditions.
 
+#### Apple Silicon and MLX
+
+Apple Silicon laptops are a target unified-memory backend (Metal / MLX design path). This path applies to macOS only and is unvalidated on Linux hosts.
+
+#### Capability-gated NPU and SSD streaming
+
+- **NPU execution** is strictly capability-gated behind runtime hardware and driver probing. No vendor SDK or NPU is assumed present on any device.
+- **SSD streaming** is a target memory-budgeting policy for weights and MoE experts that exceed available RAM. Interactive throughput requires real device measurement before any performance claim is made.
+
 ### Model architecture and quantization priorities
 
-The initial focus is on modern dense transformer and Mixture-of-Experts (MoE) models, subject to the engine's actual implementation and model-format support.
+The initial focus is on modern dense transformer, Mixture-of-Experts (MoE), and Dory 2.0 4B (loops 1..4) compatibility targets on non-NVIDIA hardware. No model weights are stored on disk in this repository, so every architecture remains pending checkpoint validation; see [docs/engine/MODEL_SUPPORT_MATRIX.md](docs/engine/MODEL_SUPPORT_MATRIX.md).
 
 Architectural capabilities to evaluate include:
 
@@ -220,11 +238,12 @@ Architectural capabilities to evaluate include:
 - Sliding-window and other attention variants.
 - Flash-style attention kernels where supported by the target backend.
 - Top-K MoE routing, shared experts, and expert residency policies.
+- Looped transformer block execution (Dory 2.0 4B, loops 1..4).
 - Latent-attention architectures where supported by model metadata and kernels.
 
 Candidate weight formats include low-bit integer and importance-aware quantizations, alongside higher-precision formats for compatibility and quality comparisons. KV-cache quantization should be evaluated independently from weight quantization.
 
-The supported model list must be based on tested model files and verified outputs—not architecture names alone.
+The supported model list must be based on tested model files and verified outputs, not architecture names alone.
 
 ### Memory and resource management
 
@@ -450,7 +469,10 @@ This repository is an early design and integration effort. Update this checklist
 - [x] Agent, inference, visual interaction, and interface boundaries designed.
 - [ ] Custom CPU inference path implemented and validated.
 - [ ] Vulkan backend implemented and validated.
-- [ ] Snapdragon/ARM64 support implemented and validated.
+- [ ] Apple Silicon / MLX backend validated (unvalidated on Linux hosts).
+- [ ] Snapdragon/ARM64 and capability-gated NPU support implemented and validated.
+- [ ] SSD streaming validated under real memory pressure.
+- [ ] Dory 2.0 4B (loops 1..4), Dense decoder, and MoE validated against real checkpoints on disk.
 - [x] Agent orchestration and persistent task state implemented (via OpenAI-compatible HTTP/SSE adapter).
 - [x] Permissioned tool execution and approval-gated edits implemented (`create_file`, `patch_file`, `run_command`).
 - [ ] Visual browser and desktop interaction implemented.
@@ -475,9 +497,9 @@ The website source is available on the [`website` branch](https://github.com/tir
 
 ## Build from source
 
-Use the cross-platform build scripts to compile the Rust workspace and Android app together:
+Use the cross-platform build scripts to compile the Rust workspace, Android app, and standalone C++20/C11 engine (`engine/` when present) using device-aware default-on backend detection:
 
 - Windows: `build.bat debug` or `build.bat release`
 - Linux/macOS: `./build.sh debug` or `./build.sh release`
 
-See [BUILDING.md](BUILDING.md) for prerequisites, SDK setup, outputs and signing notes.
+See [BUILDING.md](BUILDING.md) for prerequisites, SDK setup, CMake flags, outputs and signing notes.

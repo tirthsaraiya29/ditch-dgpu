@@ -1,0 +1,34 @@
+#include "sampling/sampling.hpp"
+#include <cassert>
+#include <vector>
+
+int main() {
+    std::vector<float> logits{0.1f, 3.5f, 1.2f, 2.0f};
+    ditch::sampling::SamplerConfig greedy;
+    assert(ditch::sampling::sample_token(logits, {}, greedy) == 1);
+
+    // Repeat penalty shifts winner away from repeated token.
+    ditch::sampling::SamplerConfig pen;
+    pen.repeat_penalty = 5.0f;
+    assert(ditch::sampling::sample_token(logits, {1}, pen) == 3);
+
+    // Seeded determinism.
+    ditch::sampling::SamplerConfig stochastic;
+    stochastic.temperature = 0.8f;
+    stochastic.top_k = 3;
+    stochastic.top_p = 0.9f;
+    stochastic.min_p = 0.05f;
+    stochastic.seed = 12345;
+    int32_t s1 = ditch::sampling::sample_token(logits, {}, stochastic);
+    int32_t s2 = ditch::sampling::sample_token(logits, {}, stochastic);
+    assert(s1 == s2 && s1 >= 0 && s1 < 4);
+
+    // Output channel routing preserves reasoning/tool boundaries.
+    ditch::sampling::ChannelRouter router;
+    assert(router.route_token(4, 4, 5, 6, 7) == ditch::sampling::OutputChannel::Reasoning);
+    assert(router.route_token(99, 4, 5, 6, 7) == ditch::sampling::OutputChannel::Reasoning);
+    assert(router.route_token(5, 4, 5, 6, 7) == ditch::sampling::OutputChannel::Content);
+    assert(router.route_token(6, 4, 5, 6, 7) == ditch::sampling::OutputChannel::ToolCall);
+    assert(router.route_token(7, 4, 5, 6, 7) == ditch::sampling::OutputChannel::Content);
+    return 0;
+}

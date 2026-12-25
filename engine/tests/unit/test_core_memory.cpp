@@ -1,0 +1,50 @@
+#include "core/core.hpp"
+#include "memory/memory.hpp"
+#include "memory/ssd_streamer.hpp"
+#include <cassert>
+#include <limits>
+#include <vector>
+
+int main() {
+    uint64_t out = 0;
+    assert(!ditch::core::checked_mul_u64(std::numeric_limits<uint64_t>::max(), 2, out));
+    assert(ditch::core::checked_mul_u64(128, 64, out) && out == 8192);
+    assert(!ditch::core::checked_add_u64(std::numeric_limits<uint64_t>::max(), 1, out));
+
+    ditch::core::TensorShape s{{64, 32}};
+    assert(s.checked_bytes(ditch::core::DType::F32, out) && out == 64ull * 32ull * 4ull);
+    assert(s.checked_bytes(ditch::core::DType::Q4_0, out) && out == 64ull * 18ull);
+
+    ditch::core::TensorShape overflow_s{{std::numeric_limits<int64_t>::max(), 4}};
+    assert(!overflow_s.checked_bytes(ditch::core::DType::F32, out));
+
+    // MemoryBudget + RAII BudgetLease zero-leak check.
+    ditch::memory::MemoryBudget budget(1000, 200);
+    assert(budget.available_bytes() == 800);
+    {
+        assert(budget.try_acquire(ditch::memory::AllocKind::Weights, 600) == DITCH_OK);
+        ditch::memory::BudgetLease w(&budget, ditch::memory::AllocKind::Weights, 600);
+        assert(budget.pressure_level() == ditch::memory::PressureLevel::Elevated);
+        assert(budget.recommended_action().stop_prefetch);
+        assert(budget.try_acquire(ditch::memory::AllocKind::KvCache, 300) == DITCH_ERR_OUT_OF_MEMORY);
+        assert(budget.try_acquire(ditch::memory::AllocKind::Scratch, 180) == DITCH_OK);
+        ditch::memory::BudgetLease sc(&budget, ditch::memory::AllocKind::Scratch, 180);
+        assert(budget.pressure_level() == ditch::memory::PressureLevel::Critical);
+        assert(budget.recommended_action().reject_new_alloc);
+    }
+    auto st = budget.snapshot();
+    assert(st.active_allocations == 0);
+    assert(st.weights_bytes == 0 && st.kv_cache_bytes == 0 && st.scratch_bytes == 0);
+    assert(st.peak_bytes == 780);
+
+    // SSD streamer coalescing and backpressure.
+    ditch::memory::SsdStreamer ssd(16384, 2, 4096);
+    auto merged = ssd.coalesce({{100, 500, 1}, {2000, 3000, 2}, {20000, 100, 1}});
+    assert(merged.size() == 2);
+    assert(merged[0].offset == 0 && merged[0].length == 8192 && merged[0].priority == 2);
+    assert(ssd.submit_prefetch(merged[0], budget) == DITCH_OK);
+    assert(ssd.submit_prefetch({0, 32768, 1}, budget) == DITCH_ERR_OUT_OF_MEMORY);
+    ssd.cancel();
+    assert(ssd.submit_prefetch(merged[0], budget) == DITCH_ERR_CANCELLED);
+    return 0;
+}

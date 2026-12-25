@@ -1,0 +1,60 @@
+#include "memory/ssd_streamer.hpp"
+#include <algorithm>
+
+namespace ditch::memory {
+
+SsdStreamer::SsdStreamer(size_t staging_bytes, size_t queue_depth, size_t align_bytes) noexcept
+    : staging_bytes_(staging_bytes),
+      queue_depth_(queue_depth == 0 ? 1 : queue_depth),
+      align_bytes_(align_bytes == 0 ? 4096 : align_bytes) {}
+
+std::vector<StreamReadPlan> SsdStreamer::coalesce(const std::vector<StreamReadPlan>& raw) const {
+    if (raw.empty()) {
+        return {};
+    }
+    std::vector<StreamReadPlan> sorted = raw;
+    std::sort(sorted.begin(), sorted.end(), [](const StreamReadPlan& a, const StreamReadPlan& b) {
+        return a.offset < b.offset;
+    });
+
+    std::vector<StreamReadPlan> out;
+    for (const auto& r : sorted) {
+        if (r.length == 0) continue;
+        uint64_t aligned_off = (r.offset / align_bytes_) * align_bytes_;
+        uint64_t end = r.offset + r.length;
+        uint64_t aligned_end = ((end + align_bytes_ - 1) / align_bytes_) * align_bytes_;
+        uint64_t aligned_len = aligned_end - aligned_off;
+        if (!out.empty() && aligned_off <= out.back().offset + out.back().length) {
+            uint64_t cur_end = out.back().offset + out.back().length;
+            uint64_t new_end = std::max(cur_end, aligned_end);
+            out.back().length = new_end - out.back().offset;
+            out.back().priority = std::max(out.back().priority, r.priority);
+        } else {
+            out.push_back(StreamReadPlan{aligned_off, aligned_len, r.priority});
+        }
+    }
+    return out;
+}
+
+ditch_status_t SsdStreamer::submit_prefetch(const StreamReadPlan& plan, MemoryBudget& budget) noexcept {
+    if (is_cancelled()) {
+        return DITCH_ERR_CANCELLED;
+    }
+    if (budget.recommended_action().stop_prefetch) {
+        ++stats_.backpressure_events;
+        return DITCH_ERR_OUT_OF_MEMORY;
+    }
+    if (plan.length > staging_bytes_) {
+        ++stats_.backpressure_events;
+        stats_.storage_bound = true;
+        return DITCH_ERR_OUT_OF_MEMORY;
+    }
+    if (stats_.coalesced_reads >= queue_depth_) {
+        ++stats_.backpressure_events;
+    }
+    stats_.bytes_read += plan.length;
+    ++stats_.coalesced_reads;
+    return DITCH_OK;
+}
+
+} // namespace ditch::memory

@@ -3,14 +3,17 @@ set -Eeuo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 MODE="${1:-debug}"
+BUILD_ENGINE=1
+for arg in "$@"; do
+  case "$arg" in
+    debug|release) MODE="$arg" ;;
+    --no-engine) BUILD_ENGINE=0 ;;
+    *) echo "Usage: ./build.sh [debug|release] [--no-engine]" >&2; exit 2 ;;
+  esac
+done
 GRADLE_VERSION="9.9.4"
 GRADLE_HOME_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}/bootstrap/gradle-$GRADLE_VERSION"
 GRADLE_BIN="$GRADLE_HOME_DIR/bin/gradle"
-
-if [[ "$MODE" != "debug" && "$MODE" != "release" ]]; then
-  echo "Usage: ./build.sh [debug|release]" >&2
-  exit 2
-fi
 
 fail() { echo "ERROR: $*" >&2; exit 1; }
 info() { printf '\n==> %s\n' "$*"; }
@@ -70,6 +73,67 @@ else
   ANDROID_TASK="assembleRelease"
 fi
 
+if [[ "$BUILD_ENGINE" -eq 1 ]]; then
+  command -v cmake >/dev/null 2>&1 || fail "CMake 3.20+ is required to build the inference engine (pass --no-engine to skip)."
+  info "Probing device hardware for inference engine build parameters"
+  HOST_OS="$(uname -s)"
+  HOST_ARCH="$(uname -m)"
+  CPU_CORES="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+  # Reserve threads on laptops to avoid saturating memory/UI during builds.
+  BUILD_JOBS="$CPU_CORES"
+  if [[ "$CPU_CORES" -gt 4 ]]; then BUILD_JOBS=$((CPU_CORES - 1)); fi
+
+  MEM_MB=0
+  if [[ -r /proc/meminfo ]]; then
+    MEM_MB="$(awk '/MemTotal/ {printf "%d", $2/1024}' /proc/meminfo)"
+  elif command -v sysctl >/dev/null 2>&1; then
+    MEM_BYTES="$(sysctl -n hw.memsize 2>/dev/null || echo 0)"
+    MEM_MB=$((MEM_BYTES / 1024 / 1024))
+  fi
+  if [[ "$MEM_MB" -gt 0 && "$MEM_MB" -lt 8192 && "$BUILD_JOBS" -gt 2 ]]; then
+    BUILD_JOBS=2
+  fi
+
+  ENGINE_CMAKE_TYPE="RelWithDebInfo"
+  [[ "$MODE" == "release" ]] && ENGINE_CMAKE_TYPE="Release"
+  [[ "$MODE" == "debug" ]] && ENGINE_CMAKE_TYPE="Debug"
+
+  ENGINE_FLAGS=(-DCMAKE_BUILD_TYPE="$ENGINE_CMAKE_TYPE" -DDITCH_TESTS=ON -DDITCH_NPU=ON)
+  command -v ninja >/dev/null 2>&1 && ENGINE_FLAGS+=(-G Ninja)
+
+  # Detect Vulkan SDK/headers (non-NVIDIA GPU backend).
+  HAS_VULKAN=OFF
+  if [[ -f /usr/include/vulkan/vulkan.h || -n "${VULKAN_SDK:-}" ]]; then
+    HAS_VULKAN=ON
+  fi
+  ENGINE_FLAGS+=(-DDITCH_VULKAN="$HAS_VULKAN")
+
+  # Detect SIMD capabilities without assuming widest vector is always fastest.
+  HAS_AVX2=OFF
+  HAS_AVX512=OFF
+  HAS_NEON=OFF
+  if [[ "$HOST_ARCH" == "x86_64" && -r /proc/cpuinfo ]]; then
+    grep -qw avx2 /proc/cpuinfo && HAS_AVX2=ON
+    grep -qw avx512f /proc/cpuinfo && HAS_AVX512=ON
+  elif [[ "$HOST_ARCH" == "arm64" || "$HOST_ARCH" == "aarch64" ]]; then
+    HAS_NEON=ON
+  fi
+  ENGINE_FLAGS+=(-DDITCH_AVX2="$HAS_AVX2" -DDITCH_AVX512="$HAS_AVX512" -DDITCH_NEON="$HAS_NEON")
+
+  # Enable MLX flag only on Apple Silicon.
+  HAS_MLX=OFF
+  if [[ "$HOST_OS" == "Darwin" && "$HOST_ARCH" == "arm64" ]]; then
+    HAS_MLX=ON
+  fi
+  ENGINE_FLAGS+=(-DDITCH_MLX="$HAS_MLX")
+
+  echo "Detected: os=$HOST_OS arch=$HOST_ARCH cores=$CPU_CORES jobs=$BUILD_JOBS ram_mb=$MEM_MB avx2=$HAS_AVX2 avx512=$HAS_AVX512 neon=$HAS_NEON vulkan=$HAS_VULKAN mlx=$HAS_MLX"
+  info "Building C/C++ inference engine ($ENGINE_CMAKE_TYPE)"
+  cmake -S "$ROOT/engine" -B "$ROOT/build-engine" "${ENGINE_FLAGS[@]}"
+  cmake --build "$ROOT/build-engine" --parallel "$BUILD_JOBS"
+  ctest --test-dir "$ROOT/build-engine" --output-on-failure
+fi
+
 info "Building Rust workspace ($MODE)"
 if [[ "$MODE" == "debug" ]]; then
   cargo build --workspace
@@ -89,6 +153,10 @@ for bin in ditch ditch-desktop ditchd; do
   install -m 755 "$ROOT/target/$CARGO_PROFILE/$bin" "$INSTALL_BIN/$bin.new"
   mv -f "$INSTALL_BIN/$bin.new" "$INSTALL_BIN/$bin"
 done
+if [[ "$BUILD_ENGINE" -eq 1 && -x "$ROOT/build-engine/ditch-infer" ]]; then
+  install -m 755 "$ROOT/build-engine/ditch-infer" "$INSTALL_BIN/ditch-infer.new"
+  mv -f "$INSTALL_BIN/ditch-infer.new" "$INSTALL_BIN/ditch-infer"
+fi
 if [[ -d "$ROOT/apps/ditch-desktop/ui/dist" ]]; then
   rm -rf "$INSTALL_UI"/*
   cp -r "$ROOT/apps/ditch-desktop/ui/dist"/* "$INSTALL_UI/"
