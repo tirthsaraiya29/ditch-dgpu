@@ -158,9 +158,17 @@ impl DaemonClient {
     }
 
     pub async fn pair_start(&self) -> Result<PairingStartResponse> {
+        self.pair_start_with_url(None).await
+    }
+
+    pub async fn pair_start_with_url(&self, public_url: Option<&str>) -> Result<PairingStartResponse> {
+        let endpoint = match public_url {
+            Some(url) => format!("{}/v1/pair/start?public_url={}", self.base_url, encode_query_component(url)),
+            None => format!("{}/v1/pair/start", self.base_url),
+        };
         Ok(self
             .http
-            .post(format!("{}/v1/pair/start", self.base_url))
+            .post(endpoint)
             .send()
             .await?
             .error_for_status()?
@@ -226,4 +234,16 @@ pub async fn ensure_daemon(base_url: &str) -> Result<Option<std::process::Child>
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     Ok(Some(child))
+}
+
+fn encode_query_component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }

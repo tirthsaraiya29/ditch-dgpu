@@ -50,7 +50,7 @@ async fn main() -> Result<()> {
     let auth_path = store.root().parent().unwrap_or(store.root()).join("devices.json");
     let mut auth = AuthStore::open(auth_path)?;
     if args.print_pair_code {
-        let pair = auth.start_pairing(&args.listen);
+        let pair = auth.start_pairing(&args.listen, None);
         if !pair.qr_terminal.is_empty() {
             println!("{}", pair.qr_terminal);
         }

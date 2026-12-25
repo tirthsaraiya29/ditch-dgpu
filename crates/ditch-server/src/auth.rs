@@ -47,7 +47,11 @@ impl AuthStore {
         Ok(Self { path, devices, pending_pairs: Vec::new() })
     }
 
-    pub fn start_pairing(&mut self, listen_addr: &str) -> PairingStartResponse {
+    pub fn start_pairing(
+        &mut self,
+        listen_addr: &str,
+        public_url_override: Option<&str>,
+    ) -> PairingStartResponse {
         let now = now_ms();
         self.pending_pairs.retain(|p| p.expires_at_unix_ms > now);
 
@@ -59,7 +63,12 @@ impl AuthStore {
             self.pending_pairs.drain(0..drop_count);
         }
 
-        let suggested_url = advertised_url(listen_addr);
+        let suggested_url = public_url_override
+            .map(str::trim)
+            .map(|s| s.trim_end_matches('/'))
+            .filter(|s| !s.is_empty() && (s.starts_with("https://") || s.starts_with("http://")))
+            .map(str::to_owned)
+            .unwrap_or_else(|| advertised_url(listen_addr));
         let host_name = read_hostname();
         let qr_payload = format!(
             "ditchpair://pair?url={}&code={}&host={}",

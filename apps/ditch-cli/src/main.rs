@@ -24,7 +24,11 @@ enum Command {
     /// List models from the configured inference endpoint.
     Models,
     /// Generate a short-lived pairing code for the Android companion.
-    Pair,
+    Pair {
+        /// Expose ditchd over a persistent encrypted opentunnel.xyz URL.
+        #[arg(long)]
+        remote: bool,
+    },
     /// Print runtime configuration diagnostics.
     Doctor,
 }
@@ -65,15 +69,24 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
-        Command::Pair => {
+        Command::Pair { remote } => {
             let client = DaemonClient::new(&args.server)?;
-            let pair = client.pair_start().await?;
+            let public_url = if remote {
+                let port = extract_port(&args.server);
+                Some(ensure_opentunnel(port)?)
+            } else {
+                None
+            };
+            let pair = client.pair_start_with_url(public_url.as_deref()).await?;
             if !pair.qr_terminal.is_empty() {
                 println!("{}", pair.qr_terminal);
                 println!();
             }
             println!("Scan with your phone camera (opens Ditch dGPU and connects automatically).");
             println!("Host:         {} ({})", pair.host_name, pair.suggested_url);
+            if remote {
+                println!("Tunnel:       persistent blind-TLS via opentunnel.xyz");
+            }
             println!("Pairing code: {}  (expires in 5 min)", pair.code);
             println!("Direct link:  {}", pair.qr_payload);
             Ok(())
@@ -99,4 +112,90 @@ async fn main() -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn extract_port(server_url: &str) -> u16 {
+    let without_scheme = server_url
+        .trim_start_matches("http://")
+        .trim_start_matches("https://");
+    let host_port = without_scheme.split('/').next().unwrap_or(without_scheme);
+    host_port
+        .rsplit(':')
+        .next()
+        .and_then(|p| p.parse::<u16>().ok())
+        .unwrap_or(4190)
+}
+
+fn find_opentunnel_bin() -> Option<std::path::PathBuf> {
+    if let Ok(status) = std::process::Command::new("opentunnel")
+        .arg("--version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+    {
+        if status.success() {
+            return Some(std::path::PathBuf::from("opentunnel"));
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        for rel in [".local/bin/opentunnel", ".opentunnel/bin/opentunnel", ".cargo/bin/opentunnel"] {
+            let p = std::path::PathBuf::from(&home).join(rel);
+            if p.exists() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+fn ensure_opentunnel(port: u16) -> Result<String> {
+    let bin = find_opentunnel_bin().ok_or_else(|| {
+        anyhow::anyhow!(
+            "opentunnel CLI not found. Install it once with:\n  curl -fsSL https://opentunnel.xyz/install | sh\nThen re-run: ditch pair --remote"
+        )
+    })?;
+
+    // Reuse an existing persistent route for this port if present.
+    let port_str = port.to_string();
+    if let Ok(out) = std::process::Command::new(&bin).args(["route", "list"]).output() {
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        for line in combined.lines() {
+            if line.contains(&port_str) {
+                if let Some(url) = extract_opentunnel_url(line) {
+                    return Ok(url);
+                }
+            }
+        }
+    }
+
+    // Create a persistent blind-TLS route for the daemon port.
+    let out = std::process::Command::new(&bin)
+        .args(["route", "add", &port_str])
+        .output()?;
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    if let Some(url) = extract_opentunnel_url(&combined) {
+        return Ok(url);
+    }
+    Err(anyhow::anyhow!(
+        "Could not obtain an opentunnel.xyz URL for port {port_str}.\nOutput:\n{}",
+        combined.trim()
+    ))
+}
+
+fn extract_opentunnel_url(text: &str) -> Option<String> {
+    text.split_whitespace()
+        .map(|tok| tok.trim_matches(|c: char| ",;()[]{}'\"<>".contains(c)))
+        .find(|tok| {
+            (tok.starts_with("https://") || tok.starts_with("http://"))
+                && tok.contains("opentunnel.xyz")
+        })
+        .map(|u| u.trim_end_matches('/').to_owned())
 }

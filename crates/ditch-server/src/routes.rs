@@ -100,15 +100,25 @@ async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
     })
 }
 
+#[derive(Deserialize, Default)]
+struct PairStartQuery {
+    public_url: Option<String>,
+}
+
 async fn pair_start(
     State(state): State<AppState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Query(query): Query<PairStartQuery>,
 ) -> Response {
     if !addr.ip().is_loopback() {
         return (StatusCode::FORBIDDEN, "pairing codes can only be generated from loopback")
             .into_response();
     }
-    let resp = state.auth.lock().await.start_pairing(&state.listen_addr);
+    let resp = state
+        .auth
+        .lock()
+        .await
+        .start_pairing(&state.listen_addr, query.public_url.as_deref());
     Json(resp).into_response()
 }
 
