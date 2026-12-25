@@ -116,18 +116,19 @@ impl Task {
     pub fn record_step_result(&mut self, step_id: Uuid, status: StepStatus, evidence: Vec<String>) -> anyhow::Result<()> {
         anyhow::ensure!(matches!(status, StepStatus::Passed | StepStatus::Failed | StepStatus::Skipped),
             "step result must be terminal");
-        let step = self.steps.iter_mut().find(|step| step.id == step_id)
+        let step_index = self.steps.iter().position(|step| step.id == step_id)
             .ok_or_else(|| anyhow::anyhow!("task step not found"))?;
+        let dependencies = self.steps[step_index].depends_on.clone();
         if status == StepStatus::Passed {
-            for dependency in &step.depends_on {
-                let dependency_step = self.steps.iter().find(|candidate| candidate.id == *dependency)
+            for dependency in dependencies {
+                let dependency_step = self.steps.iter().find(|candidate| candidate.id == dependency)
                     .ok_or_else(|| anyhow::anyhow!("step dependency not found"))?;
                 anyhow::ensure!(dependency_step.status == StepStatus::Passed,
                     "step dependencies must pass before this step can pass");
             }
         }
-        step.status = status;
-        step.evidence = evidence;
+        self.steps[step_index].status = status;
+        self.steps[step_index].evidence = evidence;
         self.updated_at_unix_ms = now_ms();
         Ok(())
     }
