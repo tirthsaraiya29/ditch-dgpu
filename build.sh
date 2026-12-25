@@ -16,7 +16,7 @@ fail() { echo "ERROR: $*" >&2; exit 1; }
 info() { printf '\n==> %s\n' "$*"; }
 
 command -v java >/dev/null 2>&1 || fail "JDK 17 or newer is required. Install a JDK and put java on PATH."
-JAVA_VERSION="$(java -version 2>&1 | sed -n '1s/.*version "\\([0-9]*\\).*/\\1/p')"
+JAVA_VERSION="$(java -version 2>&1 | sed -n '1s/.*version "\([0-9]*\).*/\1/p')"
 [[ -n "$JAVA_VERSION" && "$JAVA_VERSION" -ge 17 ]] || fail "JDK 17 or newer is required (detected: ${JAVA_VERSION:-unknown})."
 
 if ! command -v cargo >/dev/null 2>&1; then
