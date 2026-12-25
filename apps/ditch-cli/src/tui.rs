@@ -68,7 +68,8 @@ pub fn run(store:SessionStore)->Result<()>{
             Line::from(a.summary.as_str())])).collect::<Vec<_>>();
         let events=workspace.audit_events(100)?;
         let plans=workspace.plans()?;
-        let verifications=workspace.verifications()?;\n        let projects=workspace.projects()?;
+        let verifications=workspace.verifications()?;
+        let projects=workspace.projects()?;
         terminal.draw(|frame|{
             let area=frame.area();
             let rows=Layout::default().direction(Direction::Vertical)
@@ -80,7 +81,7 @@ pub fn run(store:SessionStore)->Result<()>{
             ])).block(Block::default().borders(Borders::BOTTOM)),rows[0]);
             let body=Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(27),Constraint::Percentage(73)]).split(rows[1]);
             let nav=Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3),Constraint::Min(4)]).split(body[0]);
-            frame.render_widget(Paragraph::new(" F1 Chat F2 Tasks F3 Plans\n F4 Approvals F5 Verify F6 Log ").block(Block::default().title(" Navigate ").borders(Borders::ALL)),nav[0]);
+            frame.render_widget(Paragraph::new(" F1 Chat F2 Tasks F3 Plans\n F4 Approvals F5 Verify F6 Projects F7 Log ").block(Block::default().title(" Navigate ").borders(Borders::ALL)),nav[0]);
             match view{
                 View::Chat=>{
                     frame.render_widget(List::new(task_items.clone()).block(Block::default().title(" Current-session tasks ").borders(Borders::ALL)),nav[1]);
