@@ -12,7 +12,8 @@ use std::{
 };
 use uuid::Uuid;
 
-const PAIRING_TTL_MS: u128 = 60_000;
+const PAIRING_TTL_MS: u128 = 300_000;
+const MAX_ACTIVE_PAIRINGS: usize = 5;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct StoredDevice {
@@ -32,7 +33,7 @@ struct ActivePairing {
 pub struct AuthStore {
     path: PathBuf,
     devices: Vec<StoredDevice>,
-    pending_pair: Option<ActivePairing>,
+    pending_pairs: Vec<ActivePairing>,
 }
 
 impl AuthStore {
@@ -43,13 +44,20 @@ impl AuthStore {
         } else {
             Vec::new()
         };
-        Ok(Self { path, devices, pending_pair: None })
+        Ok(Self { path, devices, pending_pairs: Vec::new() })
     }
 
     pub fn start_pairing(&mut self, listen_addr: &str) -> PairingStartResponse {
+        let now = now_ms();
+        self.pending_pairs.retain(|p| p.expires_at_unix_ms > now);
+
         let code = format!("{:06}", rand::thread_rng().gen_range(0..1_000_000u32));
-        let expires_at_unix_ms = now_ms() + PAIRING_TTL_MS;
-        self.pending_pair = Some(ActivePairing { code: code.clone(), expires_at_unix_ms });
+        let expires_at_unix_ms = now + PAIRING_TTL_MS;
+        self.pending_pairs.push(ActivePairing { code: code.clone(), expires_at_unix_ms });
+        if self.pending_pairs.len() > MAX_ACTIVE_PAIRINGS {
+            let drop_count = self.pending_pairs.len() - MAX_ACTIVE_PAIRINGS;
+            self.pending_pairs.drain(0..drop_count);
+        }
 
         let suggested_url = advertised_url(listen_addr);
         let host_name = read_hostname();
@@ -73,18 +81,16 @@ impl AuthStore {
     }
 
     pub fn complete_pairing(&mut self, code: &str, device_name: &str) -> Result<PairingCompleteResponse> {
-        let active = self
-            .pending_pair
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("no active pairing code"))?;
-        if now_ms() > active.expires_at_unix_ms {
-            self.pending_pair = None;
-            anyhow::bail!("pairing code expired");
+        let now = now_ms();
+        self.pending_pairs.retain(|p| p.expires_at_unix_ms > now);
+        if self.pending_pairs.is_empty() {
+            anyhow::bail!("no active pairing code (generate a fresh QR with `ditch pair` or Desktop Settings)");
         }
-        if active.code != code.trim() {
-            anyhow::bail!("invalid pairing code");
-        }
-        self.pending_pair = None;
+        let cleaned = code.trim();
+        let Some(pos) = self.pending_pairs.iter().position(|p| constant_time_eq(p.code.as_bytes(), cleaned.as_bytes())) else {
+            anyhow::bail!("invalid or already used pairing code");
+        };
+        self.pending_pairs.remove(pos);
 
         let mut raw_token = [0u8; 32];
         rand::thread_rng().fill(&mut raw_token);
@@ -251,15 +257,20 @@ mod tests {
     fn pairing_lifecycle_qr_and_revocation() {
         let path = std::env::temp_dir().join(format!("ditch-auth-{}.json", Uuid::new_v4()));
         let mut auth = AuthStore::open(path.clone()).unwrap();
-        let started = auth.start_pairing("0.0.0.0:4190");
-        assert!(started.qr_payload.starts_with("ditchpair://pair?url="));
-        assert!(started.qr_svg.contains("<svg"));
-        assert!(!started.qr_terminal.is_empty());
-        let paired = auth.complete_pairing(&started.code, "Phone").unwrap();
-        assert!(auth.verify_token(&paired.token));
+        let first = auth.start_pairing("0.0.0.0:4190");
+        let second = auth.start_pairing("0.0.0.0:4190");
+        assert!(first.qr_payload.starts_with("ditchpair://pair?url="));
+        assert!(first.qr_svg.contains("<svg"));
+        assert!(!first.qr_terminal.is_empty());
+        // Generating a newer code must not invalidate an already-displayed QR.
+        let paired_first = auth.complete_pairing(&first.code, "Phone1").unwrap();
+        assert!(auth.complete_pairing(&first.code, "Replay").is_err());
+        let paired_second = auth.complete_pairing(&second.code, "Phone2").unwrap();
+        assert!(auth.verify_token(&paired_first.token));
+        assert!(auth.verify_token(&paired_second.token));
         assert!(!auth.verify_token("wrong"));
-        assert!(auth.revoke(paired.device_id).unwrap());
-        assert!(!auth.verify_token(&paired.token));
+        assert!(auth.revoke(paired_first.device_id).unwrap());
+        assert!(!auth.verify_token(&paired_first.token));
         let _ = fs::remove_file(path);
     }
 }

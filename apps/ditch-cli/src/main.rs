@@ -74,7 +74,7 @@ async fn main() -> Result<()> {
             }
             println!("Scan with your phone camera (opens Ditch dGPU and connects automatically).");
             println!("Host:         {} ({})", pair.host_name, pair.suggested_url);
-            println!("Pairing code: {}  (expires in 60s)", pair.code);
+            println!("Pairing code: {}  (expires in 5 min)", pair.code);
             println!("Direct link:  {}", pair.qr_payload);
             Ok(())
         }

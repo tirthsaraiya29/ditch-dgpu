@@ -287,7 +287,7 @@ function renderModal(): string {
         ${state.pairInfo.qr_svg ? `<div style="display:inline-block;background:#fff;padding:10px;border-radius:8px;margin-bottom:8px;">${state.pairInfo.qr_svg}</div><br/>` : ""}
         <span>Scan with your phone camera to connect instantly.</span><br/>
         Code: <strong>${esc(state.pairInfo.code)}</strong> · ${esc(state.pairInfo.suggested_url)}<br/>
-        <span style="color:var(--text-muted);">Expires in 60 seconds.</span>
+        <span style="color:var(--text-muted);">Expires in 5 minutes.</span>
       </div>` : ""}
       ${state.devices.length ? `<div style="margin-top:8px;display:flex;flex-direction:column;gap:4px;">${state.devices.map((d) => `<div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;"><span>${esc(d.name)}</span><button type="button" class="btn btn-danger" data-revoke="${d.id}">Revoke</button></div>`).join("")}</div>` : ""}
     </div>

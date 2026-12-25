@@ -432,7 +432,7 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
                 Style::default().fg(t.text).add_modifier(Modifier::BOLD),
             )));
             body.push(Line::from(Span::styled(
-                "  Scan QR with phone camera (60s expiry). Press Esc to close.",
+                "  Scan QR with phone camera (5 min expiry). Press Esc to close.",
                 Style::default().fg(t.text_muted),
             )));
             let p = Paragraph::new(body).block(

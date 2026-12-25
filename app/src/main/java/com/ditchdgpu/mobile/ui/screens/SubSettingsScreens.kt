@@ -52,9 +52,12 @@ fun ConnectionsScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (state.connectionsLoading) {
+            if (state.connectionsLoading || state.isLoading) {
                 Box(modifier = Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = c.accent)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(color = c.accent)
+                        Text(if (state.isLoading) "Pairing with host..." else "Checking connections...", color = c.textSecondary, fontSize = 13.sp)
+                    }
                 }
             } else if (state.connections.isNotEmpty()) {
                 SectionHeader("Active Connections")
