@@ -40,7 +40,7 @@ pub fn run(store:SessionStore)->Result<()>{
     let workspace=WorkspaceStore::open(store.root().parent().unwrap_or(store.root()).join("workspace.jsonl"))?;
     let client=InferenceClient::new(InferenceConfig::default())?;
     let mut view=View::Chat;let mut mode=InputMode::Chat;
-    let mut input=String::new();let mut plan_objective=String::new();let mut plan_step=String::new();let mut plan_action=String::new();let mut project_name=String::new();let mut verification_name=String::new();let mut status="Ready · F1–F6 navigate · Ctrl+N new session · Ctrl+T task · Ctrl+S criterion · Ctrl+L plan · Enter send · Esc quit".to_owned();
+    let mut input=String::new();let mut plan_objective=String::new();let mut plan_step=String::new();let mut plan_action=String::new();let mut project_name=String::new();let mut verification_name=String::new();let mut status="Ready · F1–F7 navigate · Ctrl+N new session · Ctrl+T task · Ctrl+S criterion · Ctrl+L plan · Ctrl+O project · Ctrl+V verify · Enter send · Esc quit".to_owned();
     let mut pending=false;let mut response_rx:Option<Receiver<Result<String,String>>>=None;
     let mut selected_task:Option<uuid::Uuid>=None;let mut selected_approval:Option<uuid::Uuid>=None;
     let mut message_scroll=session.messages.len().saturating_sub(15) as u16;
