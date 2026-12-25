@@ -111,30 +111,7 @@ pub struct IntegrationItem {
 }
 
 pub const INTEGRATIONS: &[IntegrationItem] = &[
-    // Popular
-    IntegrationItem { section: "Popular", name: "OpenCode", subtitle: "OpenCode provider" },
-    IntegrationItem { section: "Popular", name: "Google AI Ultra plan", subtitle: "Subscription" },
-    IntegrationItem { section: "Popular", name: "OpenAI", subtitle: "API key or ChatGPT" },
-    IntegrationItem { section: "Popular", name: "Anthropic", subtitle: "Claude API" },
-    IntegrationItem { section: "Popular", name: "GitHub Copilot", subtitle: "OAuth" },
-    IntegrationItem { section: "Popular", name: "Gemini API key", subtitle: "Google AI Studio" },
-    // Services (alphabetical)
-    IntegrationItem { section: "Services", name: "Azure OpenAI", subtitle: "Enterprise endpoint" },
-    IntegrationItem { section: "Services", name: "Bedrock", subtitle: "AWS" },
-    IntegrationItem { section: "Services", name: "Cerebras", subtitle: "Fast inference" },
-    IntegrationItem { section: "Services", name: "Cohere", subtitle: "API key" },
-    IntegrationItem { section: "Services", name: "DeepSeek", subtitle: "API key" },
-    IntegrationItem { section: "Services", name: "Fireworks AI", subtitle: "API key" },
-    IntegrationItem { section: "Services", name: "Groq", subtitle: "API key" },
-    IntegrationItem { section: "Services", name: "Hugging Face", subtitle: "Inference API" },
-    IntegrationItem { section: "Services", name: "LM Studio", subtitle: "Local OpenAI-compatible" },
-    IntegrationItem { section: "Services", name: "Mistral", subtitle: "API key" },
-    IntegrationItem { section: "Services", name: "Ollama", subtitle: "Local models" },
-    IntegrationItem { section: "Services", name: "OpenRouter", subtitle: "Multi-provider gateway" },
-    IntegrationItem { section: "Services", name: "Perplexity", subtitle: "Search & chat API" },
-    IntegrationItem { section: "Services", name: "Together AI", subtitle: "API key" },
-    IntegrationItem { section: "Services", name: "Vertex AI", subtitle: "Google Cloud" },
-    IntegrationItem { section: "Services", name: "xAI", subtitle: "Grok API" },
+    IntegrationItem { section: "Built-in", name: "Ditch dGPU Engine", subtitle: "In-process native runtime (external APIs disabled)" },
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

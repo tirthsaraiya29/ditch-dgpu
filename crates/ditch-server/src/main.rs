@@ -24,8 +24,6 @@ struct Args {
     #[arg(long)]
     project: Option<PathBuf>,
     #[arg(long)]
-    api_base: Option<String>,
-    #[arg(long)]
     model: Option<String>,
     #[arg(long)]
     static_dir: Option<PathBuf>,
@@ -40,9 +38,6 @@ async fn main() -> Result<()> {
     let store = SessionStore::default_location()?;
     let tools = ToolExecutor::new(&project)?;
     let mut cfg = RuntimeConfig::from_env();
-    if let Some(url) = args.api_base {
-        cfg.api_base = url;
-    }
     if let Some(model) = args.model {
         cfg.model = model;
     }

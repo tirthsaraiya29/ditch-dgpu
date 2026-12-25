@@ -39,4 +39,4 @@ Reject any upstream change that:
 - Introduces a mandatory NVIDIA/CUDA/cuBLAS/TensorRT dependency.
 - Relaxes integer overflow checks or file-size validation on untrusted models.
 - Changes default network listeners away from loopback-only without explicit user authorization.
-- Introduces a license incompatible with `AGPL-3.0-only`.
+- Introduces a license incompatible with All Rights Reserved (Proprietary) redistribution (for example, copyleft terms without explicit approval).

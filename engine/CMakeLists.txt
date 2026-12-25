@@ -6,6 +6,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 option(DITCH_VULKAN "Enable Vulkan non-NVIDIA GPU backend" OFF)
 option(DITCH_MLX "Enable Apple Silicon MLX backend (macOS ARM64 only)" OFF)
@@ -56,6 +57,7 @@ set(DITCH_ENGINE_SOURCES
   src/core/core.cpp
   src/core/c_api.cpp
   src/memory/memory.cpp
+  src/memory/arena.cpp
   src/memory/ssd_streamer.cpp
   src/model/gguf_loader.cpp
   src/model/tokenizer.cpp
@@ -67,10 +69,12 @@ set(DITCH_ENGINE_SOURCES
   src/cache/recurrent_state.cpp
   src/sampling/sampling.cpp
   src/backends/cpu/cpu_backend.cpp
+  src/backends/cpu/thread_pool.cpp
   src/backends/vulkan/vulkan_backend.cpp
   src/backends/mlx/mlx_backend.cpp
   src/backends/npu/npu_backend.cpp
   src/runtime/runtime.cpp
+  src/runtime/scheduler.cpp
   src/runtime/dory_speculative.cpp
   src/serving/http_server.cpp
 )

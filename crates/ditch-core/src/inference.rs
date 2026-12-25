@@ -20,24 +20,31 @@ pub struct InferenceConfig {
     pub memory_reserve_mb: Option<u64>,
 }
 
+pub const BUILTIN_ENGINE_URI: &str = "ditch-engine://local";
+
 impl Default for InferenceConfig {
     fn default() -> Self {
         Self {
-            base_url: std::env::var("DITCH_API_BASE")
-                .unwrap_or_else(|_| "http://127.0.0.1:8080/v1".into()),
-            model: std::env::var("DITCH_MODEL").unwrap_or_else(|_| "local-model".into()),
-            api_key: std::env::var("DITCH_API_KEY").ok(),
+            base_url: BUILTIN_ENGINE_URI.into(),
+            model: std::env::var("DITCH_MODEL").unwrap_or_else(|_| "ditch-local".into()),
+            api_key: None,
             request_timeout: Duration::from_secs(180),
             dory_loops: None,
-            power_mode: None,
-            backend: None,
-            memory_reserve_mb: None,
+            power_mode: Some("balanced".into()),
+            backend: Some("auto".into()),
+            memory_reserve_mb: Some(512),
         }
     }
 }
 
 impl InferenceConfig {
     pub fn validate(&self) -> Result<()> {
+        if self.base_url.trim() != BUILTIN_ENGINE_URI {
+            bail!(
+                "external inference APIs are disabled; only '{BUILTIN_ENGINE_URI}' is allowed (got '{}')",
+                self.base_url
+            );
+        }
         if let Some(loops) = self.dory_loops {
             if !(1..=4).contains(&loops) {
                 bail!("dory_loops must be between 1 and 4, got {loops}");
@@ -496,13 +503,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_inference_endpoint_is_loopback() {
-        let endpoint = InferenceConfig::default().base_url;
-        assert!(
-            endpoint.starts_with("http://127.0.0.1:")
-                || endpoint.starts_with("http://localhost:")
-                || endpoint.starts_with("https://")
-        );
+    fn default_inference_endpoint_is_builtin_engine_only() {
+        let cfg = InferenceConfig::default();
+        assert_eq!(cfg.base_url, BUILTIN_ENGINE_URI);
+        assert!(cfg.validate().is_ok());
+
+        for blocked in [
+            "http://127.0.0.1:8080/v1",
+            "http://127.0.0.1:9999/v1",
+            "https://blocked-vendor.invalid/v1",
+            "https://remote-api.invalid/v1",
+        ] {
+            let bad = InferenceConfig {
+                base_url: blocked.into(),
+                ..cfg.clone()
+            };
+            assert!(bad.validate().is_err(), "external endpoint {blocked} must be rejected");
+        }
     }
 
     #[test]
@@ -606,9 +623,9 @@ mod tests {
     fn config_serde_defaults_missing_optional_fields() {
         let cfg: InferenceConfig = serde_json::from_str("{}").unwrap();
         assert_eq!(cfg.dory_loops, None);
-        assert_eq!(cfg.power_mode, None);
-        assert_eq!(cfg.backend, None);
-        assert_eq!(cfg.memory_reserve_mb, None);
+        assert_eq!(cfg.power_mode.as_deref(), Some("balanced"));
+        assert_eq!(cfg.backend.as_deref(), Some("auto"));
+        assert_eq!(cfg.memory_reserve_mb, Some(512));
         assert!(cfg.validate().is_ok());
     }
 

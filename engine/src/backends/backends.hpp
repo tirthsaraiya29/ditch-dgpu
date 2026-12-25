@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ditch_engine.h"
+#include "quant/quant.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -19,6 +20,8 @@ struct BackendCapabilities {
 // CPU backend kernels (runtime-dispatched AVX2 when compiled & supported, scalar fallback always).
 float cpu_dot_f32_scalar(const float* a, const float* b, size_t n) noexcept;
 float cpu_dot_f32_dispatch(const float* a, const float* b, size_t n) noexcept;
+float cpu_dot_q8_0_f32_dispatch(const quant::BlockQ8_0* a, const float* b, size_t n_blocks) noexcept;
+float cpu_dot_q4_0_f32_dispatch(const quant::BlockQ4_0* a, const float* b, size_t n_blocks) noexcept;
 void cpu_rmsnorm(const float* x, const float* weight, float* out, size_t n, float eps) noexcept;
 void cpu_rope(float* qk, size_t head_dim, uint32_t pos, float theta_base) noexcept;
 void cpu_swiglu(const float* gate, const float* up, float* out, size_t n) noexcept;
@@ -26,6 +29,8 @@ void cpu_matmul_f32(const float* a, const float* b, float* c, size_t m, size_t n
 
 #if defined(DITCH_HAS_AVX2)
 float cpu_dot_f32_avx2(const float* a, const float* b, size_t n) noexcept;
+float cpu_dot_q8_0_f32_avx2(const quant::BlockQ8_0* a, const float* b, size_t n_blocks) noexcept;
+float cpu_dot_q4_0_f32_avx2(const quant::BlockQ4_0* a, const float* b, size_t n_blocks) noexcept;
 #endif
 
 BackendCapabilities probe_cpu() noexcept;

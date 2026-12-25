@@ -23,6 +23,26 @@ float cpu_dot_f32_dispatch(const float* a, const float* b, size_t n) noexcept {
     return cpu_dot_f32_scalar(a, b, n);
 }
 
+float cpu_dot_q8_0_f32_dispatch(const quant::BlockQ8_0* a, const float* b, size_t n_blocks) noexcept {
+#if defined(DITCH_HAS_AVX2)
+    static const bool use_avx2 = core::probe_hardware().has_avx2;
+    if (use_avx2 && n_blocks > 0) {
+        return cpu_dot_q8_0_f32_avx2(a, b, n_blocks);
+    }
+#endif
+    return quant::dot_q8_0_f32(a, b, n_blocks);
+}
+
+float cpu_dot_q4_0_f32_dispatch(const quant::BlockQ4_0* a, const float* b, size_t n_blocks) noexcept {
+#if defined(DITCH_HAS_AVX2)
+    static const bool use_avx2 = core::probe_hardware().has_avx2;
+    if (use_avx2 && n_blocks > 0) {
+        return cpu_dot_q4_0_f32_avx2(a, b, n_blocks);
+    }
+#endif
+    return quant::dot_q4_0_f32(a, b, n_blocks);
+}
+
 void cpu_rmsnorm(const float* x, const float* weight, float* out, size_t n, float eps) noexcept {
     if (n == 0) return;
     float ss = 0.0f;

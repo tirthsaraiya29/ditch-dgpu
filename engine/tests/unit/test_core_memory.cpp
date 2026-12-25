@@ -1,7 +1,9 @@
 #include "core/core.hpp"
+#include "memory/arena.hpp"
 #include "memory/memory.hpp"
 #include "memory/ssd_streamer.hpp"
 #include <cassert>
+#include <cstdint>
 #include <limits>
 #include <vector>
 
@@ -46,5 +48,18 @@ int main() {
     assert(ssd.submit_prefetch({0, 32768, 1}, budget) == DITCH_ERR_OUT_OF_MEMORY);
     ssd.cancel();
     assert(ssd.submit_prefetch(merged[0], budget) == DITCH_ERR_CANCELLED);
+
+    // AlignedArena zero-malloc bump allocation and RAII release.
+    {
+        ditch::memory::MemoryBudget arena_budget(8192, 0);
+        ditch::memory::AlignedArena arena(4096, &arena_budget);
+        float* a = arena.alloc_array<float>(128);
+        assert(a != nullptr && (reinterpret_cast<uintptr_t>(a) % 64) == 0);
+        assert(arena.high_water_bytes() >= 512);
+        arena.reset();
+        assert(arena.used_bytes() == 0);
+        assert(arena_budget.snapshot().active_allocations == 1);
+    }
+    assert(budget.snapshot().active_allocations == 0);
     return 0;
 }

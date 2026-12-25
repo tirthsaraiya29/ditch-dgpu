@@ -61,75 +61,18 @@ impl RuntimeConfig {
     }
 }
 
-pub fn default_providers(api_base: &str, model: &str, has_api_key: bool) -> Vec<ProviderEntry> {
-    vec![
-        ProviderEntry {
-            id: "local".into(),
-            name: "Local / Active Endpoint".into(),
-            api_base: api_base.to_owned(),
-            api_key_env: None,
-            has_api_key,
-            kind: "local".into(),
-            enabled: true,
-            default_model: Some(model.to_owned()),
-            context_limit: Some(128_000),
-        },
-        ProviderEntry {
-            id: "ditch-engine".into(),
-            name: "Ditch dGPU Engine (Local)".into(),
-            api_base: "http://127.0.0.1:8080/v1".into(),
-            api_key_env: None,
-            has_api_key: false,
-            kind: "local".into(),
-            enabled: true,
-            default_model: None,
-            context_limit: Some(32_768),
-        },
-        ProviderEntry {
-            id: "ollama".into(),
-            name: "Ollama (Local)".into(),
-            api_base: "http://127.0.0.1:11434/v1".into(),
-            api_key_env: None,
-            has_api_key: false,
-            kind: "local".into(),
-            enabled: true,
-            default_model: None,
-            context_limit: Some(32_768),
-        },
-        ProviderEntry {
-            id: "openai".into(),
-            name: "OpenAI".into(),
-            api_base: "https://api.openai.com/v1".into(),
-            api_key_env: Some("OPENAI_API_KEY".into()),
-            has_api_key: std::env::var("OPENAI_API_KEY").ok().map(|s| !s.is_empty()).unwrap_or(false),
-            kind: "remote".into(),
-            enabled: true,
-            default_model: Some("gpt-4o-mini".into()),
-            context_limit: Some(128_000),
-        },
-        ProviderEntry {
-            id: "anthropic".into(),
-            name: "Anthropic".into(),
-            api_base: "https://api.anthropic.com/v1".into(),
-            api_key_env: Some("ANTHROPIC_API_KEY".into()),
-            has_api_key: std::env::var("ANTHROPIC_API_KEY").ok().map(|s| !s.is_empty()).unwrap_or(false),
-            kind: "remote".into(),
-            enabled: false,
-            default_model: None,
-            context_limit: Some(200_000),
-        },
-        ProviderEntry {
-            id: "openrouter".into(),
-            name: "OpenRouter".into(),
-            api_base: "https://openrouter.ai/api/v1".into(),
-            api_key_env: Some("OPENROUTER_API_KEY".into()),
-            has_api_key: std::env::var("OPENROUTER_API_KEY").ok().map(|s| !s.is_empty()).unwrap_or(false),
-            kind: "remote".into(),
-            enabled: false,
-            default_model: None,
-            context_limit: Some(128_000),
-        },
-    ]
+pub fn default_providers(_api_base: &str, model: &str, _has_api_key: bool) -> Vec<ProviderEntry> {
+    vec![ProviderEntry {
+        id: "ditch-engine".into(),
+        name: "Ditch dGPU Built-in Engine".into(),
+        api_base: ditch_core::BUILTIN_ENGINE_URI.into(),
+        api_key_env: None,
+        has_api_key: false,
+        kind: "builtin".into(),
+        enabled: true,
+        default_model: Some(model.to_owned()),
+        context_limit: Some(32_768),
+    }]
 }
 
 pub struct ApprovalEntry {
@@ -213,20 +156,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_providers_includes_ditch_engine_loopback() {
-        let providers = default_providers("http://127.0.0.1:9999/v1", "test-model", false);
-        let engine = providers
-            .iter()
-            .find(|p| p.id == "ditch-engine")
-            .expect("ditch-engine provider should be registered by default");
-        assert_eq!(engine.api_base, "http://127.0.0.1:8080/v1");
-        assert_eq!(engine.kind, "local");
+    fn default_providers_only_exposes_builtin_ditch_engine() {
+        let providers = default_providers("https://blocked.example/v1", "ditch-local", false);
+        assert_eq!(providers.len(), 1);
+        let engine = &providers[0];
+        assert_eq!(engine.id, "ditch-engine");
+        assert_eq!(engine.kind, "builtin");
+        assert_eq!(engine.api_base, ditch_core::BUILTIN_ENGINE_URI);
         assert!(engine.enabled);
-        for existing in ["local", "ollama", "openai", "anthropic", "openrouter"] {
-            assert!(
-                providers.iter().any(|p| p.id == existing),
-                "missing existing provider: {existing}"
-            );
-        }
     }
 }

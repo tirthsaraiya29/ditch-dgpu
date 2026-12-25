@@ -95,10 +95,17 @@ async fn main() -> Result<()> {
             println!("Ditch dGPU runtime diagnostics");
             println!("Session store:      {}", store.root().display());
             println!("Daemon URL:         {}", args.server);
-            println!(
-                "Inference endpoint: {}",
-                std::env::var("DITCH_API_BASE").unwrap_or_else(|_| "http://127.0.0.1:8080/v1".into())
-            );
+            println!("Inference endpoint: {}", ditch_core::BUILTIN_ENGINE_URI);
+            match ditch_core::NativeEngine::probe_capabilities() {
+                Ok(caps) => {
+                    println!("Engine ABI:         {}", caps.abi_version);
+                    println!("Logical cores:      {}", caps.logical_cores);
+                    println!("Vulkan available:   {}", caps.has_vulkan);
+                    println!("AVX2 / NEON:        {} / {}", caps.has_avx2, caps.has_neon);
+                    println!("MLX / NPU:          {} / {}", caps.has_mlx, caps.has_npu);
+                }
+                Err(e) => println!("Engine probe error: {e}"),
+            }
             println!(
                 "Model:              {}",
                 std::env::var("DITCH_MODEL").unwrap_or_else(|_| "local-model".into())

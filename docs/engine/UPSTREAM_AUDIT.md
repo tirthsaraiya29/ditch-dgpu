@@ -3,7 +3,7 @@
 **Strategy:** Option A (external upstream reference audit; no vendored fork required in this repository).
 **Upstream URL:** `https://github.com/ggml-org/llama.cpp`
 **Upstream License:** MIT
-**Project License:** `AGPL-3.0-only`
+**Project License:** All Rights Reserved (Proprietary)
 
 ## Offline and Pinned-Revision Policy
 

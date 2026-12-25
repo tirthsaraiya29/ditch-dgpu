@@ -482,9 +482,9 @@ This repository is an early design and integration effort. Update this checklist
 
 ## License
 
-This project is licensed under the **GNU Affero General Public License, version 3 only (AGPL-3.0-only)**. The complete, unmodified license text is provided in [LICENSE](LICENSE).
+This project is **All Rights Reserved (Proprietary)**. The complete license terms are provided in [LICENSE](LICENSE).
 
-AGPL-3.0 includes source-disclosure obligations when distributing covered binaries and when users interact with a modified version over a network. Review the license terms before incorporating third-party code or deploying modified network-accessible instances.
+No license, right, or permission is granted to copy, modify, publish, distribute, sublicense, sell, or create derivative works without prior written permission of the copyright holder. Third-party components retain their respective licenses as documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ---
 

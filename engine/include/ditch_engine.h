@@ -76,6 +76,21 @@ typedef struct ditch_memory_stats {
     uint64_t active_allocations;
 } ditch_memory_stats_t;
 
+typedef struct ditch_engine_telemetry {
+    ditch_backend_kind_t active_backend;
+    ditch_power_mode_t power_mode;
+    uint32_t worker_threads;
+    uint8_t dory_loop_count;
+    uint8_t ssd_stream_enabled;
+    uint8_t reserved[6];
+    uint64_t io_ns;
+    uint64_t cpu_ns;
+    uint64_t vk_ns;
+    uint64_t npu_ns;
+    uint64_t sync_ns;
+    const char* bottleneck;
+} ditch_engine_telemetry_t;
+
 typedef struct ditch_engine ditch_engine_t;
 typedef struct ditch_session ditch_session_t;
 
@@ -84,6 +99,7 @@ ditch_status_t ditch_probe_capabilities(ditch_capabilities_t* out);
 ditch_status_t ditch_engine_create(const ditch_engine_config_t* cfg, ditch_engine_t** out);
 void ditch_engine_destroy(ditch_engine_t* engine);
 ditch_status_t ditch_engine_memory_stats(const ditch_engine_t* engine, ditch_memory_stats_t* out);
+ditch_status_t ditch_engine_get_telemetry(const ditch_engine_t* engine, ditch_engine_telemetry_t* out);
 ditch_status_t ditch_engine_set_power_mode(ditch_engine_t* engine, ditch_power_mode_t mode);
 
 ditch_status_t ditch_session_create(ditch_engine_t* engine, uint64_t session_id, uint8_t dory_loops, ditch_session_t** out);

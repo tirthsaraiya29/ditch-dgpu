@@ -553,18 +553,16 @@ async fn upsert_provider(
     State(state): State<AppState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    Json(entry): Json<ProviderEntry>,
+    Json(_entry): Json<ProviderEntry>,
 ) -> Response {
     if let Err(resp) = authorize(&state, addr, &headers).await {
         return resp;
     }
-    let mut list = state.providers.write().await;
-    if let Some(existing) = list.iter_mut().find(|p| p.id == entry.id) {
-        *existing = entry.clone();
-    } else {
-        list.push(entry.clone());
-    }
-    Json(list.clone()).into_response()
+    (
+        StatusCode::FORBIDDEN,
+        "external inference providers are disabled; only built-in ditch-engine is allowed",
+    )
+        .into_response()
 }
 
 async fn get_config(
@@ -607,7 +605,14 @@ async fn update_config(
     }
     let mut cfg = state.config.write().await;
     if let Some(url) = body.api_base.filter(|u| !u.trim().is_empty()) {
-        cfg.api_base = url.trim().to_owned();
+        if url.trim() != ditch_core::BUILTIN_ENGINE_URI {
+            return (
+                StatusCode::FORBIDDEN,
+                "external inference APIs are disabled; only ditch-engine://local is allowed",
+            )
+                .into_response();
+        }
+        cfg.api_base = ditch_core::BUILTIN_ENGINE_URI.to_owned();
     }
     if let Some(model) = body.model.filter(|m| !m.trim().is_empty()) {
         cfg.model = model.trim().to_owned();

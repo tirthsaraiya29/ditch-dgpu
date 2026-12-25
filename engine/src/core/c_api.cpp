@@ -1,5 +1,6 @@
 #include "ditch_engine.h"
 #include "runtime/runtime.hpp"
+#include "runtime/scheduler.hpp"
 #include <new>
 
 extern "C" {
@@ -69,6 +70,22 @@ void ditch_engine_destroy(ditch_engine_t* engine) {
 ditch_status_t ditch_engine_memory_stats(const ditch_engine_t* engine, ditch_memory_stats_t* out) {
     if (!engine || !out || !engine->budget) return DITCH_ERR_INVALID_ARG;
     *out = engine->budget->snapshot();
+    return DITCH_OK;
+}
+
+ditch_status_t ditch_engine_get_telemetry(const ditch_engine_t* engine, ditch_engine_telemetry_t* out) {
+    if (!engine || !out) return DITCH_ERR_INVALID_ARG;
+    *out = ditch_engine_telemetry_t{};
+    out->active_backend = engine->config.backend == DITCH_BACKEND_AUTO
+        ? (engine->vulkan_caps.available ? DITCH_BACKEND_VULKAN : DITCH_BACKEND_CPU)
+        : engine->config.backend;
+    out->power_mode = engine->config.power_mode;
+    out->worker_threads = engine->config.max_threads > 0
+        ? engine->config.max_threads
+        : ditch::backends::recommended_threads(engine->hw.logical_cores, engine->config.power_mode);
+    out->dory_loop_count = engine->config.dory_loop_count;
+    out->ssd_stream_enabled = engine->config.allow_ssd_stream;
+    out->bottleneck = "balanced";
     return DITCH_OK;
 }
 

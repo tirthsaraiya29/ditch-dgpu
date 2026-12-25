@@ -3,6 +3,7 @@ mod agent;
 mod approval;
 mod audit;
 mod inference;
+mod native_engine;
 mod plan;
 mod project;
 mod protocol;
@@ -18,7 +19,11 @@ mod workspace_config;
 pub use agent::{run_agent_turn, AgentHost};
 pub use approval::{ApprovalDecision, ApprovalRequest};
 pub use audit::AuditEvent;
-pub use inference::{CompletionSummary, InferenceClient, InferenceConfig, StreamEvent, StreamUsage};
+pub use inference::{
+    CompletionSummary, InferenceClient, InferenceConfig, StreamEvent, StreamUsage,
+    BUILTIN_ENGINE_URI,
+};
+pub use native_engine::{NativeCapabilities, NativeEngine, NativeMemoryStats, NativeTelemetry};
 pub use plan::{AgentPlan, PlanStep, StepRisk};
 pub use project::Project;
 pub use protocol::{

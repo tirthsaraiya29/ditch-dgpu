@@ -676,7 +676,7 @@ function renderInspector(): string {
       </div>
       <div class="ctx-grid">
         <div class="ctx-stat"><div class="ctx-stat-k">Session</div><div class="ctx-stat-v">${esc(c.session_id.slice(0, 8))}</div></div>
-        <div class="ctx-stat"><div class="ctx-stat-k">Provider</div><div class="ctx-stat-v">${esc(state.config?.api_base ? new URL(state.config.api_base).host : "local")}</div></div>
+        <div class="ctx-stat"><div class="ctx-stat-k">Engine</div><div class="ctx-stat-v">ditch-engine://local</div></div>
         <div class="ctx-stat"><div class="ctx-stat-k">Model</div><div class="ctx-stat-v">${esc(c.model)}</div></div>
         <div class="ctx-stat"><div class="ctx-stat-k">Context Limit</div><div class="ctx-stat-v">${fmtNum(c.context_limit)}</div></div>
         <div class="ctx-stat"><div class="ctx-stat-k">Messages</div><div class="ctx-stat-v">${c.message_count}</div></div>
@@ -815,14 +815,58 @@ function renderSettingsModal(): string {
       ${SHORTCUTS.map((s) => `<div class="setting-row"><span class="setting-label">${esc(s.label)}</span><code style="font-family:var(--font-mono);font-size:12px;color:var(--accent-soft);">${esc(s.keys)}</code></div>`).join("")}
     `;
   } else if (state.settingsTab === "servers") {
+    const backend = state.config?.engine_backend ?? "auto";
+    const powerMode = state.config?.power_mode ?? "balanced";
+    const doryLoops = Math.min(4, Math.max(1, state.config?.dory_loops ?? 2));
+    const memReserve = state.config?.memory_reserve_mb ?? 1024;
+    const ssdOffload = Boolean(state.config?.ssd_offload);
     content = `
-      <h2 style="margin:0 0 6px;">Servers & Companion Pairing</h2>
-      <div class="field"><label for="cfg-api-base">OpenAI-compatible API base</label><input id="cfg-api-base" value="${esc(state.config?.api_base ?? "")}" /></div>
-      <div class="field"><label for="cfg-model">Default model</label><input id="cfg-model" value="${esc(state.config?.model ?? state.model)}" /></div>
-      <div class="field"><label for="cfg-context-limit">Context limit (tokens)</label><input id="cfg-context-limit" type="number" value="${state.config?.context_limit ?? 128000}" /></div>
-      <div class="field"><label for="cfg-api-key">API key (optional, leave blank to keep)</label><input id="cfg-api-key" type="password" placeholder="${state.config?.has_api_key ? "Key configured" : "Not set"}" /></div>
+      <h2 style="margin:0 0 6px;">Built-in Engine &amp; Companion Pairing</h2>
+      <div class="field">
+        <label for="cfg-engine-endpoint">Inference endpoint (locked to built-in engine)</label>
+        <input id="cfg-engine-endpoint" value="ditch-engine://local" readonly aria-readonly="true" style="font-family:var(--font-mono);color:var(--text-muted);" />
+      </div>
+      <div class="field">
+        <label for="cfg-model">Default model</label>
+        <input id="cfg-model" value="${esc(state.config?.model ?? state.model)}" />
+      </div>
+      <div class="field">
+        <label for="cfg-context-limit">Context limit (tokens)</label>
+        <input id="cfg-context-limit" type="number" min="256" value="${state.config?.context_limit ?? 128000}" />
+      </div>
+      <div class="field">
+        <label for="cfg-engine-backend">Engine backend</label>
+        <select id="cfg-engine-backend">
+          ${(["auto", "cpu", "vulkan", "mlx", "npu"] as const)
+            .map((b) => `<option value="${b}" ${backend === b ? "selected" : ""}>${b}</option>`)
+            .join("")}
+        </select>
+      </div>
+      <div class="field">
+        <label for="cfg-power-mode">Power mode</label>
+        <select id="cfg-power-mode">
+          ${(["performance", "balanced", "battery", "quiet"] as const)
+            .map((m) => `<option value="${m}" ${powerMode === m ? "selected" : ""}>${m}</option>`)
+            .join("")}
+        </select>
+      </div>
+      <div class="field">
+        <label for="cfg-dory-loops">Dory loop count (1 to 4)</label>
+        <input id="cfg-dory-loops" type="number" min="1" max="4" step="1" value="${doryLoops}" />
+      </div>
+      <div class="field">
+        <label for="cfg-memory-reserve">Memory reserve (MB)</label>
+        <input id="cfg-memory-reserve" type="number" min="0" step="128" value="${memReserve}" />
+      </div>
+      <div class="setting-row">
+        <div>
+          <label class="setting-label" for="cfg-ssd-offload">SSD offload</label>
+          <div class="setting-desc">Stream weights that exceed available RAM from local storage</div>
+        </div>
+        <input id="cfg-ssd-offload" type="checkbox" ${ssdOffload ? "checked" : ""} />
+      </div>
       <div class="modal-actions" style="justify-content:flex-start;">
-        <button type="button" class="btn btn-primary" id="btn-save-settings">Save endpoint</button>
+        <button type="button" class="btn btn-primary" id="btn-save-settings">Save engine settings</button>
       </div>
       <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px;">
         <div class="setting-label" style="margin-bottom:6px;">Android companion pairing</div>
@@ -850,23 +894,25 @@ function renderSettingsModal(): string {
       </div>
     `;
   } else if (state.settingsTab === "providers") {
+    const backend = state.config?.engine_backend ?? "auto";
+    const powerMode = state.config?.power_mode ?? "balanced";
+    const doryLoops = Math.min(4, Math.max(1, state.config?.dory_loops ?? 2));
+    const memReserve = state.config?.memory_reserve_mb ?? 1024;
+    const ssdOffload = Boolean(state.config?.ssd_offload);
     content = `
-      <h2 style="margin:0 0 6px;">Providers</h2>
-      <div style="font-size:12px;color:var(--text-muted);">Connected local and remote OpenAI-compatible inference providers.</div>
-      ${state.providers
-        .map(
-          (pr) => `<div class="ctx-stat" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
-            <div style="min-width:0;">
-              <div style="font-weight:500;font-size:13px;">${esc(pr.name)} <span style="color:var(--text-muted);font-size:11px;">(${esc(pr.kind)})</span></div>
-              <div style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;">${esc(pr.api_base)}</div>
-            </div>
-            <div style="display:flex;align-items:center;gap:8px;">
-              <span class="status-dot ${pr.enabled && (pr.kind === "local" || pr.has_api_key) ? "online" : ""}"></span>
-              <button type="button" class="btn" data-use-provider="${esc(pr.id)}" style="min-height:26px;padding:2px 8px;font-size:11px;">Use</button>
-            </div>
-          </div>`,
-        )
-        .join("")}
+      <h2 style="margin:0 0 6px;">Built-in Engine</h2>
+      <div style="font-size:12px;color:var(--text-muted);">Inference is locked to the local built-in ditch-engine. External API providers are disabled.</div>
+      <div class="ctx-stat" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <div style="min-width:0;">
+          <div style="font-weight:500;font-size:13px;">ditch-engine <span style="color:var(--text-muted);font-size:11px;">(built-in local)</span></div>
+          <div style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;">ditch-engine://local</div>
+          <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Backend: ${esc(backend)} · Power: ${esc(powerMode)} · Loops: ${doryLoops} · Reserve: ${memReserve} MB · SSD offload: ${ssdOffload ? "on" : "off"}</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="status-dot online" aria-label="Built-in engine active"></span>
+          <button type="button" class="btn" data-set-tab="servers" style="min-height:26px;padding:2px 8px;font-size:11px;">Configure</button>
+        </div>
+      </div>
     `;
   } else {
     content = `
@@ -881,7 +927,7 @@ function renderSettingsModal(): string {
                     `<button type="button" class="palette-item" data-model="${esc(m.id)}"><span>${esc(m.id)}</span><span style="color:var(--text-muted);font-size:11px;">${esc(m.provider)}</span></button>`,
                 )
                 .join("")
-            : `<div style="font-size:12px;color:var(--text-muted);padding:8px 0;">No models returned by the active endpoint yet. Start a local server (e.g. llama.cpp / Ollama) or update Servers.</div>`
+            : `<div style="font-size:12px;color:var(--text-muted);padding:8px 0;">No models reported by ditch-engine yet. Check Built-in Engine settings in Servers.</div>`
         }
       </div>
     `;
@@ -1490,31 +1536,35 @@ function bindEvents() {
     });
   });
   document.getElementById("btn-save-settings")?.addEventListener("click", async () => {
-    const api_base = (document.getElementById("cfg-api-base") as HTMLInputElement).value.trim();
     const model = (document.getElementById("cfg-model") as HTMLInputElement).value.trim();
     const context_limit = Number((document.getElementById("cfg-context-limit") as HTMLInputElement).value) || 128000;
-    const api_key = (document.getElementById("cfg-api-key") as HTMLInputElement).value;
-    const body: Record<string, string | number> = { context_limit };
-    if (api_base) body.api_base = api_base;
+    const engine_backend = (document.getElementById("cfg-engine-backend") as HTMLSelectElement).value as
+      | "auto"
+      | "cpu"
+      | "vulkan"
+      | "mlx"
+      | "npu";
+    const power_mode = (document.getElementById("cfg-power-mode") as HTMLSelectElement).value as
+      | "performance"
+      | "balanced"
+      | "battery"
+      | "quiet";
+    const rawLoops = Number((document.getElementById("cfg-dory-loops") as HTMLInputElement).value) || 2;
+    const dory_loops = Math.min(4, Math.max(1, Math.round(rawLoops)));
+    const memory_reserve_mb = Math.max(0, Number((document.getElementById("cfg-memory-reserve") as HTMLInputElement).value) || 0);
+    const ssd_offload = (document.getElementById("cfg-ssd-offload") as HTMLInputElement).checked;
+    const body: Parameters<typeof api.updateConfig>[0] = {
+      context_limit,
+      engine_backend,
+      power_mode,
+      dory_loops,
+      memory_reserve_mb,
+      ssd_offload,
+    };
     if (model) { body.model = model; state.model = model; }
-    if (api_key) body.api_key = api_key;
     state.config = await api.updateConfig(body);
-    showToast("Endpoint settings saved");
+    showToast("Engine settings saved");
     render();
-  });
-  document.querySelectorAll<HTMLButtonElement>("[data-use-provider]").forEach((el) => {
-    el.addEventListener("click", async () => {
-      const pr = state.providers.find((x) => x.id === el.dataset.useProvider);
-      if (!pr) return;
-      state.config = await api.updateConfig({
-        api_base: pr.api_base,
-        ...(pr.default_model ? { model: pr.default_model } : {}),
-        ...(pr.context_limit ? { context_limit: pr.context_limit } : {}),
-      });
-      if (pr.default_model) state.model = pr.default_model;
-      showToast(`Switched active endpoint to ${pr.name}`);
-      render();
-    });
   });
 }
 

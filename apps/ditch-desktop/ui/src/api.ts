@@ -103,6 +103,11 @@ export interface RuntimeConfig {
   auto_approve_reads: boolean;
   auto_accept_permissions?: boolean;
   context_limit?: number;
+  engine_backend?: "auto" | "cpu" | "vulkan" | "mlx" | "npu";
+  power_mode?: "performance" | "balanced" | "battery" | "quiet";
+  dory_loops?: number;
+  memory_reserve_mb?: number;
+  ssd_offload?: boolean;
   theme: "dark" | "light" | "system";
 }
 
@@ -217,12 +222,15 @@ export const api = {
   config: () => json<RuntimeConfig>("/v1/config"),
   updateConfig: (
     body: Partial<{
-      api_base: string;
       model: string;
-      api_key: string;
       default_mode: AgentMode;
       auto_accept_permissions: boolean;
       context_limit: number;
+      engine_backend: "auto" | "cpu" | "vulkan" | "mlx" | "npu";
+      power_mode: "performance" | "balanced" | "battery" | "quiet";
+      dory_loops: number;
+      memory_reserve_mb: number;
+      ssd_offload: boolean;
       theme: string;
     }>,
   ) => json<RuntimeConfig>("/v1/config", { method: "PATCH", body: JSON.stringify(body) }),
