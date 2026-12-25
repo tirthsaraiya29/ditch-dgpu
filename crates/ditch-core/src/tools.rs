@@ -5,15 +5,11 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-const MAX_READ_BYTES: u64 = 1_048_576;
+const MAX_READ_BYTES: usize = 1_048_576;
 const MAX_DIRECTORY_ENTRIES: usize = 500;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Approval {
-    NotRequired,
-    Approved,
-    Denied,
-}
+pub enum Approval { NotRequired, Approved, Denied }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ToolAction {
@@ -23,15 +19,10 @@ pub enum ToolAction {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ToolOutput {
-    pub summary: String,
-    pub content: String,
-}
+pub struct ToolOutput { pub summary: String, pub content: String }
 
 #[derive(Clone, Debug)]
-pub struct ToolExecutor {
-    root: PathBuf,
-}
+pub struct ToolExecutor { root: PathBuf }
 
 impl ToolExecutor {
     pub fn new(project_root: impl AsRef<Path>) -> Result<Self> {
@@ -89,7 +80,7 @@ impl ToolExecutor {
         let path = self.resolve_existing(raw)?;
         anyhow::ensure!(path.is_file(), "requested path is not a regular file");
         let metadata = fs::metadata(&path)?;
-        anyhow::ensure!(metadata.len() <= MAX_READ_BYTES, "file exceeds the 1 MiB tool read limit");
+        anyhow::ensure!(metadata.len() <= MAX_READ_BYTES as u64, "file exceeds the 1 MiB tool read limit");
         let mut file = fs::File::open(&path)?;
         let mut content = String::new();
         file.read_to_string(&mut content).context("file is not valid UTF-8 text")?;
