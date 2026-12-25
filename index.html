@@ -447,30 +447,30 @@
       <div class="faq-grid">
         <div class="faq-intro"><h2>Before you<br><em>jump in.</em></h2><p>Clear answers about what exists today—and what is still being built.</p><a class="text-link" href="https://github.com/tirthsaraiya29/ditch-dgpu" target="_blank" rel="noopener noreferrer">Read the repository <span aria-hidden="true">↗</span></a></div>
         <div class="faq-list">
-          <details>
-            <summary>Can I download and use Ditch dGPU today?<span aria-hidden="true"></span></summary>
-            <p>Not yet. The repository currently contains the project architecture and design brief. There is no stable release, installer or validated runnable application to download.</p>
-          </details>
-          <details>
-            <summary>Does it support my integrated GPU?<span aria-hidden="true"></span></summary>
-            <p>No specific device is currently declared as supported. Vulkan-capable integrated graphics are a design target, but GPU acceleration depends on device and driver capabilities that still need to be implemented and tested.</p>
-          </details>
-          <details>
-            <summary>Why focus on thin laptops and not discrete GPUs?<span aria-hidden="true"></span></summary>
-            <p>The project is intentionally scoped around portable systems with integrated graphics or CPU-only execution. Discrete GPUs are outside the intended product scope; the goal is to engineer around the resources already inside the laptop.</p>
-          </details>
-          <details>
-            <summary>Is this only an inference engine?<span aria-hidden="true"></span></summary>
-            <p>No. The documented direction combines a custom inference engine with an agent harness that plans work, manages context, operates tools and verifies outcomes. Both foundations are part of the intended system.</p>
-          </details>
-          <details>
-            <summary>Will it work fully offline?<span aria-hidden="true"></span></summary>
-            <p>Local-first execution is a design goal, and the built-in inference engine is intended to be the primary local path. The complete offline workflow has not yet been implemented or validated.</p>
-          </details>
-          <details>
-            <summary>How can I follow development or contribute?</summary>
-            <p>Follow the source repository for implementation updates. The current repository does not yet publish a separate contribution guide or issue backlog. The project is licensed under AGPL-3.0-only.</p>
-          </details>
+          <div class="faq-item" data-open="false">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-a1"><span>Can I download and use Ditch dGPU today?</span><span class="faq-icon" aria-hidden="true"></span></button>
+            <div class="faq-content" id="faq-a1" role="region"><div class="faq-content-inner"><p>Not yet. The repository currently contains the project architecture and design brief. There is no stable release, installer or validated runnable application to download.</p></div></div>
+          </div>
+          <div class="faq-item" data-open="false">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-a2"><span>Does it support my integrated GPU?</span><span class="faq-icon" aria-hidden="true"></span></button>
+            <div class="faq-content" id="faq-a2" role="region"><div class="faq-content-inner"><p>No specific device is currently declared as supported. Vulkan-capable integrated graphics are a design target, but GPU acceleration depends on device and driver capabilities that still need to be implemented and tested.</p></div></div>
+          </div>
+          <div class="faq-item" data-open="false">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-a3"><span>Why focus on thin laptops and not discrete GPUs?</span><span class="faq-icon" aria-hidden="true"></span></button>
+            <div class="faq-content" id="faq-a3" role="region"><div class="faq-content-inner"><p>The project is intentionally scoped around portable systems with integrated graphics or CPU-only execution. Discrete GPUs are outside the intended product scope; the goal is to engineer around the resources already inside the laptop.</p></div></div>
+          </div>
+          <div class="faq-item" data-open="false">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-a4"><span>Is this only an inference engine?</span><span class="faq-icon" aria-hidden="true"></span></button>
+            <div class="faq-content" id="faq-a4" role="region"><div class="faq-content-inner"><p>No. The documented direction combines a custom inference engine with an agent harness that plans work, manages context, operates tools and verifies outcomes. Both foundations are part of the intended system.</p></div></div>
+          </div>
+          <div class="faq-item" data-open="false">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-a5"><span>Will it work fully offline?</span><span class="faq-icon" aria-hidden="true"></span></button>
+            <div class="faq-content" id="faq-a5" role="region"><div class="faq-content-inner"><p>Local-first execution is a design goal, and the built-in inference engine is intended to be the primary local path. The complete offline workflow has not yet been implemented or validated.</p></div></div>
+          </div>
+          <div class="faq-item" data-open="false">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-a6"><span>How can I follow development or contribute?</span><span class="faq-icon" aria-hidden="true"></span></button>
+            <div class="faq-content" id="faq-a6" role="region"><div class="faq-content-inner"><p>Follow the source repository for implementation updates. The current repository does not yet publish a separate contribution guide or issue backlog. The project is licensed under AGPL-3.0-only.</p></div></div>
+          </div>
         </div>
       </div>
     </section>

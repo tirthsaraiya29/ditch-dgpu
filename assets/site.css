@@ -16,8 +16,8 @@ body{margin:0;background:var(--canvas);color:var(--ink);font-family:var(--sans);
 ::selection{background:var(--signal);color:#fff}
 a{color:inherit;text-decoration:none;text-underline-offset:4px}
 button{font:inherit;color:inherit}
-button,a{-webkit-tap-highlight-color:transparent}
-button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--signal);outline-offset:4px}
+button,a,summary,[role="button"],.faq-trigger{-webkit-tap-highlight-color:transparent}
+button:focus-visible,a:focus-visible,summary:focus-visible,[role="button"]:focus-visible,.faq-trigger:focus-visible{outline:2px solid var(--signal);outline-offset:4px}
 img,svg{max-width:100%}
 p{margin:0;color:var(--ink-2);text-wrap:pretty}
 h1,h2,h3{margin:0;font-family:var(--sans);font-weight:620;line-height:1.04;letter-spacing:-.065em;text-wrap:balance}
@@ -307,12 +307,20 @@ em{font-style:normal;color:var(--muted)}
 .text-link{display:inline-flex;gap:10px;margin-top:25px;padding-bottom:5px;border-bottom:1px solid var(--line-2);font-size:13px;font-weight:600}
 .text-link:hover{border-color:var(--signal);color:var(--signal)}
 .faq-list{border-top:1px solid var(--line-2)}
-.faq-list details{border-bottom:1px solid var(--line);padding:0}
-.faq-list summary{position:relative;display:flex;align-items:center;justify-content:space-between;gap:20px;min-height:70px;list-style:none;cursor:pointer;font-size:15px;font-weight:570;letter-spacing:-.025em}
-.faq-list summary::-webkit-details-marker{display:none}
-.faq-list summary::after{content:"+";font:22px var(--sans);font-weight:300;color:var(--muted)}
-.faq-list details[open] summary::after{content:"−";color:var(--signal)}
-.faq-list details p{max-width:72ch;padding:0 40px 22px 0;font-size:13px;line-height:1.85}
+.faq-item{border-bottom:1px solid var(--line)}
+.faq-trigger{position:relative;width:100%;display:flex;align-items:center;justify-content:space-between;gap:20px;min-height:70px;padding:0;border:0;background:transparent;text-align:left;cursor:pointer;font-size:15px;font-weight:570;letter-spacing:-.025em;color:inherit;user-select:none;-webkit-user-select:none;transition:background-color 120ms ease}
+.faq-trigger:active{background-color:rgba(255,255,255,.03)}
+.faq-trigger:focus-visible{outline:1px solid var(--signal);outline-offset:2px}
+.faq-icon{position:relative;flex-shrink:0;width:14px;height:14px}
+.faq-icon::before,.faq-icon::after{content:"";position:absolute;left:50%;top:50%;background:var(--muted);transform:translate(-50%,-50%);transition:transform 220ms cubic-bezier(.22,1,.36,1),opacity 220ms ease,background-color 220ms ease}
+.faq-icon::before{width:14px;height:1.5px}
+.faq-icon::after{width:1.5px;height:14px}
+.faq-item[data-open="true"] .faq-icon::before,.faq-item[data-open="true"] .faq-icon::after{background:var(--signal)}
+.faq-item[data-open="true"] .faq-icon::after{transform:translate(-50%,-50%) rotate(90deg) scaleY(0);opacity:0}
+.faq-content{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows 280ms cubic-bezier(.22,1,.36,1),opacity 220ms ease}
+.faq-item[data-open="true"] .faq-content{grid-template-rows:1fr;opacity:1}
+.faq-content-inner{overflow:hidden}
+.faq-content-inner p{max-width:72ch;padding:0 40px 22px 0;font-size:13px;line-height:1.85}
 .closing-section{position:relative;overflow:hidden;background:var(--night);color:var(--night-text);padding:clamp(80px,10vw,140px) var(--gutter)}
 .closing-grid{position:absolute;inset:0 0 0 auto;width:min(52vw,760px);opacity:.18;background-image:radial-gradient(#aaa .8px,transparent .9px);background-size:15px 15px;mask-image:linear-gradient(130deg,transparent,#000)}
 .closing-inner{position:relative}
@@ -506,7 +514,7 @@ em{font-style:normal;color:var(--muted)}
  .roadmap-title{margin-top:48px}
  .faq-grid{grid-template-columns:1fr;gap:34px}
  .faq-intro h2{max-width:12ch}
- .faq-list summary{min-height:65px;font-size:14px}
+ .faq-trigger{min-height:65px;font-size:14px}
  .closing-section{padding:78px var(--gutter)}
  .closing-inner h2{font-size:clamp(3.2rem,11vw,5.4rem)}
  .footer-main{padding:42px var(--gutter);grid-template-columns:1fr;gap:15px}

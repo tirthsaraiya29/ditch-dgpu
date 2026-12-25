@@ -130,6 +130,17 @@
     navTargets.forEach(section => navObserver.observe(section));
   }
 
+  // FAQ accordion toggle keeps aria-expanded and data-open synchronized.
+  document.querySelectorAll(".faq-item").forEach(item => {
+    const trigger = item.querySelector(".faq-trigger");
+    if (!trigger) return;
+    trigger.addEventListener("click", () => {
+      const open = item.getAttribute("data-open") === "true";
+      item.setAttribute("data-open", String(!open));
+      trigger.setAttribute("aria-expanded", String(!open));
+    });
+  });
+
   // Reveal content only when motion is allowed; content remains visible without JS.
   const revealTargets = document.querySelectorAll(
     ".section-kicker,.intro-grid,.foundation,.workflow-step,.compute-row," +
