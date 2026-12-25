@@ -42,11 +42,11 @@ pub fn run(store:SessionStore)->Result<()>{
     let mut input=String::new();let mut plan_objective=String::new();let mut plan_step=String::new();let mut plan_action=String::new();let mut status="Ready · F1–F6 navigate · Ctrl+N new session · Ctrl+T task · Ctrl+S criterion · Ctrl+L plan · Enter send · Esc quit".to_owned();
     let mut pending=false;let mut response_rx:Option<Receiver<Result<String,String>>>=None;
     let mut selected_task:Option<uuid::Uuid>=None;let mut selected_approval:Option<uuid::Uuid>=None;
-    let mut message_scroll=0u16;
+    let mut message_scroll=session.messages.len().saturating_sub(15) as u16;
     loop{
         if let Some(result)=response_rx.as_ref().and_then(|rx|rx.try_recv().ok()){
             response_rx=None;pending=false;
-            match result{Ok(answer)=>{session.push(Message::new(MessageRole::Assistant,answer));store.save(&session)?;status="Response saved locally".into();},
+            match result{Ok(answer)=>{session.push(Message::new(MessageRole::Assistant,answer));store.save(&session)?;message_scroll=session.messages.len().saturating_sub(15) as u16;status="Response saved locally".into();},
                 Err(e)=>status=format!("Inference unavailable: {e}")}
         }
         let tasks=workspace.tasks()?.into_iter().filter(|t|t.session_id==session.id).collect::<Vec<_>>();
@@ -261,7 +261,7 @@ pub fn run(store:SessionStore)->Result<()>{
                 KeyCode::Down if view==View::Chat=>message_scroll=(message_scroll+1).min(session.messages.len().saturating_sub(1) as u16),
                 KeyCode::Enter if view==View::Chat&&!pending=>{
                     let prompt=input.trim().to_owned();if prompt.is_empty(){continue}
-                    input.clear();session.push(Message::new(MessageRole::User,prompt));store.save(&session)?;
+                    input.clear();session.push(Message::new(MessageRole::User,prompt));store.save(&session)?;message_scroll=session.messages.len().saturating_sub(15) as u16;
                     let client=client.clone();let history=session.messages.clone();let(tx,rx)=mpsc::channel();response_rx=Some(rx);pending=true;status="Waiting for inference…".into();
                     std::thread::spawn(move||{let result=tokio::runtime::Builder::new_current_thread().enable_all().build()
                         .map_err(|e|format!("Could not initialize request executor: {e}"))
