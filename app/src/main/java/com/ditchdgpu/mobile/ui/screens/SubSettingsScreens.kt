@@ -86,7 +86,7 @@ fun ConnectionsScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text("No Active Connections", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Pair on LAN with `ditch pair`, or over the internet with `ditch pair --remote` (persistent encrypted opentunnel.xyz link).", color = c.textSecondary, fontSize = 13.sp)
+                        Text("Pair on your local network by running ditch pair on your laptop, or over the internet with ditch pair --remote (persistent encrypted opentunnel.xyz link).", color = c.textSecondary, fontSize = 13.sp)
                     }
                 }
 
@@ -114,8 +114,8 @@ fun ConnectionsScreen(
                 )
                 state.errorMessage?.let { Text(it, color = c.error, fontSize = 12.sp) }
                 Button(
-                    onClick = { onPair(url, code, deviceName) },
-                    enabled = !state.isLoading && url.isNotBlank() && code.length >= 6,
+                    onClick = { onPair(url.trim().trimEnd('/'), code.trim(), deviceName.trim()) },
+                    enabled = !state.isLoading && url.isNotBlank() && code.trim().length >= 6,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
                     Text(if (state.isLoading) "Pairing..." else "Pair Host")

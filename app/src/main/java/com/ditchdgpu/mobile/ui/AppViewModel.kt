@@ -205,9 +205,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 listOf(
                     ConnectionEntry(
                         id = _state.value.serverId,
-                        label = "Paired Laptop Host",
+                        label = if (store.hostUrl.startsWith("https://")) "Remote Tunnel Host" else "Paired Laptop Host",
                         endpoint = store.hostUrl,
-                        kind = "Local / LAN",
+                        kind = if (store.hostUrl.startsWith("https://")) "Remote / opentunnel.xyz" else "Local / LAN",
                         online = _state.value.connectionState == ServerConnectionState.Online,
                     )
                 )
@@ -320,11 +320,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 store.deviceId = deviceId
                 store.token = token
             }.onSuccess {
+                val entry = ConnectionEntry(
+                    id = _state.value.serverId,
+                    label = if (store.hostUrl.startsWith("https://")) "Remote Tunnel Host" else "Paired Laptop Host",
+                    endpoint = store.hostUrl,
+                    kind = if (store.hostUrl.startsWith("https://")) "Remote / opentunnel.xyz" else "Local / LAN",
+                    online = true,
+                )
                 _state.update {
                     it.copy(
                         isPaired = true,
                         hostUrl = store.hostUrl,
                         connectionState = ServerConnectionState.Online,
+                        connections = listOf(entry),
                         isLoading = false,
                         statusNotice = "Paired with host",
                     )
@@ -346,6 +354,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 isPaired = false,
                 connectionState = ServerConnectionState.Offline,
+                connections = emptyList(),
                 hostUrl = store.hostUrl,
                 activeSession = null,
             )
