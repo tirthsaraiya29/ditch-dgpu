@@ -189,6 +189,8 @@ impl eframe::App for DitchDesktop {
                 let task = Task::new(self.session.id, title, "Created from the desktop workspace");
                 match self.workspace.save_task(&task) {
                     Ok(()) => {
+                        let _ = self.workspace.record_event(&AuditEvent::new(
+                            "local-user", "task.created", "task", Some(task.id), &task.title));
                         self.task_title.clear();
                         self.status = "Task saved to the local workspace".into();
                     }

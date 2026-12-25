@@ -134,6 +134,18 @@ impl WorkspaceStore {
     pub fn save_approval(&self, value: &ApprovalRequest) -> Result<()> {
         anyhow::ensure!(!value.tool_name.trim().is_empty(), "approval tool name must not be empty");
         anyhow::ensure!(!value.summary.trim().is_empty(), "approval summary must not be empty");
+        match value.decision {
+            crate::ApprovalDecision::Pending => {
+                anyhow::ensure!(value.decided_at_unix_ms.is_none() && value.decided_by.is_none(),
+                    "pending approval cannot contain decision metadata");
+            }
+            crate::ApprovalDecision::Approved | crate::ApprovalDecision::Denied
+            | crate::ApprovalDecision::Expired | crate::ApprovalDecision::Revoked => {
+                anyhow::ensure!(value.decided_at_unix_ms.is_some(), "resolved approval requires a decision timestamp");
+                anyhow::ensure!(value.decided_by.as_deref().is_some_and(|actor| !actor.trim().is_empty()),
+                    "resolved approval requires a decision actor");
+            }
+        }
         self.append(&WorkspaceRecord::Approval(value.clone()))
     }
     pub fn approval(&self, id: Uuid) -> Result<Option<ApprovalRequest>> {
@@ -260,6 +272,38 @@ fn journal() -> PathBuf {
         OpenOptions::new().append(true).open(&path).unwrap()
             .write_all(b"{invalid-json}\n").unwrap();
         assert!(WorkspaceStore::open(&path).is_err());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn projects_and_audit_events_survive_reopen_and_deletion() {
+        let path = journal();
+        let store = WorkspaceStore::open(&path).unwrap();
+        let project = Project::new("Temporary project", std::env::temp_dir().to_string_lossy());
+        store.save_project(&project).unwrap();
+        assert_eq!(store.projects().unwrap().len(), 1);
+        let event = AuditEvent::new("local-user", "project.registered", "project", Some(project.id), "registered temporary project");
+        store.record_event(&event).unwrap();
+        let reopened = WorkspaceStore::open(&path).unwrap();
+        assert_eq!(reopened.audit_events(10).unwrap(), vec![event]);
+        reopened.delete_project(project.id).unwrap();
+        assert!(reopened.projects().unwrap().is_empty());
+        drop(reopened);
+        drop(store);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn resolved_approval_requires_decision_metadata() {
+        let path = journal();
+        let store = WorkspaceStore::open(&path).unwrap();
+        let mut approval = ApprovalRequest::new(Uuid::new_v4(), "filesystem.write", "Create a file");
+        approval.decision = crate::ApprovalDecision::Approved;
+        assert!(store.save_approval(&approval).is_err());
+        approval.decided_at_unix_ms = Some(1);
+        approval.decided_by = Some("local-user".into());
+        assert!(store.save_approval(&approval).is_ok());
+        drop(store);
         fs::remove_file(path).unwrap();
     }
 
