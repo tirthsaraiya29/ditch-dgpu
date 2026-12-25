@@ -2,8 +2,9 @@ name: Semgrep
 
 on:
   push:
-    branches: [app]
+    branches: [app, main]
   pull_request:
+    branches: [app, main]
   schedule:
     - cron: "41 4 * * 1"
   workflow_dispatch:
@@ -21,7 +22,6 @@ jobs:
       GIT_CONFIG_COUNT: "1"
       GIT_CONFIG_KEY_0: init.defaultObjectFormat
       GIT_CONFIG_VALUE_0: sha256
-
     name: Semgrep security scan
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -29,17 +29,14 @@ jobs:
       contents: read
     steps:
       - name: Check out source
-        # actions/checkout v4.2.2
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.ref }}
           fetch-depth: 1
-
       - name: Set up Python
         run: |
           python3 --version
           python3 -m pip install --disable-pip-version-check --no-input "semgrep==1.190.0"
-
       - name: Run code security rulesets
         run: |
           semgrep scan \
@@ -55,7 +52,6 @@ jobs:
             --error \
             --metrics=off \
             .
-
       - name: Scan source and build configuration for secrets
         run: |
           semgrep scan \
@@ -69,6 +65,8 @@ jobs:
             --exclude "WEBSITE.md" \
             --include "*.kt" \
             --include "*.kts" \
+            --include "*.rs" \
+            --include "*.toml" \
             --include "*.xml" \
             --include "*.yml" \
             --include "*.yaml" \

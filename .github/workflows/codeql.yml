@@ -2,8 +2,9 @@ name: CodeQL
 
 on:
   push:
-    branches: [app]
+    branches: [app, main]
   pull_request:
+    branches: [app, main]
   schedule:
     - cron: "23 4 * * 1"
   workflow_dispatch:
@@ -21,8 +22,7 @@ jobs:
       GIT_CONFIG_COUNT: "1"
       GIT_CONFIG_KEY_0: init.defaultObjectFormat
       GIT_CONFIG_VALUE_0: sha256
-
-    name: Analyze Kotlin and GitHub Actions
+    name: Analyze Kotlin, Rust and GitHub Actions
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -31,36 +31,29 @@ jobs:
       security-events: write
     steps:
       - name: Check out source
-        # actions/checkout v4.2.2
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.ref }}
           fetch-depth: 1
-
       - name: Initialize CodeQL
-        # github/codeql-action v4 (verified tag v4 resolves to this commit)
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
         with:
-          languages: java-kotlin, actions
+          languages: java-kotlin, rust, actions
           queries: security-extended
-
       - name: Set up JDK 17
-        # actions/setup-java v4.7.1
         uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
         with:
           distribution: temurin
           java-version: "17"
-
       - name: Set up Gradle
-        # gradle/actions v4.4.2
         uses: gradle/actions/setup-gradle@017a9effdb900e5b5b2fddfb590a105619dca3c3
         with:
           gradle-version: "8.11.1"
-
       - name: Build Kotlin sources for extraction
         run: gradle --no-daemon :app:compileDebugKotlin
-
+      - name: Build Rust workspace for extraction
+        run: cargo check --workspace --all-targets
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
         with:
-          category: "/language:java-kotlin-actions"
+          category: "/language:java-kotlin-rust-actions"
