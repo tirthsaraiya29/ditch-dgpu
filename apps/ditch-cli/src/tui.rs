@@ -24,11 +24,11 @@ impl Drop for TerminalGuard {
     fn drop(&mut self){let _=disable_raw_mode();let _=execute!(io::stdout(),LeaveAlternateScreen);}
 }
 #[derive(Clone,Copy,PartialEq,Eq)]
-enum View{Chat,Tasks,Approvals,Activity}
+enum View{Chat,Tasks,Plans,Approvals,Verification,Activity}
 impl View{
-    fn title(self)->&'static str{match self{Self::Chat=>"CHAT",Self::Tasks=>"TASKS",Self::Approvals=>"APPROVALS",Self::Activity=>"ACTIVITY"}}
-    fn next(self)->Self{match self{Self::Chat=>Self::Tasks,Self::Tasks=>Self::Approvals,Self::Approvals=>Self::Activity,Self::Activity=>Self::Chat}}
-    fn previous(self)->Self{match self{Self::Chat=>Self::Activity,Self::Tasks=>Self::Chat,Self::Approvals=>Self::Tasks,Self::Activity=>Self::Approvals}}
+    fn title(self)->&'static str{match self{Self::Chat=>"CHAT",Self::Tasks=>"TASKS",Self::Plans=>"PLANS",Self::Approvals=>"APPROVALS",Self::Verification=>"VERIFY",Self::Activity=>"ACTIVITY"}}
+    fn next(self)->Self{match self{Self::Chat=>Self::Tasks,Self::Tasks=>Self::Plans,Self::Plans=>Self::Approvals,Self::Approvals=>Self::Verification,Self::Verification=>Self::Activity,Self::Activity=>Self::Chat}}
+    fn previous(self)->Self{match self{Self::Chat=>Self::Activity,Self::Tasks=>Self::Chat,Self::Plans=>Self::Tasks,Self::Approvals=>Self::Plans,Self::Verification=>Self::Approvals,Self::Activity=>Self::Verification}}
 }
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum InputMode{Chat,Task,Criterion}
@@ -65,7 +65,7 @@ pub fn run(store:SessionStore)->Result<()>{
         let approval_items=pending_approvals.iter().map(|a|ListItem::new(vec![
             Line::from(Span::styled(&a.tool_name,Style::default().add_modifier(Modifier::BOLD))),
             Line::from(a.summary.as_str())])).collect::<Vec<_>>();
-        let events=workspace.audit_events(100)?;
+        let events=workspace.audit_events(100)?;\n        let plans=workspace.plans()?;\n        let verifications=workspace.verifications()?;
         terminal.draw(|frame|{
             let area=frame.area();
             let rows=Layout::default().direction(Direction::Vertical)
@@ -84,10 +84,46 @@ pub fn run(store:SessionStore)->Result<()>{
                     frame.render_widget(List::new(messages).block(Block::default().title(" Conversation ").borders(Borders::ALL)),body[1]);
                 }
                 View::Tasks=>{
-                    frame.render_widget(List::new(task_items.clone()).block(Block::default().title(" Tasks · j/k select ").borders(Borders::ALL)),body[1]);
+                    let panes=Layout::default().direction(Direction::Horizontal)
+                        .constraints([Constraint::Percentage(42),Constraint::Percentage(58)]).split(body[1]);
+                    frame.render_widget(List::new(task_items.clone()).block(Block::default().title(" Tasks · j/k select ").borders(Borders::ALL)),panes[0]);
+                    let detail=tasks.iter().find(|task|Some(task.id)==selected_task).map(|task|{
+                        let mut lines=vec![Line::from(Span::styled(&task.title,Style::default().add_modifier(Modifier::BOLD))),
+                            Line::from(format!("Status: {:?}",task.status)),Line::from(task.description.as_str()),Line::from(""),
+                            Line::from("ACCEPTANCE CRITERIA")];
+                        if task.steps.is_empty(){lines.push(Line::from("No criteria yet · Ctrl+S adds one"));}
+                        for step in &task.steps{
+                            lines.push(Line::from(format!("{:?} · {}",step.status,step.title)));
+                            for evidence in &step.evidence{lines.push(Line::from(Span::styled(format!("  Evidence: {evidence}"),Style::default().fg(Color::DarkGray))));}
+                        }
+                        lines.push(Line::from(""));
+                        lines.push(Line::from("p plan · s start · v verify · r pass criterion · x complete · c cancel"));
+                        lines
+                    }).unwrap_or_else(||vec![Line::from("Select a task to inspect its details.")]);
+                    frame.render_widget(Paragraph::new(detail).wrap(Wrap{trim:false})
+                        .block(Block::default().title(" Task details ").borders(Borders::ALL)),panes[1]);
+                }
+                View::Plans=>{
+                    let items=plans.iter().filter(|p|tasks.iter().any(|task|task.id==p.task_id)).map(|p|{
+                        let mut lines=vec![Line::from(Span::styled(&p.objective,Style::default().add_modifier(Modifier::BOLD)))];
+                        for (i,step) in p.steps.iter().enumerate(){lines.push(Line::from(format!("{}. {} · {:?}",i+1,step.title,step.risk)));
+                            lines.push(Line::from(Span::styled(format!("   {} → {}",step.action,step.expected_outcome),Style::default().fg(Color::DarkGray))));}
+                        ListItem::new(lines)
+                    }).collect::<Vec<_>>();
+                    frame.render_widget(List::new(items).block(Block::default().title(" Saved plans · edit and create plans in desktop ").borders(Borders::ALL)),body[1]);
                 }
                 View::Approvals=>{
                     frame.render_widget(List::new(approval_items).block(Block::default().title(" Pending approvals · a approve · d deny ").borders(Borders::ALL)),body[1]);
+                }
+                View::Verification=>{
+                    let items=verifications.iter().filter(|r|tasks.iter().any(|task|task.id==r.task_id)).map(|r|{
+                        let mut lines=vec![Line::from(Span::styled(if r.is_successful(){"PASS"}else{"REVIEW"},
+                            Style::default().fg(if r.is_successful(){Color::Green}else{Color::Yellow})))];
+                        for check in &r.checks{lines.push(Line::from(format!("{:?} · {}",check.result,check.name)));
+                            for evidence in &check.evidence{lines.push(Line::from(Span::styled(evidence.description.as_str(),Style::default().fg(Color::DarkGray))));}}
+                        ListItem::new(lines)
+                    }).collect::<Vec<_>>();
+                    frame.render_widget(List::new(items).block(Block::default().title(" Verification reports · manual records only ").borders(Borders::ALL)),body[1]);
                 }
                 View::Activity=>{
                     let items=events.iter().map(|e|ListItem::new(vec![Line::from(Span::styled(&e.action,Style::default().fg(Color::Cyan))),
@@ -133,7 +169,7 @@ pub fn run(store:SessionStore)->Result<()>{
                 continue
             }
             match key.code{
-                KeyCode::F(1)=>view=View::Chat,KeyCode::F(2)=>view=View::Tasks,KeyCode::F(3)=>view=View::Approvals,KeyCode::F(4)=>view=View::Activity,
+                KeyCode::F(1)=>view=View::Chat,KeyCode::F(2)=>view=View::Tasks,KeyCode::F(3)=>view=View::Plans,KeyCode::F(4)=>view=View::Approvals,KeyCode::F(5)=>view=View::Verification,KeyCode::F(6)=>view=View::Activity,
                 KeyCode::Tab=>view=view.next(),KeyCode::BackTab=>view=view.previous(),
                 KeyCode::Char('q') if key.modifiers.contains(KeyModifiers::CONTROL)=>break,
                 KeyCode::Char('n') if key.modifiers.contains(KeyModifiers::CONTROL)&&!pending=>{
@@ -152,6 +188,30 @@ pub fn run(store:SessionStore)->Result<()>{
                 KeyCode::Char('k')|KeyCode::Up if view==View::Tasks||view==View::Approvals=>{
                     if view==View::Tasks&&!tasks.is_empty(){let i=tasks.iter().position(|t|Some(t.id)==selected_task).unwrap_or(0);selected_task=Some(tasks[if i==0{tasks.len()-1}else{i-1}].id);}
                     if view==View::Approvals&&!pending_approvals.is_empty(){let i=pending_approvals.iter().position(|a|Some(a.id)==selected_approval).unwrap_or(0);selected_approval=Some(pending_approvals[if i==0{pending_approvals.len()-1}else{i-1}].id);}
+                }
+                KeyCode::Char('p') if view==View::Tasks=>{
+                    if let Some(mut task)=tasks.iter().find(|t|Some(t.id)==selected_task).cloned(){
+                        if task.status==TaskStatus::Queued{match task.transition(TaskStatus::Planning).and_then(|_|workspace.save_task(&task)){
+                            Ok(())=>status="Task moved to planning".into(),Err(e)=>status=format!("Could not update task: {e:#}")}}
+                    }
+                }
+                KeyCode::Char('s') if view==View::Tasks=>{
+                    if let Some(mut task)=tasks.iter().find(|t|Some(t.id)==selected_task).cloned(){
+                        if task.status==TaskStatus::Planning{match task.transition(TaskStatus::Running).and_then(|_|workspace.save_task(&task)){
+                            Ok(())=>status="Task marked running".into(),Err(e)=>status=format!("Could not update task: {e:#}")}}
+                    }
+                }
+                KeyCode::Char('v') if view==View::Tasks=>{
+                    if let Some(mut task)=tasks.iter().find(|t|Some(t.id)==selected_task).cloned(){
+                        if task.status==TaskStatus::Running{match task.transition(TaskStatus::Verifying).and_then(|_|workspace.save_task(&task)){
+                            Ok(())=>status="Task moved to verification".into(),Err(e)=>status=format!("Could not update task: {e:#}")}}
+                    }
+                }
+                KeyCode::Char('x') if view==View::Tasks=>{
+                    if let Some(mut task)=tasks.iter().find(|t|Some(t.id)==selected_task).cloned(){
+                        if task.status==TaskStatus::Verifying{match task.transition(TaskStatus::Completed).and_then(|_|workspace.save_task(&task)){
+                            Ok(())=>status="Task completed".into(),Err(e)=>status=format!("Cannot complete task: {e:#}")}}
+                    }
                 }
                 KeyCode::Char('c') if view==View::Tasks=>{
                     if let Some(mut t)=tasks.iter().find(|t|Some(t.id)==selected_task).cloned(){if t.status==TaskStatus::Queued{match t.transition(TaskStatus::Cancelled).and_then(|_|workspace.save_task(&t)){Ok(())=>{let _=workspace.record_event(&AuditEvent::new("local-user","task.cancelled","task",Some(t.id),&t.title));status="Task cancelled".into();},Err(e)=>status=format!("Could not cancel task: {e:#}")}}else{status="Only queued tasks can be cancelled here".into();}}
