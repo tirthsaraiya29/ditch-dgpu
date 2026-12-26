@@ -52,13 +52,43 @@ int main() {
     // AlignedArena zero-malloc bump allocation and RAII release.
     {
         ditch::memory::MemoryBudget arena_budget(8192, 0);
-        ditch::memory::AlignedArena arena(4096, &arena_budget);
-        float* a = arena.alloc_array<float>(128);
-        assert(a != nullptr && (reinterpret_cast<uintptr_t>(a) % 64) == 0);
-        assert(arena.high_water_bytes() >= 512);
-        arena.reset();
-        assert(arena.used_bytes() == 0);
-        assert(arena_budget.snapshot().active_allocations == 1);
+        {
+            ditch::memory::AlignedArena empty(0, &arena_budget);
+            assert(empty.capacity_bytes() == 0);
+            assert(empty.alloc(64) == nullptr);
+            assert(arena_budget.snapshot().active_allocations == 0);
+        }
+        {
+            ditch::memory::AlignedArena too_big(16384, &arena_budget);
+            assert(too_big.capacity_bytes() == 0);
+            assert(too_big.alloc(64) == nullptr);
+            assert(arena_budget.snapshot().active_allocations == 0);
+            assert(arena_budget.snapshot().scratch_bytes == 0);
+        }
+        {
+            ditch::memory::AlignedArena overflow(std::numeric_limits<size_t>::max(), &arena_budget);
+            assert(overflow.capacity_bytes() == 0);
+            assert(overflow.alloc(64) == nullptr);
+            assert(arena_budget.snapshot().active_allocations == 0);
+        }
+        {
+            ditch::memory::AlignedArena arena(4096, &arena_budget);
+            assert(arena.capacity_bytes() == 4096);
+            assert(arena_budget.snapshot().scratch_bytes == 4096);
+            float* a = arena.alloc_array<float>(128);
+            assert(a != nullptr && (reinterpret_cast<uintptr_t>(a) % 64) == 0);
+            void* b = arena.alloc(17, 64);
+            assert(b != nullptr && (reinterpret_cast<uintptr_t>(b) % 64) == 0);
+            assert(arena.alloc(4096, 64) == nullptr);
+            assert(arena.high_water_bytes() >= 512);
+            size_t hw = arena.high_water_bytes();
+            arena.reset();
+            assert(arena.used_bytes() == 0);
+            assert(arena.high_water_bytes() == hw);
+            assert(arena_budget.snapshot().active_allocations == 1);
+        }
+        assert(arena_budget.snapshot().active_allocations == 0);
+        assert(arena_budget.snapshot().scratch_bytes == 0);
     }
     assert(budget.snapshot().active_allocations == 0);
     return 0;

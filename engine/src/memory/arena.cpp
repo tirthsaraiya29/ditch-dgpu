@@ -1,12 +1,20 @@
 #include "memory/arena.hpp"
 #include <algorithm>
 #include <cstdlib>
+#include <limits>
+#if defined(_WIN32)
+#include <malloc.h>
+#endif
 
 namespace ditch::memory {
 
 AlignedArena::AlignedArena(size_t capacity_bytes, MemoryBudget* budget)
     : capacity_(capacity_bytes) {
     if (capacity_ == 0) return;
+    if (capacity_ > std::numeric_limits<size_t>::max() - 63) {
+        capacity_ = 0;
+        return;
+    }
     size_t aligned_cap = ((capacity_ + 63) / 64) * 64;
     if (budget) {
         if (budget->try_acquire(AllocKind::Scratch, aligned_cap) != DITCH_OK) {
@@ -16,7 +24,7 @@ AlignedArena::AlignedArena(size_t capacity_bytes, MemoryBudget* budget)
         lease_ = BudgetLease(budget, AllocKind::Scratch, aligned_cap);
     }
     capacity_ = aligned_cap;
-#if defined(_MSC_VER)
+#if defined(_WIN32)
     data_ = static_cast<uint8_t*>(_aligned_malloc(capacity_, 64));
 #else
     void* p = nullptr;
@@ -32,7 +40,7 @@ AlignedArena::AlignedArena(size_t capacity_bytes, MemoryBudget* budget)
 
 AlignedArena::~AlignedArena() noexcept {
     if (data_) {
-#if defined(_MSC_VER)
+#if defined(_WIN32)
         _aligned_free(data_);
 #else
         std::free(data_);

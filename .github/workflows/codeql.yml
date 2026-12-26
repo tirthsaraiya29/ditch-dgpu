@@ -50,7 +50,7 @@ jobs:
         with:
           gradle-version: "9.9.4"
       - name: Build Kotlin sources for extraction
-        run: gradle --no-daemon :app:compileDebugKotlin
+        run: gradle --no-daemon --no-build-cache --rerun-tasks :app:compileDebugKotlin
       - name: Build Rust workspace for extraction
         run: cargo check --workspace --all-targets
       - name: Build C/C++ engine for extraction
