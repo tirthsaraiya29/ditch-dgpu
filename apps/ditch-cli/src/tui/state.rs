@@ -212,12 +212,6 @@ pub const PALETTE_COMMANDS: &[CommandItem] = &[
         hint: "",
     },
     CommandItem {
-        id: "settings",
-        section: "System",
-        label: "Open settings",
-        hint: "",
-    },
-    CommandItem {
         id: "status",
         section: "System",
         label: "View status",
@@ -303,12 +297,6 @@ pub const PALETTE_COMMANDS: &[CommandItem] = &[
         hint: "",
     },
     CommandItem {
-        id: "new",
-        section: "Session",
-        label: "Switch session",
-        hint: "ctrl+x l",
-    },
-    CommandItem {
         id: "new_session",
         section: "Session",
         label: "New session",
@@ -359,22 +347,10 @@ pub const PALETTE_COMMANDS: &[CommandItem] = &[
     },
     // Agent
     CommandItem {
-        id: "model",
-        section: "Agent",
-        label: "Switch model",
-        hint: "ctrl+x m",
-    },
-    CommandItem {
         id: "mode",
         section: "Agent",
         label: "Switch agent",
         hint: "ctrl+x a",
-    },
-    CommandItem {
-        id: "usage",
-        section: "Agent",
-        label: "View usage",
-        hint: "",
     },
     CommandItem {
         id: "mcp",
@@ -387,12 +363,6 @@ pub const PALETTE_COMMANDS: &[CommandItem] = &[
         section: "Agent",
         label: "Variant cycle",
         hint: "ctrl+t",
-    },
-    CommandItem {
-        id: "variant",
-        section: "Agent",
-        label: "Switch model variant",
-        hint: "",
     },
     // Integration
     CommandItem {
@@ -586,7 +556,7 @@ pub const SETTINGS_DEFS: &[SettingDef] = &[
         label: "Permissions",
         description: "How tool approval prompts are handled",
         options: &["auto accept", "prompt", "strict"],
-        default_idx: 0,
+        default_idx: 1,
     },
     // Tabs
     SettingDef {
@@ -682,8 +652,8 @@ pub const SETTINGS_DEFS: &[SettingDef] = &[
     SettingDef {
         key: SettingKey::ImagePreviews,
         section: "Input",
-        label: "Image previews",
-        description: "Show thumbnail previews for attached images",
+        label: "Image attachment count",
+        description: "Show count badge for attached images in the composer",
         options: &["off", "on"],
         default_idx: 0,
     },
@@ -912,6 +882,7 @@ pub struct AppState {
     pub active_tab_is_new: bool,
     pub input: String,
     pub cursor_pos: usize,
+    pub pasted_blocks: Vec<(String, String)>,
     pub attachments: Vec<String>,
     pub queued_prompts: Vec<String>,
     pub mode: AgentMode,
@@ -962,6 +933,7 @@ impl AppState {
             active_tab_is_new: true,
             input: String::new(),
             cursor_pos: 0,
+            pasted_blocks: Vec::new(),
             attachments: Vec::new(),
             queued_prompts: Vec::new(),
             mode: AgentMode::Build,
@@ -1148,6 +1120,25 @@ impl AppState {
         }
     }
 
+    pub fn insert_compact_paste(&mut self, text: String) -> String {
+        let idx = self.pasted_blocks.len() + 1;
+        let token = format!("[paste#{idx}: {} chars]", text.chars().count());
+        self.pasted_blocks.push((token.clone(), text));
+        for c in token.chars() {
+            self.insert_char(c);
+        }
+        token
+    }
+
+    pub fn expand_pastes(&mut self, mut text: String) -> String {
+        for (token, full) in self.pasted_blocks.drain(..) {
+            if text.contains(&token) {
+                text = text.replace(&token, &full);
+            }
+        }
+        text
+    }
+
     pub fn clear_input(&mut self) {
         self.input.clear();
         self.cursor_pos = 0;
@@ -1200,4 +1191,22 @@ fn detect_git_branch() -> String {
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PALETTE_COMMANDS;
+    use std::collections::HashSet;
+
+    #[test]
+    fn palette_command_ids_are_unique() {
+        let mut seen = HashSet::new();
+        for cmd in PALETTE_COMMANDS {
+            assert!(
+                seen.insert(cmd.id),
+                "duplicate PALETTE_COMMANDS id: {}",
+                cmd.id
+            );
+        }
+    }
 }

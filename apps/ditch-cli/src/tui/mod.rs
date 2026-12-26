@@ -23,12 +23,20 @@ use std::{
 };
 use tokio::sync::mpsc::unbounded_channel;
 
-pub async fn run(client: DaemonClient) -> Result<()> {
+const FALLBACK_DOCS_URL: &str = match option_env!("CARGO_PKG_REPOSITORY") {
+    Some(url) if !url.is_empty() => url,
+    _ => "https://github.com/ditch-dgpu",
+};
+
+pub async fn run(client: DaemonClient, daemon_error: Option<String>) -> Result<()> {
     // Optional startup status line before entering the alternate screen buffer
     print!("Starting background server...");
     let _ = io::stdout().flush();
 
     let mut state = AppState::new();
+    if let Some(err) = daemon_error {
+        state.status_msg = format!("Daemon startup failed: {err}");
+    }
     let persisted = settings_store::load();
     state.settings.apply_map(&persisted.values);
     state.last_seen_version = persisted.last_seen_version;
@@ -331,11 +339,8 @@ async fn event_loop(
                     if matches!(state.modal, Modal::None) {
                         let compact = state.settings.value(SettingKey::LargePastes) == "compact";
                         if compact && text.len() > 240 {
-                            let summary = format!("[pasted {} chars]", text.chars().count());
-                            for c in text.chars() {
-                                state.insert_char(c);
-                            }
-                            state.status_msg = format!("Inserted {summary}");
+                            let token = state.insert_compact_paste(text);
+                            state.status_msg = format!("Inserted {token}");
                         } else {
                             for c in text.chars() {
                                 state.insert_char(c);
@@ -615,16 +620,29 @@ async fn handle_key(client: &DaemonClient, state: &mut AppState, key: KeyEvent) 
     match state.modal.clone() {
         Modal::Approval(req) => match key.code {
             KeyCode::Char('y') | KeyCode::Char('Y') => {
-                let _ = client.decide_approval(req.id, true, &req.args_sha256).await;
-                state.status_msg = format!("Approved {}", req.tool_name);
-                state.modal = Modal::None;
+                match client.decide_approval(req.id, true, &req.args_sha256).await {
+                    Ok(()) => {
+                        state.status_msg = format!("Approved {}", req.tool_name);
+                        state.modal = Modal::None;
+                    }
+                    Err(e) => {
+                        state.status_msg = format!("Approval failed: {e}");
+                    }
+                }
             }
             KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
-                let _ = client
+                match client
                     .decide_approval(req.id, false, &req.args_sha256)
-                    .await;
-                state.status_msg = format!("Denied {}", req.tool_name);
-                state.modal = Modal::None;
+                    .await
+                {
+                    Ok(()) => {
+                        state.status_msg = format!("Denied {}", req.tool_name);
+                        state.modal = Modal::None;
+                    }
+                    Err(e) => {
+                        state.status_msg = format!("Denial failed: {e}");
+                    }
+                }
             }
             _ => {}
         },
@@ -783,17 +801,23 @@ async fn handle_key(client: &DaemonClient, state: &mut AppState, key: KeyEvent) 
                 if let Some((def_idx, def)) =
                     AppState::filtered_settings(&query).get(selected).copied()
                 {
+                    let prev_val = state.settings.value_by_def_idx(def_idx);
                     let val = state.settings.cycle(def_idx, forward);
-                    if matches!(def.key, SettingKey::Theme | SettingKey::ColorMode) {
-                        state.sync_theme_from_settings();
-                    }
                     if def.key == SettingKey::Permissions {
                         let auto_accept = val == "auto accept";
-                        let _ = client
+                        if let Err(e) = client
                             .update_config(
                                 serde_json::json!({ "auto_accept_permissions": auto_accept }),
                             )
-                            .await;
+                            .await
+                        {
+                            state.settings.set_value(def.key, prev_val);
+                            state.status_msg = format!("Failed to update permissions: {e}");
+                            return Ok(false);
+                        }
+                    }
+                    if matches!(def.key, SettingKey::Theme | SettingKey::ColorMode) {
+                        state.sync_theme_from_settings();
                     }
                     persist_tui_settings(state);
                     state.status_msg = format!("{} -> {val}", def.label);
@@ -888,16 +912,31 @@ async fn handle_key(client: &DaemonClient, state: &mut AppState, key: KeyEvent) 
                             }
                         }
                     } else {
-                        state.model = model.clone();
-                        let _ = client
+                        let prev_model = state.model.clone();
+                        match client
                             .update_config(serde_json::json!({ "model": model }))
-                            .await;
-                        if let Some(sid) = state.active_session_id() {
-                            let _ = client
-                                .update_session(sid, None, Some(model.clone()), None)
-                                .await;
+                            .await
+                        {
+                            Ok(_) => {
+                                state.model = model.clone();
+                                if let Some(sid) = state.active_session_id() {
+                                    if let Err(e) = client
+                                        .update_session(sid, None, Some(model.clone()), None)
+                                        .await
+                                    {
+                                        state.status_msg = format!(
+                                            "Model set to {model}, session update failed: {e}"
+                                        );
+                                        return Ok(false);
+                                    }
+                                }
+                                state.status_msg = format!("Model set to {model}");
+                            }
+                            Err(e) => {
+                                state.model = prev_model;
+                                state.status_msg = format!("Failed to update model: {e}");
+                            }
                         }
-                        state.status_msg = format!("Model set to {model}");
                     }
                 }
             }
@@ -1068,9 +1107,15 @@ async fn handle_key(client: &DaemonClient, state: &mut AppState, key: KeyEvent) 
                 KeyCode::Esc => {
                     if state.is_busy {
                         if let Some(sid) = state.active_session_id() {
-                            let _ = client.abort_session(sid).await;
-                            state.is_busy = false;
-                            state.status_msg = "Stopping…".into();
+                            match client.abort_session(sid).await {
+                                Ok(()) => {
+                                    state.is_busy = false;
+                                    state.status_msg = "Stopping…".into();
+                                }
+                                Err(e) => {
+                                    state.status_msg = format!("Abort failed: {e}");
+                                }
+                            }
                         }
                     }
                 }
@@ -1097,11 +1142,12 @@ async fn handle_key(client: &DaemonClient, state: &mut AppState, key: KeyEvent) 
                 }
                 KeyCode::Char(c) => state.insert_char(c),
                 KeyCode::Enter => {
-                    let text = state.input.trim().to_owned();
-                    if text.is_empty() {
+                    let raw_text = state.input.trim().to_owned();
+                    if raw_text.is_empty() {
                         return Ok(false);
                     }
                     state.clear_input();
+                    let text = state.expand_pastes(raw_text);
                     if let Some(cmd) = text.strip_prefix('/') {
                         return run_action(client, state, cmd.trim()).await;
                     }
@@ -1544,7 +1590,7 @@ async fn run_action(client: &DaemonClient, state: &mut AppState, id: &str) -> Re
             let target = if doc_path.is_file() {
                 doc_path.display().to_string()
             } else {
-                "https://github.com/ditch-dgpu".into()
+                FALLBACK_DOCS_URL.into()
             };
             let opener = if cfg!(target_os = "macos") {
                 "open"

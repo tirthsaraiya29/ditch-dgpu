@@ -11,6 +11,8 @@ import {
   fmtNs,
   fmtNum,
   fmtTime,
+  MAX_CONTEXT_LIMIT,
+  MIN_CONTEXT_LIMIT,
   persistTabs,
   projectBaseName,
   residencyClass,
@@ -619,7 +621,12 @@ function renderInspector(): string {
         <div class="ctx-stat"><div class="ctx-stat-k">Output Tokens</div><div class="ctx-stat-v">${fmtNum(c.output_tokens)}</div></div>
         <div class="ctx-stat"><div class="ctx-stat-k">Reasoning</div><div class="ctx-stat-v">${fmtNum(c.reasoning_tokens)}</div></div>
         <div class="ctx-stat"><div class="ctx-stat-k">Cache (R/W)</div><div class="ctx-stat-v">${fmtNum(c.cache_read_tokens)}/${fmtNum(c.cache_write_tokens)}</div></div>
-        <div class="ctx-stat"><div class="ctx-stat-k">Runtime</div><div class="ctx-stat-v">Local (CPU)</div></div>
+        <div class="ctx-stat"><div class="ctx-stat-k">Runtime</div><div class="ctx-stat-v">${esc(
+          state.telemetry?.engine?.telemetry?.active_backend ||
+            state.telemetry?.engine?.backend ||
+            state.config?.engine_backend ||
+            "auto",
+        )}</div></div>
         <div class="ctx-stat"><div class="ctx-stat-k">Compactions</div><div class="ctx-stat-v">${c.compacted_count}</div></div>
         <div class="ctx-stat"><div class="ctx-stat-k">Created</div><div class="ctx-stat-v">${fmtTime(c.created_at_unix_ms)}</div></div>
         <div class="ctx-stat"><div class="ctx-stat-k">Last Activity</div><div class="ctx-stat-v">${fmtTime(c.updated_at_unix_ms)}</div></div>
@@ -1136,13 +1143,21 @@ function bindEvents() {
   const approval = state.approvals[0];
   if (approval) {
     document.getElementById("btn-allow-approval")?.addEventListener("click", async () => {
-      await api.decideApproval(approval.id, true, approval.args_sha256);
-      state.approvals = state.approvals.filter((a) => a.id !== approval.id);
+      try {
+        await api.decideApproval(approval.id, true, approval.args_sha256);
+        state.approvals = state.approvals.filter((a) => a.id !== approval.id);
+      } catch (err) {
+        showToast(`Approval failed: ${err}`);
+      }
       render();
     });
     document.getElementById("btn-deny-approval")?.addEventListener("click", async () => {
-      await api.decideApproval(approval.id, false, approval.args_sha256);
-      state.approvals = state.approvals.filter((a) => a.id !== approval.id);
+      try {
+        await api.decideApproval(approval.id, false, approval.args_sha256);
+        state.approvals = state.approvals.filter((a) => a.id !== approval.id);
+      } catch (err) {
+        showToast(`Denial failed: ${err}`);
+      }
       render();
     });
   }
@@ -1191,7 +1206,6 @@ function bindEvents() {
 
   document.querySelectorAll<HTMLButtonElement>("[data-model]").forEach((el) => {
     el.addEventListener("click", () => void selectModel(el.dataset.model!));
-    el.addEventListener("mouseenter", () => { state.hoveredModel = el.dataset.hoverModel ?? el.dataset.model!; });
   });
   document.getElementById("models-dir-input")?.addEventListener("input", (e) => {
     state.modelsDirInput = (e.target as HTMLInputElement).value;
@@ -1215,9 +1229,6 @@ function bindEvents() {
     const path = (e.currentTarget as HTMLButtonElement).dataset.path;
     if (path) void activateModelFile(path);
   });
-  document.getElementById("btn-save-model")?.addEventListener("click", async () => {
-    if (state.modalQuery.trim()) await selectModel(state.modalQuery.trim());
-  });
   document.getElementById("btn-manage-models")?.addEventListener("click", () => void openSettings("servers"));
   document.querySelectorAll<HTMLButtonElement>("[data-file]").forEach((el) => {
     el.addEventListener("click", () => {
@@ -1230,12 +1241,17 @@ function bindEvents() {
 
   document.querySelectorAll<HTMLButtonElement>("[data-select-proj]").forEach((el) => {
     el.addEventListener("click", async () => {
-      const res = await api.selectProject(el.dataset.selectProj!);
-      state.projectRoot = res.project_root;
-      state.git = res.git;
-      state.modal = "none";
-      await refreshWorkspaceData();
-      showToast(`Switched project to ${projectBaseName(res.project_root)}`);
+      try {
+        const res = await api.selectProject(el.dataset.selectProj!);
+        state.projectRoot = res.project_root;
+        state.git = res.git;
+        state.modal = "none";
+        await refreshWorkspaceData();
+        showToast(`Switched project to ${projectBaseName(res.project_root)}`);
+      } catch (err) {
+        showToast(`Failed to switch project: ${err}`);
+      }
+      render();
     });
   });
   document.getElementById("new-proj-path")?.addEventListener("input", (e) => {
@@ -1265,10 +1281,17 @@ function bindEvents() {
   document.querySelectorAll<HTMLButtonElement>("[data-switch]").forEach((el) => {
     el.addEventListener("click", async () => {
       const key = el.dataset.switch as keyof DesktopPrefs;
-      (state.prefs as unknown as Record<string, unknown>)[key] = !state.prefs[key];
+      const prev = state.prefs[key];
+      (state.prefs as unknown as Record<string, unknown>)[key] = !prev;
       savePrefs(state.prefs);
       if (key === "autoAccept") {
-        await api.updateConfig({ auto_accept_permissions: state.prefs.autoAccept }).catch(() => null);
+        try {
+          await api.updateConfig({ auto_accept_permissions: state.prefs.autoAccept });
+        } catch (err) {
+          state.prefs.autoAccept = Boolean(prev);
+          savePrefs(state.prefs);
+          showToast(`Failed to update auto-accept setting: ${err}`);
+        }
       }
       render();
     });
@@ -1286,13 +1309,21 @@ function bindEvents() {
   document.getElementById("btn-zoom-out")?.addEventListener("click", () => { state.zoom = Math.max(0.8, +(state.zoom - 0.1).toFixed(1)); render(); });
   document.getElementById("btn-zoom-reset")?.addEventListener("click", () => { state.zoom = 1; render(); });
   document.getElementById("btn-pair-start")?.addEventListener("click", async () => {
-    state.pairInfo = await api.pairStart();
+    try {
+      state.pairInfo = await api.pairStart();
+    } catch (err) {
+      showToast(`Failed to start pairing: ${err}`);
+    }
     render();
   });
   document.querySelectorAll<HTMLButtonElement>("[data-revoke]").forEach((el) => {
     el.addEventListener("click", async () => {
-      await api.revokeDevice(el.dataset.revoke!);
-      state.devices = await api.devices();
+      try {
+        await api.revokeDevice(el.dataset.revoke!);
+        state.devices = await api.devices();
+      } catch (err) {
+        showToast(`Failed to revoke device: ${err}`);
+      }
       render();
     });
   });
@@ -1323,8 +1354,8 @@ function bindEvents() {
     state.settingsError = "";
     const model = (document.getElementById("cfg-model") as HTMLInputElement).value.trim();
     const rawCtx = Number((document.getElementById("cfg-context-limit") as HTMLInputElement).value);
-    if (!Number.isFinite(rawCtx) || rawCtx < 256) {
-      state.settingsError = "Context limit must be at least 256 tokens.";
+    if (!Number.isFinite(rawCtx) || rawCtx < MIN_CONTEXT_LIMIT || rawCtx > MAX_CONTEXT_LIMIT) {
+      state.settingsError = `Context limit must be between ${MIN_CONTEXT_LIMIT} and ${MAX_CONTEXT_LIMIT} tokens.`;
       render();
       return;
     }
@@ -1366,9 +1397,10 @@ function bindEvents() {
       ssd_offload,
       models_dir: modelsDirRaw || null,
     };
-    if (model) { body.model = model; state.model = model; }
+    if (model) body.model = model;
     try {
       state.config = await api.updateConfig(body);
+      if (model) state.model = state.config.model || model;
       state.modelsDir = state.config.models_dir ?? (modelsDirRaw || null);
       showToast("Engine settings saved");
     } catch (err) {
@@ -1570,10 +1602,14 @@ async function toggleMode() {
 }
 
 async function selectModel(model: string) {
-  state.model = model;
-  await api.updateConfig({ model });
-  if (state.active) await api.updateSession(state.active.id, { model });
-  state.modal = "none";
+  try {
+    await api.updateConfig({ model });
+    if (state.active) await api.updateSession(state.active.id, { model });
+    state.model = model;
+    state.modal = "none";
+  } catch (err) {
+    showToast(`Failed to select model: ${err}`);
+  }
   render();
 }
 
@@ -1618,9 +1654,13 @@ async function runSlash(cmd: string) {
     return;
   }
   if (cmd === "/init") {
-    const res = await api.projectInit();
-    state.workspace = await api.workspaceStatus().catch(() => null);
-    showToast(`Updated ${res.path.split("/").pop() || "AGENTS.md"}`);
+    try {
+      const res = await api.projectInit();
+      state.workspace = await api.workspaceStatus().catch(() => null);
+      showToast(`Updated ${res.path.split("/").pop() || "AGENTS.md"}`);
+    } catch (err) {
+      showToast(`Failed to run /init: ${err}`);
+    }
     return;
   }
   if (cmd === "/compact") {
@@ -1628,10 +1668,14 @@ async function runSlash(cmd: string) {
       showToast("Open a session before running /compact");
       return;
     }
-    const res = await api.compactSession(state.active.id);
-    state.active = res.session;
-    state.contextTel = res.telemetry;
-    showToast(`Compacted ${res.compacted_messages} earlier message(s)`);
+    try {
+      const res = await api.compactSession(state.active.id);
+      state.active = res.session;
+      state.contextTel = res.telemetry;
+      showToast(`Compacted ${res.compacted_messages} earlier message(s)`);
+    } catch (err) {
+      showToast(`Failed to compact session: ${err}`);
+    }
     render();
     return;
   }
@@ -1664,8 +1708,24 @@ async function sendPrompt() {
   }
 }
 
+let activeEventSource: EventSource | null = null;
+let sseReconnectTimer: number | null = null;
+let sseBackoffMs = 1000;
+
 function connectEvents() {
+  if (sseReconnectTimer !== null) {
+    clearTimeout(sseReconnectTimer);
+    sseReconnectTimer = null;
+  }
+  if (activeEventSource) {
+    activeEventSource.close();
+    activeEventSource = null;
+  }
   const es = new EventSource("/v1/events");
+  activeEventSource = es;
+  es.onopen = () => {
+    sseBackoffMs = 1000;
+  };
   es.onmessage = async (ev) => {
     try {
       const msg = JSON.parse(ev.data);
@@ -1732,7 +1792,15 @@ function connectEvents() {
     } catch { /* ignore keepalive */ }
   };
   es.onerror = () => {
-    setTimeout(() => { es.close(); connectEvents(); }, 2000);
+    es.close();
+    if (activeEventSource === es) activeEventSource = null;
+    if (sseReconnectTimer !== null) clearTimeout(sseReconnectTimer);
+    const delay = sseBackoffMs;
+    sseBackoffMs = Math.min(30_000, sseBackoffMs * 2);
+    sseReconnectTimer = window.setTimeout(() => {
+      sseReconnectTimer = null;
+      connectEvents();
+    }, delay);
   };
 }
 

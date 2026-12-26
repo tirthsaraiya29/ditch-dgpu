@@ -50,6 +50,10 @@ export interface TermTab {
   busy: boolean;
 }
 
+export const MIN_CONTEXT_LIMIT = 1024;
+export const MAX_CONTEXT_LIMIT = 128000;
+export const DEFAULT_CONTEXT_LIMIT = 32768;
+
 export const DEFAULT_PREFS: DesktopPrefs = {
   newLayout: true,
   language: "English",

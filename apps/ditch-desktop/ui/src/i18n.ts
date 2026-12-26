@@ -1,3 +1,4 @@
+// Partial localization: covers navigation and core chrome labels; remaining strings fall back to English.
 export const LANGUAGE_OPTIONS = [
   "English",
   "Hindi",

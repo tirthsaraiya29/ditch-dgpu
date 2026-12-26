@@ -42,12 +42,16 @@ async fn main() -> Result<()> {
 
     match args.command.unwrap_or(Command::Tui) {
         Command::Tui => {
-            let mut spawned = ensure_daemon(&args.server, args.models_dir.as_deref())
-                .await
-                .ok()
-                .flatten();
+            let (mut spawned, daemon_err) =
+                match ensure_daemon(&args.server, args.models_dir.as_deref()).await {
+                    Ok(child) => (child, None),
+                    Err(err) => {
+                        eprintln!("Error starting daemon: {err}");
+                        (None, Some(err.to_string()))
+                    }
+                };
             let client = DaemonClient::new(&args.server)?;
-            let res = tui::run(client).await;
+            let res = tui::run(client, daemon_err).await;
             if let Some(mut child) = spawned.take() {
                 let _ = child.kill();
                 let _ = child.wait();

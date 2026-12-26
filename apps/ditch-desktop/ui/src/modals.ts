@@ -2,9 +2,12 @@ import type { KvQuant, PendingApproval } from "./api";
 import { LANGUAGE_OPTIONS, tr } from "./i18n";
 import { renderDiffWithLines } from "./markdown";
 import {
+  DEFAULT_CONTEXT_LIMIT,
   esc,
   fmtBytes,
   fmtNum,
+  MAX_CONTEXT_LIMIT,
+  MIN_CONTEXT_LIMIT,
   residencyClass,
   residencyLabel,
   SHORTCUTS,
@@ -38,7 +41,7 @@ export function renderSettingsModal(): string {
     heading = tr(p.language, "general");
     content = `
       <div class="setting-row"><div><div class="setting-label">New layout</div><div class="setting-desc">Multi-tabbed session header and centered home canvas</div></div>${sw("newLayout", p.newLayout, "New layout")}</div>
-      <div class="setting-row"><div><label class="setting-label" for="pref-language">${esc(tr(p.language, "language"))}</label><div class="setting-desc">Interface display language</div></div>
+      <div class="setting-row"><div><label class="setting-label" for="pref-language">${esc(tr(p.language, "language"))}</label><div class="setting-desc">Interface display language (partial)</div></div>
         <select class="pill-select" id="pref-language">${LANGUAGE_OPTIONS.map((lang) => `<option value="${esc(lang)}" ${p.language === lang ? "selected" : ""}>${esc(lang)}</option>`).join("")}</select>
       </div>
       <div class="setting-row"><div><div class="setting-label">Auto-accept permissions</div><div class="setting-desc">Automatically approve file writes and shell commands without prompting</div></div>${sw("autoAccept", p.autoAccept, "Auto-accept permissions")}</div>
@@ -106,8 +109,8 @@ export function renderSettingsModal(): string {
         <input id="cfg-model" value="${esc(state.config?.model ?? state.model)}" />
       </div>
       <div class="field">
-        <label for="cfg-context-limit">Context limit (tokens, min 1024)</label>
-        <input id="cfg-context-limit" type="number" min="1024" value="${state.config?.context_limit ?? 128000}" />
+        <label for="cfg-context-limit">Context limit (tokens, ${MIN_CONTEXT_LIMIT}–${MAX_CONTEXT_LIMIT})</label>
+        <input id="cfg-context-limit" type="number" min="${MIN_CONTEXT_LIMIT}" max="${MAX_CONTEXT_LIMIT}" value="${state.config?.context_limit ?? DEFAULT_CONTEXT_LIMIT}" />
       </div>
       <div class="field">
         <label for="cfg-engine-backend">Engine backend</label>

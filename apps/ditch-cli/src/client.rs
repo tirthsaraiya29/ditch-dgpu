@@ -15,6 +15,7 @@ pub struct DaemonClient {
     http: Client,
     pub base_url: String,
     is_loopback: bool,
+    bearer_token: Option<String>,
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -150,13 +151,29 @@ fn is_loopback_host(host: &str) -> bool {
 
 impl DaemonClient {
     pub fn new(base_url: impl Into<String>) -> Result<Self> {
+        let token = std::env::var("DITCH_TOKEN")
+            .or_else(|_| std::env::var("DITCH_AUTH_TOKEN"))
+            .ok()
+            .filter(|s| !s.trim().is_empty());
+        Self::with_token(base_url, token)
+    }
+
+    pub fn with_token(base_url: impl Into<String>, bearer_token: Option<String>) -> Result<Self> {
         let raw = base_url.into();
         let (base_url, is_loopback) = validate_base_url(&raw)?;
+        let bearer_token = bearer_token
+            .map(|t| t.trim().to_owned())
+            .filter(|t| !t.is_empty());
         let mut default_headers = reqwest::header::HeaderMap::new();
         default_headers.insert(
             reqwest::header::HeaderName::from_static("x-ditch-client"),
             reqwest::header::HeaderValue::from_static("ditch-cli"),
         );
+        if let Some(ref token) = bearer_token {
+            let val = reqwest::header::HeaderValue::from_str(&format!("Bearer {token}"))
+                .context("invalid bearer token header value")?;
+            default_headers.insert(reqwest::header::AUTHORIZATION, val);
+        }
         let http = Client::builder()
             .connect_timeout(Duration::from_secs(3))
             .timeout(Duration::from_secs(30))
@@ -167,6 +184,7 @@ impl DaemonClient {
             http,
             base_url,
             is_loopback,
+            bearer_token,
         })
     }
 
@@ -516,8 +534,19 @@ impl DaemonClient {
 
     pub fn spawn_events(&self, tx: UnboundedSender<ServerEvent>) {
         let url = format!("{}/v1/events", self.base_url);
+        let mut default_headers = reqwest::header::HeaderMap::new();
+        default_headers.insert(
+            reqwest::header::HeaderName::from_static("x-ditch-client"),
+            reqwest::header::HeaderValue::from_static("ditch-cli"),
+        );
+        if let Some(ref token) = self.bearer_token {
+            if let Ok(val) = reqwest::header::HeaderValue::from_str(&format!("Bearer {token}")) {
+                default_headers.insert(reqwest::header::AUTHORIZATION, val);
+            }
+        }
         let client = Client::builder()
             .connect_timeout(Duration::from_secs(3))
+            .default_headers(default_headers)
             .https_only(!self.is_loopback)
             .build()
             .unwrap_or_default();
@@ -526,12 +555,18 @@ impl DaemonClient {
                 match client.get(&url).send().await {
                     Ok(resp) if resp.status().is_success() => {
                         let mut stream = resp.bytes_stream();
-                        let mut buf = String::new();
+                        let mut buf: Vec<u8> = Vec::new();
                         while let Some(Ok(bytes)) = stream.next().await {
-                            buf.push_str(&String::from_utf8_lossy(&bytes));
-                            while let Some(pos) = buf.find('\n') {
-                                let line = buf[..pos].trim_end_matches('\r').to_owned();
-                                buf.drain(..=pos);
+                            buf.extend_from_slice(&bytes);
+                            while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+                                let raw_line: Vec<u8> = buf.drain(..=pos).collect();
+                                let trimmed = raw_line
+                                    .strip_suffix(b"\n")
+                                    .unwrap_or(&raw_line);
+                                let trimmed = trimmed
+                                    .strip_suffix(b"\r")
+                                    .unwrap_or(trimmed);
+                                let line = String::from_utf8_lossy(trimmed);
                                 if let Some(data) = line.strip_prefix("data:") {
                                     if let Ok(ev) = serde_json::from_str::<ServerEvent>(data.trim())
                                     {
@@ -581,19 +616,60 @@ pub async fn ensure_daemon(
     if let Some(dir) = models_dir {
         cmd.arg("--models-dir").arg(dir);
     }
-    let child = cmd
+    let mut child = cmd
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
         .spawn()
         .with_context(|| format!("starting daemon {}", bin.display()))?;
+
+    let stderr_lines = std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+    if let Some(stderr) = child.stderr.take() {
+        let buf = std::sync::Arc::clone(&stderr_lines);
+        std::thread::spawn(move || {
+            use std::io::{BufRead, BufReader};
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if let Ok(mut q) = buf.lock() {
+                    if q.len() >= 20 {
+                        q.pop_front();
+                    }
+                    q.push_back(line);
+                }
+            }
+        });
+    }
+
+    let format_stderr = || -> String {
+        stderr_lines
+            .lock()
+            .ok()
+            .filter(|q| !q.is_empty())
+            .map(|q| {
+                let joined = q.iter().cloned().collect::<Vec<_>>().join(" | ");
+                format!(" (stderr: {joined})")
+            })
+            .unwrap_or_default()
+    };
 
     for _ in 0..30 {
         if client.health().await.is_ok() {
             return Ok(Some(child));
         }
+        if let Some(status) = child.try_wait()? {
+            anyhow::bail!(
+                "daemon {} exited early with {status}{}",
+                bin.display(),
+                format_stderr()
+            );
+        }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    Ok(Some(child))
+    let _ = child.kill();
+    let _ = child.wait();
+    anyhow::bail!(
+        "daemon {} failed health check at {base_url} after 30 retries{}",
+        bin.display(),
+        format_stderr()
+    )
 }
 
 fn encode_query_component(s: &str) -> String {

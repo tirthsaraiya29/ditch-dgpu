@@ -17,18 +17,33 @@ export function renderDiffWithLines(diff: string): string {
     .join("");
 }
 
+const MAX_CODE_LINES = 600;
+
 export function renderCodeWithLines(content: string): string {
-  return content
-    .split("\n")
-    .slice(0, 600)
+  const lines = content.split("\n");
+  const shown = lines
+    .slice(0, MAX_CODE_LINES)
     .map((line, i) => `<div class="diff-line"><span class="diff-ln">${i + 1}</span><span>${esc(line)}</span></div>`)
     .join("");
+  if (lines.length > MAX_CODE_LINES) {
+    return `${shown}<div class="diff-line" style="color:var(--text-muted);font-style:italic;"><span class="diff-ln">…</span><span>Truncated: showing first ${MAX_CODE_LINES} of ${lines.length} lines</span></div>`;
+  }
+  return shown;
 }
 
 export function inlineMd(s: string): string {
-  return esc(s)
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
-    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  const codeSpans: string[] = [];
+  const withPlaceholders = s.replace(/`([^`]+)`/g, (_m, code: string) => {
+    const idx = codeSpans.push(`<code>${esc(code)}</code>`) - 1;
+    return `\u0000CODE${idx}\u0000`;
+  });
+  return esc(withPlaceholders)
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label: string, url: string) => {
+      return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+    })
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, "$1<em>$2</em>")
+    .replace(/\u0000CODE(\d+)\u0000/g, (_m, idx: string) => codeSpans[Number(idx)] ?? "");
 }
 
 export function renderMarkdown(text: string): string {

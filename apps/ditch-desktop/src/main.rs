@@ -36,7 +36,7 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-fn validate_server_url(raw: &str) -> Result<()> {
+fn validate_server_url(raw: &str) -> Result<bool> {
     let parsed =
         reqwest::Url::parse(raw.trim()).with_context(|| format!("invalid server URL: {raw}"))?;
     let host = parsed.host_str().unwrap_or("");
@@ -49,8 +49,8 @@ fn validate_server_url(raw: &str) -> Result<()> {
             .parse::<std::net::IpAddr>()
             .is_ok_and(|ip| ip.is_loopback());
     match parsed.scheme() {
-        "https" => Ok(()),
-        "http" if is_loopback => Ok(()),
+        "https" => Ok(is_loopback),
+        "http" if is_loopback => Ok(true),
         "http" => {
             anyhow::bail!("refusing insecure http:// connection to non-loopback host; use https://")
         }
@@ -59,6 +59,7 @@ fn validate_server_url(raw: &str) -> Result<()> {
 }
 
 async fn ensure_daemon(base_url: &str, project: Option<PathBuf>) -> Result<Option<Child>> {
+    let is_loopback = validate_server_url(base_url)?;
     let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(1))
         .build()?;
@@ -71,6 +72,10 @@ async fn ensure_daemon(base_url: &str, project: Option<PathBuf>) -> Result<Optio
         .unwrap_or(false)
     {
         return Ok(None);
+    }
+
+    if !is_loopback {
+        anyhow::bail!("remote daemon unreachable at {base_url}; refusing to spawn local ditchd");
     }
 
     let listen = base_url
@@ -108,7 +113,7 @@ async fn ensure_daemon(base_url: &str, project: Option<PathBuf>) -> Result<Optio
         }
     }
 
-    let child = cmd
+    let mut child = cmd
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .spawn()
@@ -124,26 +129,37 @@ async fn ensure_daemon(base_url: &str, project: Option<PathBuf>) -> Result<Optio
         {
             return Ok(Some(child));
         }
+        if let Some(status) = child.try_wait()? {
+            anyhow::bail!("{} exited early with {status}", bin.display());
+        }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    Ok(Some(child))
+    let _ = child.kill();
+    let _ = child.wait();
+    anyhow::bail!("{} failed health check at {base_url} after 40 retries", bin.display())
 }
 
 fn open_app_window(url: &str) -> Result<()> {
     if cfg!(target_os = "macos") {
-        let _ = Command::new("open")
+        if let Err(err) = Command::new("open")
             .arg(url)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .spawn();
+            .spawn()
+        {
+            eprintln!("Failed to open browser ({err}). Open manually: {url}");
+        }
         return Ok(());
     }
     if cfg!(target_os = "windows") {
-        let _ = Command::new("cmd")
+        if let Err(err) = Command::new("cmd")
             .args(["/C", "start", "", url])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .spawn();
+            .spawn()
+        {
+            eprintln!("Failed to open browser ({err}). Open manually: {url}");
+        }
         return Ok(());
     }
     let app_arg = format!("--app={url}");
@@ -163,10 +179,13 @@ fn open_app_window(url: &str) -> Result<()> {
             return Ok(());
         }
     }
-    let _ = Command::new("xdg-open")
+    if let Err(err) = Command::new("xdg-open")
         .arg(url)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn();
+        .spawn()
+    {
+        eprintln!("Failed to launch browser via xdg-open ({err}). Open manually: {url}");
+    }
     Ok(())
 }
