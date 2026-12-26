@@ -2,6 +2,7 @@
 #include "graph/graph.hpp"
 #include "backends/backends.hpp"
 #include <cassert>
+#include <string>
 
 int main() {
     ditch_capabilities_t caps{};
@@ -18,6 +19,24 @@ int main() {
     cfg.dory_loop_count = 2;
     auto engine = ditch::create_engine(cfg);
     assert(ditch_engine_set_power_mode(engine.get(), DITCH_POWER_BATTERY) == DITCH_OK);
+
+    // Telemetry wires real StageTimings and bottleneck classification.
+    ditch_engine_telemetry_t tm{};
+    assert(ditch_engine_get_telemetry(engine.get(), &tm) == DITCH_OK);
+    assert(std::string(tm.bottleneck) == "balanced");
+
+    assert(ditch_engine_set_telemetry_sample(engine.get(), 100, 900, 200, 0, 50) == DITCH_OK);
+    assert(ditch_engine_get_telemetry(engine.get(), &tm) == DITCH_OK);
+    assert(tm.cpu_ns == 900 && tm.io_ns == 100);
+    assert(std::string(tm.bottleneck) == "cpu-bound");
+
+    assert(ditch_engine_set_telemetry_sample(engine.get(), 1000, 200, 300, 0, 50) == DITCH_OK);
+    assert(ditch_engine_get_telemetry(engine.get(), &tm) == DITCH_OK);
+    assert(std::string(tm.bottleneck) == "storage-bound");
+
+    assert(ditch_engine_set_telemetry_sample(engine.get(), 10, 20, 30, 40, 500) == DITCH_OK);
+    assert(ditch_engine_get_telemetry(engine.get(), &tm) == DITCH_OK);
+    assert(std::string(tm.bottleneck) == "sync-bound");
 
     auto sess = ditch::create_session(engine.get(), 42, 2);
     assert(ditch_session_committed_tokens(sess.get()) == 0);

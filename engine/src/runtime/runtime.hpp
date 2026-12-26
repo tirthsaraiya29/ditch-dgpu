@@ -17,6 +17,11 @@ struct ditch_engine {
     ditch::backends::BackendCapabilities vulkan_caps{};
     ditch::backends::BackendCapabilities mlx_caps{};
     ditch::backends::BackendCapabilities npu_caps{};
+    std::atomic<uint64_t> io_ns{0};
+    std::atomic<uint64_t> cpu_ns{0};
+    std::atomic<uint64_t> vk_ns{0};
+    std::atomic<uint64_t> npu_ns{0};
+    std::atomic<uint64_t> sync_ns{0};
 };
 
 struct ditch_session {

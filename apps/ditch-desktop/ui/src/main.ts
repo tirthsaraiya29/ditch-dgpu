@@ -129,15 +129,25 @@ const state = {
   selectedFileIsDiff: false,
   showRawMessages: false,
   mode: "build" as AgentMode,
-  model: "local-model",
+  model: "ditch-local",
   models: [] as { id: string; provider: string; ownedBy?: string }[],
+  modelsLoading: false,
+  modelsError: "",
   hoveredModel: null as string | null,
   providers: [] as ProviderEntry[],
   effort: "default" as EffortLevel,
   files: [] as string[],
+  filesLoading: false,
+  filesError: "",
+  sessionsLoading: true,
+  sessionsError: "",
+  workspaceLoading: false,
+  workspaceError: "",
   attachments: [] as string[],
   input: "",
   slashIdx: 0,
+  mentionIdx: 0,
+  mentionDismissed: false,
   streamingText: "",
   streamingReasoning: "",
   liveTools: new Map<string, { id: string; name: string; status: string; output?: string | null; diff?: string | null; duration_ms?: number | null }>(),
@@ -167,6 +177,8 @@ const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 const MARK_SVG = `<svg class="mark-svg brand-mark" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><g fill="currentColor"><circle cx="12" cy="12" r="3.1"/><circle cx="22" cy="12" r="3.1"/><circle cx="32" cy="12" r="3.1"/><circle cx="42" cy="12" r="3.1"/><circle cx="12" cy="22" r="3.1"/><circle cx="42" cy="22" r="3.1"/><circle cx="12" cy="32" r="3.1"/><circle cx="42" cy="32" r="3.1"/><circle cx="12" cy="42" r="3.1"/><circle cx="42" cy="42" r="3.1"/><circle cx="12" cy="52" r="3.1"/><circle cx="22" cy="52" r="3.1"/><circle cx="32" cy="52" r="3.1"/><circle cx="42" cy="52" r="3.1"/></g><circle cx="52" cy="12" r="3.1" fill="#d83a32"/></svg>`;
+const FOLDER_SVG = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true" focusable="false"><path d="M1.5 3.5h4.2l1.3 1.5h7.5v7.5h-13z"/></svg>`;
+const BRANCH_SVG = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true" focusable="false"><circle cx="4" cy="3.5" r="1.5"/><circle cx="4" cy="12.5" r="1.5"/><circle cx="12" cy="5.5" r="1.5"/><path d="M4 5v6M12 7c0 2.5-3 3-8 4"/></svg>`;
 
 function persistTabs() {
   localStorage.setItem("ditch-open-tabs", JSON.stringify(state.openTabIds));
@@ -184,11 +196,11 @@ function showToast(msg: string) {
 }
 
 function fmtTime(ms?: number): string {
-  if (!ms) return "—";
+  if (!ms) return "--";
   try {
     return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   } catch {
-    return "—";
+    return "--";
   }
 }
 
@@ -271,6 +283,85 @@ function activeSlashMatches() {
   return SLASH_COMMANDS.filter((c) => c.cmd.startsWith(q));
 }
 
+function activeMentionQuery(): { start: number; query: string } | null {
+  if (state.mentionDismissed) return null;
+  const match = /(?:^|\s)@([^\s]*)$/.exec(state.input);
+  if (!match) return null;
+  const query = match[1] ?? "";
+  const start = state.input.length - query.length - 1;
+  return { start, query };
+}
+
+function activeMentionMatches(): string[] {
+  const m = activeMentionQuery();
+  if (!m) return [];
+  const q = m.query.toLowerCase();
+  return state.files.filter((f) => !q || f.toLowerCase().includes(q)).slice(0, 8);
+}
+
+function hwGridHtml(): string {
+  const tel = state.telemetry;
+  return `
+    <span class="lbl">CPU</span><span>${tel?.cpu_usage_percent != null ? `${tel.cpu_usage_percent.toFixed(0)}%` : "--"}</span>
+    <span class="lbl">RAM</span><span>${tel ? `${tel.memory_used_mib}/${tel.memory_total_mib}M` : "--"}</span>
+    <span class="lbl">BAT</span><span>${tel?.battery_percent != null ? `${tel.battery_percent}%${tel.on_ac_power ? " AC" : ""}` : "--"}</span>
+    <span class="lbl">TEMP</span><span>${tel?.max_temp_celsius != null ? `${tel.max_temp_celsius.toFixed(0)}°C` : "--"}</span>
+  `;
+}
+
+function liveStreamInnerHtml(): string {
+  return `
+    <div class="msg-head"><span class="msg-role">Assistant</span><span class="status-warn">streaming...</span></div>
+    ${state.streamingReasoning && state.prefs.showReasoning ? `<details class="thinking"><summary>Reasoning</summary><pre class="tool-body">${esc(state.streamingReasoning)}</pre></details>` : ""}
+    ${state.streamingText ? `<div class="msg-body">${renderMarkdown(state.streamingText)}</div>` : ""}
+    ${Array.from(state.liveTools.values())
+      .map(
+        (t) => `<details class="tool-card" open>
+          <summary><span>${esc(t.name)}</span><span class="${statusClass(t.status)}">${esc(t.status)}</span></summary>
+          ${t.diff ? `<div class="tool-body">${renderDiffWithLines(t.diff)}</div>` : t.output ? `<pre class="tool-body">${esc(t.output)}</pre>` : ""}
+        </details>`,
+      )
+      .join("")}
+  `;
+}
+
+function patchTelemetryDom() {
+  const tel = state.telemetry;
+  const grid = document.getElementById("hw-grid");
+  if (grid) grid.innerHTML = hwGridHtml();
+  const label = document.getElementById("server-status-label");
+  if (label) label.textContent = tel?.inference_reachable ? "Online" : "Offline";
+  const dot = document.querySelector("#btn-server-status .status-dot");
+  if (dot) {
+    dot.classList.toggle("online", Boolean(tel?.inference_reachable));
+    dot.classList.toggle("warn", !tel?.inference_reachable);
+  }
+}
+
+function patchLiveStreamDom() {
+  const tr = document.getElementById("transcript");
+  if (!tr) {
+    render();
+    return;
+  }
+  const nearBottom = tr.scrollHeight - tr.scrollTop - tr.clientHeight < 80;
+  let el = document.getElementById("live-stream-msg");
+  if (!el) {
+    const inner = tr.querySelector(".transcript-inner");
+    if (!inner) {
+      render();
+      return;
+    }
+    el = document.createElement("article");
+    el.id = "live-stream-msg";
+    el.className = "msg";
+    const strip = inner.querySelector(".summary-strip");
+    inner.insertBefore(el, strip ?? null);
+  }
+  el.innerHTML = liveStreamInnerHtml();
+  if (nearBottom) tr.scrollTop = tr.scrollHeight;
+}
+
 function applyTheme() {
   document.documentElement.setAttribute("data-theme", state.prefs.theme);
   (document.body.style as CSSStyleDeclaration & { zoom?: string }).zoom =
@@ -279,6 +370,8 @@ function applyTheme() {
 
 function renderComposerCard(isHome: boolean): string {
   const slash = activeSlashMatches();
+  const mentionQ = activeMentionQuery();
+  const mentions = slash.length === 0 ? activeMentionMatches() : [];
   const placeholder = "Ask anything, / for commands, @ for context...";
   return `
     <div class="composer-card">
@@ -288,12 +381,32 @@ function renderComposerCard(isHome: boolean): string {
               ${slash
                 .map(
                   (c, idx) => `
-                  <button type="button" class="slash-item ${idx === state.slashIdx ? "selected" : ""}" data-slash="${esc(c.cmd)}">
+                  <button type="button" role="option" aria-selected="${idx === state.slashIdx}" class="slash-item ${idx === state.slashIdx ? "selected" : ""}" data-slash="${esc(c.cmd)}">
                     <span class="slash-cmd">${esc(c.cmd)}</span>
                     <span class="slash-desc">${esc(c.desc)}</span>
                   </button>`,
                 )
                 .join("")}
+            </div>`
+          : mentionQ
+          ? `<div class="slash-popup" role="listbox" aria-label="Mention project files">
+              ${
+                state.filesLoading
+                  ? `<div class="state-msg">Loading workspace files...</div>`
+                  : state.filesError
+                  ? `<div class="state-msg err">Could not load files: ${esc(state.filesError)}. Check that ditchd is running.</div>`
+                  : mentions.length === 0
+                  ? `<div class="state-msg">No matching files for "${esc(mentionQ.query)}".</div>`
+                  : mentions
+                      .map(
+                        (f, idx) => `
+                        <button type="button" role="option" aria-selected="${idx === state.mentionIdx}" class="slash-item ${idx === state.mentionIdx ? "selected" : ""}" data-mention="${esc(f)}">
+                          <span class="slash-cmd">${esc(f)}</span>
+                          <span class="slash-desc">attach</span>
+                        </button>`,
+                      )
+                      .join("")
+              }
             </div>`
           : ""
       }
@@ -302,15 +415,16 @@ function renderComposerCard(isHome: boolean): string {
           ? `<div class="composer-attachments">${state.attachments
               .map(
                 (f) =>
-                  `<span class="chip">${esc(f)} <button type="button" data-rm-file="${esc(f)}" aria-label="Remove ${esc(f)}">×</button></span>`,
+                  `<span class="chip">${esc(f)} <button type="button" data-rm-file="${esc(f)}" aria-label="Remove ${esc(f)}"><span aria-hidden="true">×</span></button></span>`,
               )
               .join("")}</div>`
           : ""
       }
+      <label class="sr-only" for="composer">Message prompt</label>
       <textarea id="composer" class="composer-input" rows="${isHome ? 2 : 1}" placeholder="${placeholder}">${esc(state.input)}</textarea>
       <div class="composer-toolbar">
         <div class="composer-tools-left">
-          <button type="button" class="pill-btn" id="btn-attach-file" title="Attach file or context">+</button>
+          <button type="button" class="pill-btn" id="btn-attach-file" title="Attach file or context" aria-label="Attach file or context"><span aria-hidden="true">+</span></button>
           ${
             state.prefs.showAgent
               ? `<button type="button" class="pill-btn ${state.mode === "build" ? "accent" : ""}" id="btn-mode-toggle" title="Toggle execution mode (Build / Plan)">
@@ -319,7 +433,7 @@ function renderComposerCard(isHome: boolean): string {
               : ""
           }
           <button type="button" class="pill-btn" id="btn-open-models" title="Select model">${esc(state.model)}</button>
-          <select id="effort-select" class="pill-select" title="Reasoning effort">
+          <select id="effort-select" class="pill-select" title="Reasoning effort" aria-label="Reasoning effort">
             ${(["default", "low", "medium", "high"] as EffortLevel[])
               .map((lv) => `<option value="${lv}" ${state.effort === lv ? "selected" : ""}>${lv[0].toUpperCase() + lv.slice(1)}</option>`)
               .join("")}
@@ -328,8 +442,8 @@ function renderComposerCard(isHome: boolean): string {
         <div class="composer-tools-right">
           ${
             state.busy
-              ? `<button type="button" class="send-btn stop" id="btn-stop" title="Stop generation">■</button>`
-              : `<button type="button" class="send-btn" id="btn-send" title="Send (Enter)">↑</button>`
+              ? `<button type="button" class="send-btn stop" id="btn-stop" title="Stop generation" aria-label="Stop generation"><span aria-hidden="true">■</span></button>`
+              : `<button type="button" class="send-btn" id="btn-send" title="Send (Enter)" aria-label="Send message"><span aria-hidden="true">↑</span></button>`
           }
         </div>
       </div>
@@ -346,7 +460,7 @@ function renderTopBar(): string {
   return `
     <header class="topbar">
       <div class="topbar-left">
-        <button type="button" class="icon-btn" id="btn-toggle-sidebar" title="Toggle sidebar" aria-expanded="${state.sidebarOpen}">☰</button>
+        <button type="button" class="icon-btn" id="btn-toggle-sidebar" title="Toggle sidebar" aria-label="Toggle sidebar" aria-expanded="${state.sidebarOpen}"><span aria-hidden="true">☰</span></button>
         <div class="tab-strip" role="tablist" aria-label="Session tabs">
           ${
             state.prefs.newLayout
@@ -354,33 +468,33 @@ function renderTopBar(): string {
                   .map(
                     (s) => `
                   <div class="session-tab ${state.activeId === s.id ? "active" : ""}" role="tab" aria-selected="${state.activeId === s.id}">
-                    <button type="button" class="tab-title" style="border:none;background:transparent;color:inherit;padding:0;font:inherit;text-align:left;" data-tab-sid="${s.id}">${esc(s.title)}</button>
-                    <button type="button" class="tab-close" data-close-tab="${s.id}" aria-label="Close tab">×</button>
+                    <button type="button" class="tab-title" data-tab-sid="${s.id}">${esc(s.title)}</button>
+                    <button type="button" class="tab-close" data-close-tab="${s.id}" aria-label="Close ${esc(s.title)}"><span aria-hidden="true">×</span></button>
                   </div>`,
                   )
                   .join("")
               : ""
           }
-          <button type="button" class="icon-btn" id="btn-new-tab" title="New session tab">+</button>
+          <button type="button" class="icon-btn" id="btn-new-tab" title="New session tab" aria-label="New session tab"><span aria-hidden="true">+</span></button>
         </div>
       </div>
       <div class="topbar-right">
         ${
           state.prefs.showServerStatus
-            ? `<button type="button" class="icon-btn ${state.serverPopOpen ? "active" : ""}" id="btn-server-status" title="Server & Integration Status">
-                <span class="status-dot ${tel?.inference_reachable ? "online" : "warn"}"></span>
-                <span>${tel?.inference_reachable ? "Online" : "Offline"}</span>
+            ? `<button type="button" class="icon-btn ${state.serverPopOpen ? "active" : ""}" id="btn-server-status" title="Server and integration status" aria-label="Server status" aria-expanded="${state.serverPopOpen}">
+                <span class="status-dot ${tel?.inference_reachable ? "online" : "warn"}" aria-hidden="true"></span>
+                <span id="server-status-label" class="status-label-text">${tel?.inference_reachable ? "Online" : "Offline"}</span>
               </button>`
             : ""
         }
         ${
           state.prefs.showCommandPalette
-            ? `<button type="button" class="icon-btn" id="btn-open-palette" title="Command palette (Ctrl+K)">⌘K</button>`
+            ? `<button type="button" class="icon-btn" id="btn-open-palette" title="Command palette (Ctrl+K)" aria-label="Command palette">⌘K</button>`
             : ""
         }
-        <button type="button" class="icon-btn ${state.terminalOpen ? "active" : ""}" id="btn-toggle-terminal" title="Toggle terminal drawer (/terminal)">&gt;_</button>
-        <button type="button" class="icon-btn ${state.inspectorOpen ? "active" : ""}" id="btn-toggle-inspector" title="Toggle Files / Context panel">◫</button>
-        <button type="button" class="icon-btn" id="btn-open-settings" title="Settings">⚙</button>
+        <button type="button" class="icon-btn ${state.terminalOpen ? "active" : ""}" id="btn-toggle-terminal" title="Toggle terminal drawer (/terminal)" aria-label="Toggle terminal drawer" aria-expanded="${state.terminalOpen}"><span aria-hidden="true">&gt;_</span></button>
+        <button type="button" class="icon-btn ${state.inspectorOpen ? "active" : ""}" id="btn-toggle-inspector" title="Toggle Files / Context panel" aria-label="Toggle inspector panel" aria-expanded="${state.inspectorOpen}"><span aria-hidden="true">◫</span></button>
+        <button type="button" class="icon-btn" id="btn-open-settings" title="Settings" aria-label="Settings"><span aria-hidden="true">⚙</span></button>
         ${state.serverPopOpen ? renderServerPopover() : ""}
       </div>
     </header>
@@ -391,31 +505,48 @@ function renderServerPopover(): string {
   const ws = state.workspace;
   const tel = state.telemetry;
   let body = "";
-  if (state.serverPopTab === "mcp") {
+  if (state.workspaceLoading) {
+    body = `<div class="state-msg">Loading workspace status...</div>`;
+  } else if (state.workspaceError) {
+    body = `<div class="state-msg err">Could not load workspace status: ${esc(state.workspaceError)}. Click Reload to retry.</div>`;
+  } else if (state.serverPopTab === "mcp") {
     const list = ws?.mcp_servers ?? [];
     body = list.length
       ? list
           .map(
-            (m) => `<div class="ctx-stat" style="display:flex;justify-content:space-between;align-items:center;">
+            (m) => `<div class="ctx-stat" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
               <div style="min-width:0;">
                 <div style="font-size:12px;color:var(--text-primary);font-family:var(--font-mono);">${esc(m.name)}</div>
-                <div style="font-size:10.5px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(m.transport)} · ${esc(m.target)}</div>
+                <div style="font-size:11px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(m.transport)} · ${esc(m.target)}</div>
               </div>
-              <span class="status-dot ${m.enabled ? "online" : ""}" title="${esc(m.status)}"></span>
+              <span class="status-dot ${m.enabled ? "online" : ""}" title="${esc(m.status)}" aria-label="${esc(m.status)}"></span>
             </div>`,
           )
           .join("")
-      : `<div style="font-size:12px;color:var(--text-muted);padding:6px 0;">No MCP servers configured. Add <code>mcp_servers</code> to <code>ditch.json</code> in your workspace root and click Reload.</div>`;
+      : `<div class="state-msg">No MCP servers configured. Add <code>mcp_servers</code> to <code>ditch.json</code> in your workspace root and click Reload.</div>`;
   } else if (state.serverPopTab === "lsp") {
-    body = `<div style="font-size:12px;color:var(--text-muted);padding:6px 0;">No language servers attached. LSP integration is ready when configured in the workspace runtime.</div>`;
+    const list = ws?.lsp_servers ?? [];
+    body = list.length
+      ? list
+          .map(
+            (l) => `<div class="ctx-stat" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <div style="min-width:0;">
+                <div style="font-size:12px;color:var(--text-primary);font-family:var(--font-mono);">${esc(l.name)}</div>
+                <div style="font-size:11px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(l.transport)} · ${esc(l.target)}</div>
+              </div>
+              <span class="status-dot ${l.enabled ? "online" : ""}" title="${esc(l.status)}" aria-label="${esc(l.status)}"></span>
+            </div>`,
+          )
+          .join("")
+      : `<div class="state-msg">No language servers attached. Configure <code>lsp_servers</code> in <code>ditch.json</code> and click Reload.</div>`;
   } else {
     const plugins = ws?.plugins ?? [];
     const skills = ws?.skills ?? [];
     body = `
-      <div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.05em;">Plugins (${plugins.length})</div>
-      ${plugins.length ? plugins.map((p) => `<div class="ctx-stat" style="font-family:var(--font-mono);font-size:12px;">${esc(p)}</div>`).join("") : `<div style="font-size:12px;color:var(--text-muted);">No plugins registered in <code>ditch.json</code>.</div>`}
-      <div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.05em;margin-top:6px;">Skills (${skills.length})</div>
-      ${skills.length ? skills.map((s) => `<div class="ctx-stat"><div style="font-family:var(--font-mono);font-size:12px;">${esc(s.name)}</div><div style="font-size:11px;color:var(--text-muted);">${esc(s.description || s.path)}</div></div>`).join("") : `<div style="font-size:12px;color:var(--text-muted);">No skills found in <code>.agents/skills/</code>.</div>`}
+      <div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;">Plugins (${plugins.length})</div>
+      ${plugins.length ? plugins.map((p) => `<div class="ctx-stat" style="font-family:var(--font-mono);font-size:12px;">${esc(p)}</div>`).join("") : `<div class="state-msg">No plugins registered in <code>ditch.json</code>.</div>`}
+      <div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;margin-top:6px;">Skills (${skills.length})</div>
+      ${skills.length ? skills.map((s) => `<div class="ctx-stat"><div style="font-family:var(--font-mono);font-size:12px;">${esc(s.name)}</div><div style="font-size:11px;color:var(--text-muted);">${esc(s.description || s.path)}</div></div>`).join("") : `<div class="state-msg">No skills found in <code>.agents/skills/</code>.</div>`}
     `;
   }
 
@@ -430,7 +561,7 @@ function renderServerPopover(): string {
             )
             .join("")}
         </div>
-        <button type="button" class="btn" id="btn-reload-ws" style="min-height:24px;padding:2px 8px;font-size:11px;">Reload</button>
+        <button type="button" class="btn" id="btn-reload-ws" style="min-height:26px;padding:2px 8px;font-size:11px;">Reload</button>
       </div>
       <div class="popover-body">
         <div class="ctx-stat" style="font-size:11.5px;display:flex;justify-content:space-between;align-items:center;">
@@ -448,7 +579,6 @@ function renderServerPopover(): string {
 }
 
 function renderSidebar(): string {
-  const tel = state.telemetry;
   const filtered = state.search
     ? state.sessions.filter((s) => s.title.toLowerCase().includes(state.search.toLowerCase()))
     : state.sessions;
@@ -460,13 +590,18 @@ function renderSidebar(): string {
         <button type="button" class="btn" id="btn-new-session" style="min-height:26px;padding:2px 8px;">New</button>
       </div>
       <div class="sidebar-search">
+        <label class="sr-only" for="session-search">Search sessions</label>
         <input id="session-search" type="search" placeholder="Search sessions" value="${esc(state.search)}" />
       </div>
       <div class="sidebar-section-label">Sessions</div>
       <div class="session-list">
         ${
-          filtered.length === 0
-            ? `<div style="padding:10px 12px;color:var(--text-muted);font-size:12px;">No sessions yet. Start from the home composer.</div>`
+          state.sessionsLoading
+            ? `<div class="state-msg">Loading sessions...</div>`
+            : state.sessionsError
+            ? `<div class="state-msg err">Failed to load sessions: ${esc(state.sessionsError)}. Start ditchd and refresh.</div>`
+            : filtered.length === 0
+            ? `<div class="state-msg">${state.search ? `No sessions match "${esc(state.search)}". Clear the search filter.` : "No sessions yet. Send a prompt from the home composer."}</div>`
             : filtered
                 .map(
                   (s) => `
@@ -478,11 +613,8 @@ function renderSidebar(): string {
         }
       </div>
       <div class="sidebar-foot">
-        <div class="hw-grid" title="Thin-laptop hardware telemetry">
-          <span class="lbl">CPU</span><span>${tel?.cpu_usage_percent != null ? `${tel.cpu_usage_percent.toFixed(0)}%` : "—"}</span>
-          <span class="lbl">RAM</span><span>${tel ? `${tel.memory_used_mib}/${tel.memory_total_mib}M` : "—"}</span>
-          <span class="lbl">BAT</span><span>${tel?.battery_percent != null ? `${tel.battery_percent}%${tel.on_ac_power ? " AC" : ""}` : "—"}</span>
-          <span class="lbl">TEMP</span><span>${tel?.max_temp_celsius != null ? `${tel.max_temp_celsius.toFixed(0)}°C` : "—"}</span>
+        <div class="hw-grid" id="hw-grid" title="Thin-laptop hardware telemetry">
+          ${hwGridHtml()}
         </div>
       </div>
     </aside>
@@ -499,15 +631,15 @@ function renderHomeCanvas(): string {
         <span>ditch<span class="accent-part">.dGPU</span></span>
       </div>
       <div class="home-composer-shell">
-        ${state.error ? `<div class="msg" style="border-color:var(--error);color:var(--error);margin-bottom:12px;font-size:12.5px;">${esc(state.error)}</div>` : ""}
+        ${state.error ? `<div class="msg msg-error" style="margin-bottom:12px;">${esc(state.error)}</div>` : ""}
         ${renderComposerCard(true)}
         <div class="home-footer-strip">
           <button type="button" class="context-chip" id="btn-open-projects" title="Switch or add workspace project">
-            <span>📁</span><span>${esc(folderName)}</span>
+            ${FOLDER_SVG}<span>${esc(folderName)}</span>
           </button>
           <div style="display:flex;align-items:center;gap:6px;">
             <button type="button" class="context-chip ${state.git.is_repo ? "" : "badge-muted"}" id="btn-git-branch" title="${state.git.is_repo ? "View git changes" : "Initialize git repository"}">
-              <span>⎇</span><span>${esc(branch)}${state.git.changes.length ? ` (${state.git.changes.length})` : ""}</span>
+              ${BRANCH_SVG}<span>${esc(branch)}${state.git.changes.length ? ` (${state.git.changes.length})` : ""}</span>
             </button>
           </div>
         </div>
@@ -524,7 +656,7 @@ function renderActiveTranscript(): string {
   return `
     <section class="transcript" id="transcript" aria-live="polite">
       <div class="transcript-inner">
-        ${state.error ? `<div class="msg" style="border-color:var(--error);color:var(--error);font-size:12.5px;">Error: ${esc(state.error)}</div>` : ""}
+        ${state.error ? `<div class="msg msg-error">Error: ${esc(state.error)}</div>` : ""}
         ${session.messages
           .filter((m) => m.role === "user" || m.role === "assistant" || m.role === "system")
           .map((m) => {
@@ -561,26 +693,14 @@ function renderActiveTranscript(): string {
           .join("")}
         ${
           state.busy || state.streamingText || state.liveTools.size > 0
-            ? `<article class="msg">
-                <div class="msg-head"><span class="msg-role">Assistant</span><span class="status-warn">streaming…</span></div>
-                ${state.streamingReasoning && state.prefs.showReasoning ? `<details class="thinking"><summary>Reasoning</summary><pre class="tool-body">${esc(state.streamingReasoning)}</pre></details>` : ""}
-                ${state.streamingText ? `<div class="msg-body">${renderMarkdown(state.streamingText)}</div>` : ""}
-                ${Array.from(state.liveTools.values())
-                  .map(
-                    (t) => `<details class="tool-card" open>
-                      <summary><span>${esc(t.name)}</span><span class="${statusClass(t.status)}">${esc(t.status)}</span></summary>
-                      ${t.diff ? `<div class="tool-body">${renderDiffWithLines(t.diff)}</div>` : t.output ? `<pre class="tool-body">${esc(t.output)}</pre>` : ""}
-                    </details>`,
-                  )
-                  .join("")}
-              </article>`
+            ? `<article class="msg" id="live-stream-msg">${liveStreamInnerHtml()}</article>`
             : ""
         }
         ${
           changedCount > 0 && !state.busy
             ? `<div class="summary-strip">
                 <span>${changedCount} changed file${changedCount === 1 ? "" : "s"} in workspace</span>
-                <button type="button" class="btn" id="btn-review-changes" style="min-height:24px;padding:2px 8px;font-size:11px;">Review changes</button>
+                <button type="button" class="btn" id="btn-review-changes" style="min-height:26px;padding:2px 8px;font-size:11px;">Review changes</button>
               </div>`
             : ""
         }
@@ -592,7 +712,7 @@ function renderActiveTranscript(): string {
         <div class="composer-meta-row">
           <span>${esc(projectBaseName(state.projectRoot))} · ${esc(state.git.is_repo ? state.git.branch || "detached" : "No Git")}</span>
           <button type="button" class="ctx-meter-btn" id="btn-open-context" title="Inspect context usage breakdown">
-            <span class="ctx-meter-track"><span class="ctx-meter-fill" style="width:${Math.min(100, ctxPct).toFixed(1)}%;"></span></span>
+            <span class="ctx-meter-track" aria-hidden="true"><span class="ctx-meter-fill" style="width:${Math.min(100, ctxPct).toFixed(1)}%;"></span></span>
             <span>${ctxPct.toFixed(1)}% ctx</span>
           </button>
         </div>
@@ -611,13 +731,14 @@ function renderInspector(): string {
   let body = "";
   if (state.inspectorTab === "files") {
     body = `
+      <label class="sr-only" for="inspector-file-filter">Filter files</label>
       <input class="input" id="inspector-file-filter" placeholder="Filter files" value="${esc(state.fileFilter)}" />
       ${
         state.selectedFile
           ? `<div class="code-viewer">
               <div class="code-viewer-head">
                 <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(state.selectedFile)}</span>
-                <button type="button" class="btn" id="btn-close-file-preview" style="min-height:20px;padding:0 6px;font-size:11px;">×</button>
+                <button type="button" class="btn" id="btn-close-file-preview" aria-label="Close preview" style="min-height:22px;padding:0 6px;font-size:11px;"><span aria-hidden="true">×</span></button>
               </div>
               <div style="padding:6px 0;">
                 ${state.selectedFileIsDiff ? renderDiffWithLines(state.selectedFileContent || "(no diff)") : renderCodeWithLines(state.selectedFileContent)}
@@ -630,10 +751,10 @@ function renderInspector(): string {
         !state.git.is_repo
           ? `<div style="font-size:12px;color:var(--text-muted);display:flex;align-items:center;justify-content:space-between;gap:8px;">
               <span>No Git repository</span>
-              <button type="button" class="btn" id="btn-git-init-inline" style="min-height:24px;padding:2px 8px;font-size:11px;">git init</button>
+              <button type="button" class="btn" id="btn-git-init-inline" style="min-height:26px;padding:2px 8px;font-size:11px;">git init</button>
             </div>`
           : filteredChanges.length === 0
-          ? `<div style="font-size:12px;color:var(--text-muted);">Working tree clean.</div>`
+          ? `<div class="state-msg">${q ? `No changed files match "${esc(state.fileFilter)}".` : "Working tree clean."}</div>`
           : filteredChanges
               .map(
                 (c) => `<button type="button" class="file-row ${state.selectedFile === c.path && state.selectedFileIsDiff ? "active" : ""}" data-diff-path="${esc(c.path)}">
@@ -645,13 +766,21 @@ function renderInspector(): string {
       }
       <div class="sidebar-section-label" style="padding:8px 2px 2px;">Project Files (${state.files.length})</div>
       <div>
-        ${filteredFiles
-          .map(
-            (f) => `<button type="button" class="file-row ${state.selectedFile === f && !state.selectedFileIsDiff ? "active" : ""}" data-open-file="${esc(f)}">
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(f)}</span>
-            </button>`,
-          )
-          .join("")}
+        ${
+          state.filesLoading
+            ? `<div class="state-msg">Loading project files...</div>`
+            : state.filesError
+            ? `<div class="state-msg err">Could not load files: ${esc(state.filesError)}. Click Refresh to retry.</div>`
+            : filteredFiles.length === 0
+            ? `<div class="state-msg">${q ? `No files match "${esc(state.fileFilter)}". Clear filter to view all files.` : "No files found in workspace root."}</div>`
+            : filteredFiles
+                .map(
+                  (f) => `<button type="button" class="file-row ${state.selectedFile === f && !state.selectedFileIsDiff ? "active" : ""}" data-open-file="${esc(f)}">
+                    <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(f)}</span>
+                  </button>`,
+                )
+                .join("")
+        }
       </div>
     `;
   } else {
@@ -703,7 +832,7 @@ function renderInspector(): string {
       <div class="inspector-tabs">
         <button type="button" class="inspector-tab ${state.inspectorTab === "files" ? "active" : ""}" data-insp-tab="files">Files (${changes.length})</button>
         <button type="button" class="inspector-tab ${state.inspectorTab === "context" ? "active" : ""}" data-insp-tab="context">Context</button>
-        <button type="button" class="icon-btn" id="btn-refresh-inspector" style="margin-left:auto;" title="Refresh">↻</button>
+        <button type="button" class="icon-btn" id="btn-refresh-inspector" style="margin-left:auto;" title="Refresh" aria-label="Refresh inspector"><span aria-hidden="true">↻</span></button>
       </div>
       <div class="inspector-body">${body}</div>
     </aside>
@@ -722,11 +851,11 @@ function renderTerminalDrawer(): string {
                 `<button type="button" class="inspector-tab ${t.id === activeTab.id ? "active" : ""}" data-term-tab="${t.id}">${esc(t.title)}</button>`,
             )
             .join("")}
-          <button type="button" class="icon-btn" id="btn-add-term-tab" title="New terminal tab">+</button>
+          <button type="button" class="icon-btn" id="btn-add-term-tab" title="New terminal tab" aria-label="New terminal tab"><span aria-hidden="true">+</span></button>
         </div>
         <div style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">
           <span>${esc(projectBaseName(state.projectRoot))}</span>
-          <button type="button" class="icon-btn" id="btn-close-terminal" title="Hide terminal">×</button>
+          <button type="button" class="icon-btn" id="btn-close-terminal" title="Hide terminal" aria-label="Hide terminal"><span aria-hidden="true">×</span></button>
         </div>
       </div>
       <div class="terminal-out" id="terminal-out">
@@ -742,8 +871,9 @@ function renderTerminalDrawer(): string {
         }
       </div>
       <div class="terminal-input-row">
-        <span style="color:var(--accent-soft);">$</span>
-        <input id="terminal-input" placeholder="${activeTab.busy ? "Running…" : "Type a command and press Enter"}" value="${esc(activeTab.input)}" ${activeTab.busy ? "disabled" : ""} />
+        <span style="color:var(--text-secondary);" aria-hidden="true">$</span>
+        <label class="sr-only" for="terminal-input">Terminal command</label>
+        <input id="terminal-input" placeholder="${activeTab.busy ? "Running..." : "Type a command and press Enter"}" value="${esc(activeTab.input)}" ${activeTab.busy ? "disabled" : ""} />
       </div>
     </div>
   `;
@@ -766,62 +896,63 @@ function renderApprovalModal(req: PendingApproval): string {
 
 function renderSettingsModal(): string {
   const p = state.prefs;
-  const sw = (id: string, on: boolean) =>
-    `<button type="button" class="switch ${on ? "on" : ""}" data-switch="${id}" role="switch" aria-checked="${on}"></button>`;
+  const sw = (id: string, on: boolean, label: string) =>
+    `<button type="button" class="switch ${on ? "on" : ""}" data-switch="${id}" role="switch" aria-checked="${on}" aria-label="${esc(label)}"></button>`;
 
+  let heading = "General";
   let content = "";
   if (state.settingsTab === "general") {
+    heading = "General";
     content = `
-      <h2 style="margin:0 0 6px;">General</h2>
-      <div class="setting-row"><div><div class="setting-label">New layout</div><div class="setting-desc">Multi-tabbed session header and centered home canvas</div></div>${sw("newLayout", p.newLayout)}</div>
-      <div class="setting-row"><div><div class="setting-label">Language</div><div class="setting-desc">Interface display language</div></div>
+      <div class="setting-row"><div><div class="setting-label">New layout</div><div class="setting-desc">Multi-tabbed session header and centered home canvas</div></div>${sw("newLayout", p.newLayout, "New layout")}</div>
+      <div class="setting-row"><div><label class="setting-label" for="pref-language">Language</label><div class="setting-desc">Interface display language</div></div>
         <select class="pill-select" id="pref-language"><option ${p.language === "English" ? "selected" : ""}>English</option></select>
       </div>
-      <div class="setting-row"><div><div class="setting-label">Auto-accept permissions</div><div class="setting-desc">Automatically approve file writes and shell commands without prompting</div></div>${sw("autoAccept", p.autoAccept)}</div>
-      <div class="setting-row"><div><div class="setting-label">Terminal shell</div><div class="setting-desc">Shell used by the integrated bottom terminal drawer</div></div>
+      <div class="setting-row"><div><div class="setting-label">Auto-accept permissions</div><div class="setting-desc">Automatically approve file writes and shell commands without prompting</div></div>${sw("autoAccept", p.autoAccept, "Auto-accept permissions")}</div>
+      <div class="setting-row"><div><label class="setting-label" for="pref-shell">Terminal shell</label><div class="setting-desc">Shell used by the integrated bottom terminal drawer</div></div>
         <select class="pill-select" id="pref-shell">
           ${["auto", "bash", "sh", "zsh"].map((sh) => `<option value="${sh}" ${p.terminalShell === sh ? "selected" : ""}>${sh === "auto" ? "Auto (Default)" : sh}</option>`).join("")}
         </select>
       </div>
-      <div class="setting-row"><div><div class="setting-label">Show reasoning summaries</div><div class="setting-desc">Display collapsible reasoning blocks on assistant messages</div></div>${sw("showReasoning", p.showReasoning)}</div>
-      <div class="setting-row"><div><div class="setting-label">Expand shell tool parts</div><div class="setting-desc">Keep shell command outputs expanded by default in the transcript</div></div>${sw("expandShellTools", p.expandShellTools)}</div>
+      <div class="setting-row"><div><div class="setting-label">Show reasoning summaries</div><div class="setting-desc">Display collapsible reasoning blocks on assistant messages</div></div>${sw("showReasoning", p.showReasoning, "Show reasoning summaries")}</div>
+      <div class="setting-row"><div><div class="setting-label">Expand shell tool parts</div><div class="setting-desc">Keep shell command outputs expanded by default in the transcript</div></div>${sw("expandShellTools", p.expandShellTools, "Expand shell tool parts")}</div>
     `;
   } else if (state.settingsTab === "display") {
+    heading = "Display";
     content = `
-      <h2 style="margin:0 0 6px;">Display</h2>
-      <div class="setting-row"><div><div class="setting-label">Theme</div><div class="setting-desc">OLED pure-dark canvas or light surface</div></div>
+      <div class="setting-row"><div><div class="setting-label">Theme</div><div class="setting-desc">Charcoal dark canvas or light paper surface</div></div>
         <button type="button" class="btn" id="btn-theme-toggle">${p.theme === "dark" ? "Dark" : "Light"}</button>
       </div>
-      <div class="setting-row"><div><div class="setting-label">Pinch to zoom</div><div class="setting-desc">Allow Ctrl/trackpad zoom scaling inside the workspace</div></div>${sw("pinchToZoom", p.pinchToZoom)}</div>
+      <div class="setting-row"><div><div class="setting-label">Pinch to zoom</div><div class="setting-desc">Allow Ctrl/trackpad zoom scaling inside the workspace</div></div>${sw("pinchToZoom", p.pinchToZoom, "Pinch to zoom")}</div>
       <div class="setting-row"><div><div class="setting-label">Zoom level</div><div class="setting-desc">Current UI scale: ${Math.round(state.zoom * 100)}%</div></div>
         <div style="display:flex;gap:6px;">
-          <button type="button" class="btn" id="btn-zoom-out">-</button>
-          <button type="button" class="btn" id="btn-zoom-reset">100%</button>
-          <button type="button" class="btn" id="btn-zoom-in">+</button>
+          <button type="button" class="btn" id="btn-zoom-out" aria-label="Zoom out">-</button>
+          <button type="button" class="btn" id="btn-zoom-reset" aria-label="Reset zoom to 100%">100%</button>
+          <button type="button" class="btn" id="btn-zoom-in" aria-label="Zoom in">+</button>
         </div>
       </div>
     `;
   } else if (state.settingsTab === "advanced") {
+    heading = "Advanced";
     content = `
-      <h2 style="margin:0 0 6px;">Advanced</h2>
-      <div class="setting-row"><div><div class="setting-label">File tree</div><div class="setting-desc">Enable the right-side Files / Git Changes inspector panel</div></div>${sw("showFileTree", p.showFileTree)}</div>
-      <div class="setting-row"><div><div class="setting-label">Command palette</div><div class="setting-desc">Show command palette button in the title bar</div></div>${sw("showCommandPalette", p.showCommandPalette)}</div>
-      <div class="setting-row"><div><div class="setting-label">Server status</div><div class="setting-desc">Show server / MCP status button in the title bar</div></div>${sw("showServerStatus", p.showServerStatus)}</div>
-      <div class="setting-row"><div><div class="setting-label">Show agent</div><div class="setting-desc">Show Build / Plan agent selector inside the composer</div></div>${sw("showAgent", p.showAgent)}</div>
+      <div class="setting-row"><div><div class="setting-label">File tree</div><div class="setting-desc">Enable the right-side Files / Git Changes inspector panel</div></div>${sw("showFileTree", p.showFileTree, "File tree")}</div>
+      <div class="setting-row"><div><div class="setting-label">Command palette</div><div class="setting-desc">Show command palette button in the title bar</div></div>${sw("showCommandPalette", p.showCommandPalette, "Command palette")}</div>
+      <div class="setting-row"><div><div class="setting-label">Server status</div><div class="setting-desc">Show server / MCP status button in the title bar</div></div>${sw("showServerStatus", p.showServerStatus, "Server status")}</div>
+      <div class="setting-row"><div><div class="setting-label">Show agent</div><div class="setting-desc">Show Build / Plan agent selector inside the composer</div></div>${sw("showAgent", p.showAgent, "Show agent")}</div>
     `;
   } else if (state.settingsTab === "shortcuts") {
+    heading = "Shortcuts";
     content = `
-      <h2 style="margin:0 0 6px;">Shortcuts</h2>
-      ${SHORTCUTS.map((s) => `<div class="setting-row"><span class="setting-label">${esc(s.label)}</span><code style="font-family:var(--font-mono);font-size:12px;color:var(--accent-soft);">${esc(s.keys)}</code></div>`).join("")}
+      ${SHORTCUTS.map((s) => `<div class="setting-row"><span class="setting-label">${esc(s.label)}</span><code style="font-family:var(--font-mono);font-size:12px;color:var(--text-primary);">${esc(s.keys)}</code></div>`).join("")}
     `;
   } else if (state.settingsTab === "servers") {
+    heading = "Built-in Engine & Pairing";
     const backend = state.config?.engine_backend ?? "auto";
     const powerMode = state.config?.power_mode ?? "balanced";
-    const doryLoops = Math.min(4, Math.max(1, state.config?.dory_loops ?? 2));
-    const memReserve = state.config?.memory_reserve_mb ?? 1024;
+    const doryLoops = Math.min(4, Math.max(1, state.config?.dory_loops ?? 1));
+    const memReserve = state.config?.memory_reserve_mb ?? 512;
     const ssdOffload = Boolean(state.config?.ssd_offload);
     content = `
-      <h2 style="margin:0 0 6px;">Built-in Engine &amp; Companion Pairing</h2>
       <div class="field">
         <label for="cfg-engine-endpoint">Inference endpoint (locked to built-in engine)</label>
         <input id="cfg-engine-endpoint" value="ditch-engine://local" readonly aria-readonly="true" style="font-family:var(--font-mono);color:var(--text-muted);" />
@@ -874,7 +1005,7 @@ function renderSettingsModal(): string {
         ${
           state.pairInfo
             ? `<div class="pair-box" style="margin-top:8px;text-align:center;">
-                ${state.pairInfo.qr_svg ? `<div style="display:inline-block;background:#fff;padding:10px;border-radius:8px;margin-bottom:8px;">${state.pairInfo.qr_svg}</div><br/>` : ""}
+                ${state.pairInfo.qr_svg ? `<div style="display:inline-block;background:#fff;padding:10px;border-radius:6px;margin-bottom:8px;">${state.pairInfo.qr_svg}</div><br/>` : ""}
                 <span>Scan with your phone camera to connect instantly.</span><br/>
                 Code: <strong>${esc(state.pairInfo.code)}</strong> · ${esc(state.pairInfo.suggested_url)}<br/>
                 <span style="color:var(--text-muted);">Expires in 5 minutes.</span>
@@ -894,40 +1025,45 @@ function renderSettingsModal(): string {
       </div>
     `;
   } else if (state.settingsTab === "providers") {
+    heading = "Built-in Engine";
     const backend = state.config?.engine_backend ?? "auto";
     const powerMode = state.config?.power_mode ?? "balanced";
-    const doryLoops = Math.min(4, Math.max(1, state.config?.dory_loops ?? 2));
-    const memReserve = state.config?.memory_reserve_mb ?? 1024;
+    const doryLoops = Math.min(4, Math.max(1, state.config?.dory_loops ?? 1));
+    const memReserve = state.config?.memory_reserve_mb ?? 512;
     const ssdOffload = Boolean(state.config?.ssd_offload);
     content = `
-      <h2 style="margin:0 0 6px;">Built-in Engine</h2>
       <div style="font-size:12px;color:var(--text-muted);">Inference is locked to the local built-in ditch-engine. External API providers are disabled.</div>
       <div class="ctx-stat" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
         <div style="min-width:0;">
           <div style="font-weight:500;font-size:13px;">ditch-engine <span style="color:var(--text-muted);font-size:11px;">(built-in local)</span></div>
           <div style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;">ditch-engine://local</div>
-          <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Backend: ${esc(backend)} · Power: ${esc(powerMode)} · Loops: ${doryLoops} · Reserve: ${memReserve} MB · SSD offload: ${ssdOffload ? "on" : "off"}</div>
+          <div style="font-size:11px;color:var(--text-muted);margin-top:4px;font-variant-numeric:tabular-nums;">Backend: ${esc(backend)} · Power: ${esc(powerMode)} · Loops: ${doryLoops} · Reserve: ${memReserve} MB · SSD offload: ${ssdOffload ? "on" : "off"}</div>
         </div>
-        <div style="display:flex;align-items:center;gap:8px;">
-          <span class="status-dot online" aria-label="Built-in engine active"></span>
+        <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+          <span class="status-dot online" aria-hidden="true"></span>
+          <span style="font-size:11px;color:var(--success);">Active</span>
           <button type="button" class="btn" data-set-tab="servers" style="min-height:26px;padding:2px 8px;font-size:11px;">Configure</button>
         </div>
       </div>
     `;
   } else {
+    heading = "Models";
     content = `
-      <h2 style="margin:0 0 6px;">Models</h2>
-      <div style="font-size:12px;color:var(--text-muted);">Active model: <code style="color:var(--accent-soft);">${esc(state.model)}</code></div>
+      <div style="font-size:12px;color:var(--text-muted);">Active model: <code style="color:var(--text-primary);">${esc(state.model)}</code></div>
       <div class="palette-list">
         ${
-          state.models.length
+          state.modelsLoading
+            ? `<div class="state-msg">Loading available models...</div>`
+            : state.modelsError
+            ? `<div class="state-msg err">Could not load models: ${esc(state.modelsError)}. Check Built-in Engine settings in Servers.</div>`
+            : state.models.length
             ? state.models
                 .map(
                   (m) =>
                     `<button type="button" class="palette-item" data-model="${esc(m.id)}"><span>${esc(m.id)}</span><span style="color:var(--text-muted);font-size:11px;">${esc(m.provider)}</span></button>`,
                 )
                 .join("")
-            : `<div style="font-size:12px;color:var(--text-muted);padding:8px 0;">No models reported by ditch-engine yet. Check Built-in Engine settings in Servers.</div>`
+            : `<div class="state-msg">No models reported by ditch-engine yet. Check Built-in Engine settings in Servers.</div>`
         }
       </div>
     `;
@@ -954,8 +1090,9 @@ function renderSettingsModal(): string {
           <div class="settings-nav-foot">Ditch dGPU · v${esc(state.version)}</div>
         </nav>
         <div class="settings-content">
-          <div style="display:flex;justify-content:flex-end;">
-            <button type="button" class="btn" id="btn-modal-cancel" style="min-height:26px;padding:2px 8px;">Close</button>
+          <div class="settings-content-head">
+            <h2>${heading}</h2>
+            <button type="button" class="btn" id="btn-modal-cancel" style="min-height:28px;padding:2px 10px;">Close</button>
           </div>
           ${content}
         </div>
@@ -984,8 +1121,8 @@ function renderModal(): string {
     ].filter((c) => !state.modalQuery || c.label.toLowerCase().includes(state.modalQuery.toLowerCase()));
     return `<div class="modal-backdrop" id="modal-close"><div class="modal" role="dialog" aria-modal="true" aria-label="Command palette">
       <h2>Command palette</h2>
-      <div class="field"><input id="modal-query" placeholder="Filter commands…" value="${esc(state.modalQuery)}" /></div>
-      <div class="palette-list">${cmds.map((c) => `<button type="button" class="palette-item" data-cmd="${c.id}"><span>${esc(c.label)}</span><span style="color:var(--text-muted);font-family:var(--font-mono);font-size:11px;">${esc(c.hint)}</span></button>`).join("")}</div>
+      <div class="field"><label class="sr-only" for="modal-query">Filter commands</label><input id="modal-query" placeholder="Filter commands..." value="${esc(state.modalQuery)}" /></div>
+      <div class="palette-list">${cmds.length ? cmds.map((c) => `<button type="button" class="palette-item" data-cmd="${c.id}"><span>${esc(c.label)}</span><span style="color:var(--text-muted);font-family:var(--font-mono);font-size:11px;">${esc(c.hint)}</span></button>`).join("") : `<div class="state-msg">No commands match "${esc(state.modalQuery)}".</div>`}</div>
       <div class="modal-actions"><button type="button" class="btn" id="btn-modal-cancel">Close</button></div>
     </div></div>`;
   }
@@ -997,18 +1134,22 @@ function renderModal(): string {
     const focusedObj = state.models.find((m) => m.id === focusedId);
     return `<div class="modal-backdrop" id="modal-close"><div class="modal" style="max-width:640px;" role="dialog" aria-modal="true" aria-label="Select model">
       <h2>Select model</h2>
-      <div class="field"><input id="modal-query" placeholder="Search or enter model ID…" value="${esc(state.modalQuery)}" /></div>
+      <div class="field"><label class="sr-only" for="modal-query">Search or enter model ID</label><input id="modal-query" placeholder="Search or enter model ID..." value="${esc(state.modalQuery)}" /></div>
       <div class="model-picker-grid">
         <div class="palette-list">
           ${
-            list.length
+            state.modelsLoading
+              ? `<div class="state-msg">Loading models from ditch-engine...</div>`
+              : state.modelsError
+              ? `<div class="state-msg err">Failed to load models: ${esc(state.modelsError)}. Check server status or enter an ID manually.</div>`
+              : list.length
               ? list
                   .map(
                     (m) =>
                       `<button type="button" class="palette-item" data-model="${esc(m.id)}" data-hover-model="${esc(m.id)}"><span>${esc(m.id)}</span><span style="color:var(--text-muted);font-size:11px;">${esc(m.provider)}</span></button>`,
                   )
                   .join("")
-              : `<div style="color:var(--text-muted);font-size:12px;padding:8px;">No models returned by endpoint. Type an ID above and press Use typed ID.</div>`
+              : `<div class="state-msg">No models returned by endpoint. Type an ID above and click Use typed ID.</div>`
           }
         </div>
         <div class="model-meta-card">
@@ -1034,16 +1175,26 @@ function renderModal(): string {
     const list = state.files.filter((f) => !state.modalQuery || f.toLowerCase().includes(state.modalQuery.toLowerCase())).slice(0, 80);
     return `<div class="modal-backdrop" id="modal-close"><div class="modal" role="dialog" aria-modal="true" aria-label="Attach file">
       <h2>Attach project file</h2>
-      <div class="field"><input id="modal-query" placeholder="Filter project files…" value="${esc(state.modalQuery)}" /></div>
-      <div class="palette-list">${list.map((f) => `<button type="button" class="palette-item" data-file="${esc(f)}"><span style="font-family:var(--font-mono);font-size:12px;">${esc(f)}</span></button>`).join("")}</div>
+      <div class="field"><label class="sr-only" for="modal-query">Filter project files</label><input id="modal-query" placeholder="Filter project files..." value="${esc(state.modalQuery)}" /></div>
+      <div class="palette-list">
+        ${
+          state.filesLoading
+            ? `<div class="state-msg">Loading project files...</div>`
+            : state.filesError
+            ? `<div class="state-msg err">Could not load files: ${esc(state.filesError)}. Verify ditchd is running.</div>`
+            : list.length === 0
+            ? `<div class="state-msg">${state.modalQuery ? `No files match "${esc(state.modalQuery)}".` : "No files found in workspace root."}</div>`
+            : list.map((f) => `<button type="button" class="palette-item" data-file="${esc(f)}"><span style="font-family:var(--font-mono);font-size:12px;">${esc(f)}</span></button>`).join("")
+        }
+      </div>
       <div class="modal-actions"><button type="button" class="btn" id="btn-modal-cancel">Close</button></div>
     </div></div>`;
   }
 
-  // Projects modal
   return `<div class="modal-backdrop" id="modal-close"><div class="modal" role="dialog" aria-modal="true" aria-label="Projects">
     <h2>Projects & Workspaces</h2>
     <div class="palette-list">
+      ${state.projects.length === 0 ? `<div class="state-msg">No saved projects yet. Add an absolute folder path below.</div>` : ""}
       ${state.projects
         .map(
           (pr) => `<button type="button" class="palette-item" data-select-proj="${esc(pr.path)}">
@@ -1067,11 +1218,13 @@ function renderModal(): string {
 function render() {
   applyTheme();
   const pendingApproval = state.approvals[0];
+  const mobileDrawerOpen = state.sidebarOpen || state.inspectorOpen;
 
   app.innerHTML = `
     <div class="app-frame">
       ${renderTopBar()}
       <div class="workspace-body">
+        ${mobileDrawerOpen ? `<button type="button" class="overlay-scrim" id="overlay-scrim" aria-label="Close open panel"></button>` : ""}
         ${renderSidebar()}
         <div class="center-col">
           <div class="split-panes">
@@ -1084,7 +1237,7 @@ function render() {
         </div>
       </div>
     </div>
-    ${state.toast ? `<div style="position:fixed;bottom:16px;right:16px;background:var(--bg-elevated);border:1px solid var(--accent);color:var(--text-primary);padding:8px 14px;border-radius:8px;font-size:12.5px;z-index:80;">${esc(state.toast)}</div>` : ""}
+    ${state.toast ? `<div role="status" aria-live="polite" style="position:fixed;bottom:16px;right:16px;background:var(--bg-elevated);border:1px solid var(--border-strong);color:var(--text-primary);padding:8px 14px;border-radius:var(--radius-md);font-size:12.5px;z-index:80;">${esc(state.toast)}</div>` : ""}
     ${pendingApproval ? renderApprovalModal(pendingApproval) : ""}
     ${state.modal !== "none" ? renderModal() : ""}
   `;
@@ -1097,8 +1250,14 @@ function render() {
 }
 
 function bindEvents() {
+  document.getElementById("overlay-scrim")?.addEventListener("click", () => {
+    state.sidebarOpen = false;
+    state.inspectorOpen = false;
+    render();
+  });
   document.getElementById("btn-toggle-sidebar")?.addEventListener("click", () => {
     state.sidebarOpen = !state.sidebarOpen;
+    if (window.innerWidth <= 900 && state.sidebarOpen) state.inspectorOpen = false;
     render();
   });
   document.getElementById("btn-new-tab")?.addEventListener("click", () => {
@@ -1119,12 +1278,24 @@ function bindEvents() {
   });
   document.getElementById("btn-toggle-inspector")?.addEventListener("click", async () => {
     state.inspectorOpen = !state.inspectorOpen;
+    if (window.innerWidth <= 900 && state.inspectorOpen) state.sidebarOpen = false;
     if (state.inspectorOpen) await refreshWorkspaceData();
     render();
   });
   document.getElementById("btn-server-status")?.addEventListener("click", async () => {
     state.serverPopOpen = !state.serverPopOpen;
-    if (state.serverPopOpen) state.workspace = await api.workspaceStatus().catch(() => null);
+    if (state.serverPopOpen) {
+      state.workspaceLoading = true;
+      state.workspaceError = "";
+      render();
+      try {
+        state.workspace = await api.workspaceStatus();
+      } catch (err) {
+        state.workspaceError = String(err);
+      } finally {
+        state.workspaceLoading = false;
+      }
+    }
     render();
   });
   document.querySelectorAll<HTMLButtonElement>("[data-srv-tab]").forEach((el) => {
@@ -1193,9 +1364,18 @@ function bindEvents() {
     render();
   });
   document.getElementById("btn-attach-file")?.addEventListener("click", async () => {
-    state.files = await api.files().catch(() => []);
     state.modal = "files";
     state.modalQuery = "";
+    state.filesLoading = true;
+    state.filesError = "";
+    render();
+    try {
+      state.files = await api.files();
+    } catch (err) {
+      state.filesError = String(err);
+    } finally {
+      state.filesLoading = false;
+    }
     render();
   });
   document.getElementById("btn-mode-toggle")?.addEventListener("click", () => void toggleMode());
@@ -1245,14 +1425,47 @@ function bindEvents() {
     });
   });
 
-  // Composer + Slash Commands
+  function applyMention(path: string) {
+    const m = activeMentionQuery();
+    if (m) {
+      state.input = state.input.slice(0, m.start) + state.input.slice(m.start + m.query.length + 1);
+    }
+    if (!state.attachments.includes(path)) state.attachments.push(path);
+    state.mentionIdx = 0;
+    state.mentionDismissed = false;
+    render();
+    const c2 = document.getElementById("composer") as HTMLTextAreaElement | null;
+    c2?.focus();
+    c2?.setSelectionRange(c2.value.length, c2.value.length);
+  }
+
   const composer = document.getElementById("composer") as HTMLTextAreaElement | null;
   composer?.addEventListener("input", () => {
     const prevSlash = activeSlashMatches().length;
+    const prevMention = Boolean(activeMentionQuery());
     state.input = composer.value;
+    state.mentionDismissed = false;
     const nextSlash = activeSlashMatches().length;
-    if (prevSlash !== nextSlash || nextSlash > 0) {
+    const nextMentionQ = activeMentionQuery();
+    if (nextMentionQ && state.files.length === 0 && !state.filesLoading) {
+      state.filesLoading = true;
+      state.filesError = "";
+      void api.files()
+        .then((files) => { state.files = files; })
+        .catch((err) => { state.filesError = String(err); })
+        .finally(() => {
+          state.filesLoading = false;
+          if (activeMentionQuery()) {
+            render();
+            const c2 = document.getElementById("composer") as HTMLTextAreaElement | null;
+            c2?.focus();
+            c2?.setSelectionRange(c2.value.length, c2.value.length);
+          }
+        });
+    }
+    if (prevSlash !== nextSlash || nextSlash > 0 || prevMention !== Boolean(nextMentionQ) || Boolean(nextMentionQ)) {
       state.slashIdx = 0;
+      state.mentionIdx = 0;
       render();
       const c2 = document.getElementById("composer") as HTMLTextAreaElement | null;
       c2?.focus();
@@ -1284,6 +1497,36 @@ function bindEvents() {
         return;
       }
     }
+    const mentions = slash.length === 0 ? activeMentionMatches() : [];
+    if (mentions.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        state.mentionIdx = (state.mentionIdx + 1) % mentions.length;
+        render();
+        (document.getElementById("composer") as HTMLTextAreaElement | null)?.focus();
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        state.mentionIdx = (state.mentionIdx - 1 + mentions.length) % mentions.length;
+        render();
+        (document.getElementById("composer") as HTMLTextAreaElement | null)?.focus();
+        return;
+      }
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        applyMention(mentions[state.mentionIdx] ?? mentions[0]);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        state.mentionDismissed = true;
+        render();
+        (document.getElementById("composer") as HTMLTextAreaElement | null)?.focus();
+        return;
+      }
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       await sendPrompt();
@@ -1297,6 +1540,9 @@ function bindEvents() {
       state.input = "";
       await runSlash(el.dataset.slash!);
     });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-mention]").forEach((el) => {
+    el.addEventListener("click", () => applyMention(el.dataset.mention!));
   });
   document.getElementById("btn-send")?.addEventListener("click", () => void sendPrompt());
   document.getElementById("btn-stop")?.addEventListener("click", async () => {
@@ -1549,9 +1795,10 @@ function bindEvents() {
       | "balanced"
       | "battery"
       | "quiet";
-    const rawLoops = Number((document.getElementById("cfg-dory-loops") as HTMLInputElement).value) || 2;
+    const rawLoops = Number((document.getElementById("cfg-dory-loops") as HTMLInputElement).value) || 1;
     const dory_loops = Math.min(4, Math.max(1, Math.round(rawLoops)));
-    const memory_reserve_mb = Math.max(0, Number((document.getElementById("cfg-memory-reserve") as HTMLInputElement).value) || 0);
+    const rawReserve = (document.getElementById("cfg-memory-reserve") as HTMLInputElement).value;
+    const memory_reserve_mb = Math.max(0, rawReserve === "" ? 512 : Number(rawReserve) || 0);
     const ssd_offload = (document.getElementById("cfg-ssd-offload") as HTMLInputElement).checked;
     const body: Parameters<typeof api.updateConfig>[0] = {
       context_limit,
@@ -1578,24 +1825,35 @@ async function openSettings(tab: SettingsTab) {
 }
 
 async function loadModels() {
-  const m = await api.models().catch(() => null);
-  if (m) {
+  state.modelsLoading = true;
+  state.modelsError = "";
+  try {
+    const m = await api.models();
     state.models = m.models.map((x) => ({
       id: x.id,
       provider: x.owned_by || "active endpoint",
       ownedBy: x.owned_by,
     }));
+    if (m.error) state.modelsError = m.error;
+  } catch (err) {
+    state.modelsError = String(err);
+  } finally {
+    state.modelsLoading = false;
   }
 }
 
 async function refreshWorkspaceData() {
-  const [git, files, ws] = await Promise.all([
+  state.filesLoading = true;
+  state.filesError = "";
+  const [git, filesRes, ws] = await Promise.all([
     api.gitStatus().catch(() => state.git),
-    api.files().catch(() => state.files),
+    api.files().then((data) => ({ data, err: "" })).catch((err) => ({ data: state.files, err: String(err) })),
     api.workspaceStatus().catch(() => state.workspace),
   ]);
   state.git = git;
-  state.files = files;
+  state.files = filesRes.data;
+  state.filesError = filesRes.err;
+  state.filesLoading = false;
   state.workspace = ws;
   if (state.active) {
     state.contextTel = await api.sessionContext(state.active.id).catch(() => state.contextTel);
@@ -1736,11 +1994,11 @@ function connectEvents() {
       if (msg.type === "message_delta" && msg.session_id === aid) {
         state.busy = true;
         state.streamingText += msg.delta;
-        render();
+        patchLiveStreamDom();
       } else if (msg.type === "reasoning_delta" && msg.session_id === aid) {
         state.busy = true;
         state.streamingReasoning += msg.delta;
-        render();
+        patchLiveStreamDom();
       } else if (msg.type === "tool_updated" && msg.session_id === aid) {
         state.liveTools.set(msg.tool_call_id, {
           id: msg.tool_call_id,
@@ -1750,7 +2008,7 @@ function connectEvents() {
           diff: msg.diff,
           duration_ms: msg.duration_ms,
         });
-        render();
+        patchLiveStreamDom();
       } else if (msg.type === "message_completed" && aid && msg.session_id === aid) {
         state.busy = false;
         state.streamingText = "";
@@ -1800,6 +2058,10 @@ window.addEventListener("keydown", (e) => {
       void api.decideApproval(a.id, false, a.args_sha256);
       state.approvals.shift();
       render();
+    } else if (window.innerWidth <= 900 && (state.sidebarOpen || state.inspectorOpen)) {
+      state.sidebarOpen = false;
+      state.inspectorOpen = false;
+      render();
     }
   }
 });
@@ -1809,7 +2071,7 @@ async function boot() {
   try {
     const h = await api.health();
     state.projectRoot = h.project_root;
-    state.model = h.active_model;
+    state.model = h.active_model || "ditch-local";
     state.version = h.version || "0.1.0";
     const [sessions, tel, approvals, git, files, ws, cfg, projs] = await Promise.all([
       api.sessions(),
@@ -1822,6 +2084,8 @@ async function boot() {
       api.projects().catch(() => null),
     ]);
     state.sessions = sessions;
+    state.sessionsLoading = false;
+    state.sessionsError = "";
     state.telemetry = tel;
     state.approvals = approvals;
     state.git = git;
@@ -1829,23 +2093,16 @@ async function boot() {
     state.workspace = ws;
     state.config = cfg;
     if (projs) state.projects = projs.projects;
-    // Prune closed/deleted tabs
     state.openTabIds = state.openTabIds.filter((id) => sessions.some((s) => s.id === id));
     persistTabs();
     connectEvents();
     setInterval(async () => {
       state.telemetry = await api.telemetry().catch(() => state.telemetry);
-      if (
-        !state.busy &&
-        state.modal === "none" &&
-        !state.serverPopOpen &&
-        document.activeElement?.tagName !== "INPUT" &&
-        document.activeElement?.tagName !== "TEXTAREA"
-      ) {
-        render();
-      }
+      patchTelemetryDom();
     }, 6000);
   } catch (err) {
+    state.sessionsLoading = false;
+    state.sessionsError = String(err);
     state.error = `Cannot reach ditchd: ${err}`;
   }
   render();

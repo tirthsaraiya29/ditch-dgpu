@@ -43,7 +43,7 @@ ditch_status_t DoryRecurrentState::set_loop_count(uint8_t new_loops) noexcept {
 }
 
 void DoryRecurrentState::update_loop(uint8_t loop_idx, const std::vector<float>& delta) noexcept {
-    if (loop_idx >= loop_count_) {
+    if (loop_idx >= per_loop_state_.size()) {
         return;
     }
     auto& st = per_loop_state_[loop_idx];
@@ -54,7 +54,7 @@ void DoryRecurrentState::update_loop(uint8_t loop_idx, const std::vector<float>&
 }
 
 const std::vector<float>& DoryRecurrentState::loop_state(uint8_t loop_idx) const {
-    if (loop_idx >= loop_count_) {
+    if (loop_idx >= per_loop_state_.size()) {
         throw std::out_of_range("Dory loop index out of range");
     }
     return per_loop_state_[loop_idx];
@@ -65,15 +65,13 @@ void DoryRecurrentState::save_snapshot(std::vector<std::vector<float>>& out) con
 }
 
 void DoryRecurrentState::restore_snapshot(const std::vector<std::vector<float>>& snap) {
-    if (snap.size() == loop_count_) {
+    if (snap.size() == loop_count_ && per_loop_state_.size() == loop_count_) {
         per_loop_state_ = snap;
     }
 }
 
 void DoryRecurrentState::clear() noexcept {
-    for (auto& s : per_loop_state_) {
-        std::fill(s.begin(), s.end(), 0.0f);
-    }
+    per_loop_state_.clear();
     leases_.clear();
 }
 

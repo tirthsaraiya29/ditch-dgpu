@@ -108,7 +108,7 @@ async fn main() -> Result<()> {
             }
             println!(
                 "Model:              {}",
-                std::env::var("DITCH_MODEL").unwrap_or_else(|_| "local-model".into())
+                std::env::var("DITCH_MODEL").unwrap_or_else(|_| "ditch-local".into())
             );
             if let Ok(client) = DaemonClient::new(&args.server) {
                 match client.health().await {

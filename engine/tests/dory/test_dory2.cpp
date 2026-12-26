@@ -3,6 +3,7 @@
 #include "memory/memory.hpp"
 #include <cassert>
 #include <cmath>
+#include <stdexcept>
 #include <vector>
 
 int main() {
@@ -40,6 +41,25 @@ int main() {
     assert(sr.committed_tokens.size() == 2 && sr.committed_tokens[1] == 99);
     assert(st.loop_state(0)[0] == 0.0f); /* rolled back cleanly */
 
+    st.clear();
+    assert(budget.snapshot().active_allocations == 0);
+    assert(budget.snapshot().recurrent_state_bytes == 0);
+
+    // Calling update_loop after clear() must not mutate unleased memory.
+    st.update_loop(0, std::vector<float>(32, 5.0f));
+    assert(budget.snapshot().active_allocations == 0);
+    bool threw = false;
+    try {
+        (void)st.loop_state(0);
+    } catch (const std::out_of_range&) {
+        threw = true;
+    }
+    assert(threw);
+
+    // set_loop_count() re-allocates and acquires fresh leases.
+    assert(st.set_loop_count(2) == DITCH_OK);
+    assert(budget.snapshot().active_allocations == 2);
+    assert(st.loop_state(0)[0] == 0.0f);
     st.clear();
     assert(budget.snapshot().active_allocations == 0);
     return 0;

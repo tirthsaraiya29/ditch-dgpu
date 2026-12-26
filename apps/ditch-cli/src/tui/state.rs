@@ -326,7 +326,7 @@ impl AppState {
             attachments: Vec::new(),
             queued_prompts: Vec::new(),
             mode: AgentMode::Build,
-            model: "local-model".into(),
+            model: "ditch-local".into(),
             provider: "Local".into(),
             variant_idx: 0,
             endpoint: "http://127.0.0.1:8080/v1".into(),

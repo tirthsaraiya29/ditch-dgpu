@@ -29,7 +29,7 @@ impl Default for InferenceConfig {
             model: std::env::var("DITCH_MODEL").unwrap_or_else(|_| "ditch-local".into()),
             api_key: None,
             request_timeout: Duration::from_secs(180),
-            dory_loops: None,
+            dory_loops: Some(1),
             power_mode: Some("balanced".into()),
             backend: Some("auto".into()),
             memory_reserve_mb: Some(512),
@@ -131,6 +131,12 @@ impl InferenceClient {
     }
 
     pub async fn list_models(&self) -> Result<Vec<ModelInfo>> {
+        if self.config.base_url.trim() == BUILTIN_ENGINE_URI {
+            return Ok(vec![ModelInfo {
+                id: self.config.model.clone(),
+                owned_by: Some("ditch-engine".into()),
+            }]);
+        }
         let endpoint = format!("{}/models", self.config.base_url.trim_end_matches('/'));
         let mut req = self.http.get(&endpoint).timeout(Duration::from_secs(5));
         if let Some(key) = &self.config.api_key {
@@ -169,14 +175,41 @@ impl InferenceClient {
         cancel: CancellationToken,
         mut on_event: impl FnMut(StreamEvent),
     ) -> Result<CompletionSummary> {
-        let endpoint = format!(
-            "{}/chat/completions",
-            self.config.base_url.trim_end_matches('/')
-        );
         let model = model_override
             .filter(|m| !m.trim().is_empty())
             .unwrap_or(&self.config.model)
             .to_owned();
+
+        if self.config.base_url.trim() == BUILTIN_ENGINE_URI {
+            if cancel.is_cancelled() {
+                bail!("generation cancelled");
+            }
+            self.config.validate()?;
+            let dory_loops = self.config.dory_loops.unwrap_or(1);
+            let power_mode = self.config.power_mode.as_deref().unwrap_or("balanced");
+            let backend = self.config.backend.as_deref().unwrap_or("auto");
+            let memory_reserve_mb = self.config.memory_reserve_mb.unwrap_or(512);
+            let engine = crate::NativeEngine::new(
+                dory_loops,
+                power_mode,
+                backend,
+                Some(memory_reserve_mb),
+            )
+            .context("initializing built-in ditch-engine")?;
+            let tm = engine.telemetry().ok();
+            let active_backend = tm
+                .as_ref()
+                .map(|t| t.active_backend.as_str())
+                .unwrap_or(backend);
+            bail!(
+                "built-in ditch-engine ready (model='{model}', backend='{active_backend}', power_mode='{power_mode}', dory_loops={dory_loops}, memory_reserve_mb={memory_reserve_mb}), but no local GGUF checkpoint is loaded for this session"
+            );
+        }
+
+        let endpoint = format!(
+            "{}/chat/completions",
+            self.config.base_url.trim_end_matches('/')
+        );
 
         let messages = build_api_messages(history);
         let body = ChatRequest {
@@ -622,11 +655,41 @@ mod tests {
     #[test]
     fn config_serde_defaults_missing_optional_fields() {
         let cfg: InferenceConfig = serde_json::from_str("{}").unwrap();
-        assert_eq!(cfg.dory_loops, None);
+        assert_eq!(cfg.dory_loops, Some(1));
         assert_eq!(cfg.power_mode.as_deref(), Some("balanced"));
         assert_eq!(cfg.backend.as_deref(), Some("auto"));
         assert_eq!(cfg.memory_reserve_mb, Some(512));
         assert!(cfg.validate().is_ok());
+    }
+
+    #[tokio::test]
+    async fn builtin_engine_list_models_runs_in_process() {
+        let client = InferenceClient::new(InferenceConfig::default()).unwrap();
+        let models = client.list_models().await.unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, client.config().model);
+        assert_eq!(models[0].owned_by.as_deref(), Some("ditch-engine"));
+    }
+
+    #[tokio::test]
+    async fn builtin_engine_stream_complete_reports_missing_model_and_honors_cancel() {
+        let client = InferenceClient::new(InferenceConfig::default()).unwrap();
+        let err = client
+            .stream_complete(&[], None, &[], CancellationToken::new(), |_| {})
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("GGUF checkpoint"), "unexpected error: {err}");
+        assert!(!err.contains("scheme"), "should not fail with reqwest scheme error: {err}");
+
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let cancelled = client
+            .stream_complete(&[], None, &[], cancel, |_| {})
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(cancelled.contains("cancelled"), "unexpected error: {cancelled}");
     }
 
     #[test]

@@ -23,6 +23,11 @@ pub struct RuntimeConfig {
     pub auto_accept_permissions: bool,
     pub context_limit: u64,
     pub theme: String,
+    pub engine_backend: String,
+    pub power_mode: String,
+    pub dory_loops: u8,
+    pub memory_reserve_mb: u64,
+    pub ssd_offload: bool,
 }
 
 impl RuntimeConfig {
@@ -37,6 +42,11 @@ impl RuntimeConfig {
             auto_accept_permissions: false,
             context_limit: 128_000,
             theme: "dark".into(),
+            engine_backend: defaults.backend.unwrap_or_else(|| "auto".into()),
+            power_mode: defaults.power_mode.unwrap_or_else(|| "balanced".into()),
+            dory_loops: defaults.dory_loops.unwrap_or(1),
+            memory_reserve_mb: defaults.memory_reserve_mb.unwrap_or(512),
+            ssd_offload: false,
         }
     }
 
@@ -45,6 +55,10 @@ impl RuntimeConfig {
             base_url: self.api_base.clone(),
             model: self.model.clone(),
             api_key: self.api_key.clone(),
+            dory_loops: Some(self.dory_loops),
+            power_mode: Some(self.power_mode.clone()),
+            backend: Some(self.engine_backend.clone()),
+            memory_reserve_mb: Some(self.memory_reserve_mb),
             ..Default::default()
         }
     }

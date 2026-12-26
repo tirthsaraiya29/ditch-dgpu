@@ -100,6 +100,14 @@ ditch_status_t ditch_engine_create(const ditch_engine_config_t* cfg, ditch_engin
 void ditch_engine_destroy(ditch_engine_t* engine);
 ditch_status_t ditch_engine_memory_stats(const ditch_engine_t* engine, ditch_memory_stats_t* out);
 ditch_status_t ditch_engine_get_telemetry(const ditch_engine_t* engine, ditch_engine_telemetry_t* out);
+ditch_status_t ditch_engine_set_telemetry_sample(
+    ditch_engine_t* engine,
+    uint64_t io_ns,
+    uint64_t cpu_ns,
+    uint64_t vk_ns,
+    uint64_t npu_ns,
+    uint64_t sync_ns
+);
 ditch_status_t ditch_engine_set_power_mode(ditch_engine_t* engine, ditch_power_mode_t mode);
 
 ditch_status_t ditch_session_create(ditch_engine_t* engine, uint64_t session_id, uint8_t dory_loops, ditch_session_t** out);

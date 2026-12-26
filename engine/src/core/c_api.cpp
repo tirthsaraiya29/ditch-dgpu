@@ -82,10 +82,40 @@ ditch_status_t ditch_engine_get_telemetry(const ditch_engine_t* engine, ditch_en
     out->power_mode = engine->config.power_mode;
     out->worker_threads = engine->config.max_threads > 0
         ? engine->config.max_threads
-        : ditch::backends::recommended_threads(engine->hw.logical_cores, engine->config.power_mode);
+        : ditch::backends::recommended_threads(engine->hw.physical_cores, engine->config.power_mode);
     out->dory_loop_count = engine->config.dory_loop_count;
     out->ssd_stream_enabled = engine->config.allow_ssd_stream;
-    out->bottleneck = "balanced";
+
+    ditch::runtime::StageTimings tm{};
+    tm.io_ns = engine->io_ns.load(std::memory_order_acquire);
+    tm.cpu_ns = engine->cpu_ns.load(std::memory_order_acquire);
+    tm.vk_ns = engine->vk_ns.load(std::memory_order_acquire);
+    tm.npu_ns = engine->npu_ns.load(std::memory_order_acquire);
+    tm.sync_ns = engine->sync_ns.load(std::memory_order_acquire);
+
+    out->io_ns = tm.io_ns;
+    out->cpu_ns = tm.cpu_ns;
+    out->vk_ns = tm.vk_ns;
+    out->npu_ns = tm.npu_ns;
+    out->sync_ns = tm.sync_ns;
+    out->bottleneck = tm.classify_bottleneck();
+    return DITCH_OK;
+}
+
+ditch_status_t ditch_engine_set_telemetry_sample(
+    ditch_engine_t* engine,
+    uint64_t io_ns,
+    uint64_t cpu_ns,
+    uint64_t vk_ns,
+    uint64_t npu_ns,
+    uint64_t sync_ns
+) {
+    if (!engine) return DITCH_ERR_INVALID_ARG;
+    engine->io_ns.store(io_ns, std::memory_order_release);
+    engine->cpu_ns.store(cpu_ns, std::memory_order_release);
+    engine->vk_ns.store(vk_ns, std::memory_order_release);
+    engine->npu_ns.store(npu_ns, std::memory_order_release);
+    engine->sync_ns.store(sync_ns, std::memory_order_release);
     return DITCH_OK;
 }
 

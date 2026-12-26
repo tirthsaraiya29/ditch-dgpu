@@ -43,6 +43,36 @@ float cpu_dot_q4_0_f32_dispatch(const quant::BlockQ4_0* a, const float* b, size_
     return quant::dot_q4_0_f32(a, b, n_blocks);
 }
 
+float cpu_dot_gguf_q8_0_f32_dispatch(const quant::GgufBlockQ8_0* a, const float* b, size_t n_blocks) noexcept {
+#if defined(DITCH_HAS_AVX2)
+    static const bool use_avx2 = core::probe_hardware().has_avx2;
+    if (use_avx2 && n_blocks > 0) {
+        return cpu_dot_gguf_q8_0_f32_avx2(a, b, n_blocks);
+    }
+#endif
+    return quant::dot_gguf_q8_0_f32(a, b, n_blocks);
+}
+
+float cpu_dot_gguf_q4_0_f32_dispatch(const quant::GgufBlockQ4_0* a, const float* b, size_t n_blocks) noexcept {
+#if defined(DITCH_HAS_AVX2)
+    static const bool use_avx2 = core::probe_hardware().has_avx2;
+    if (use_avx2 && n_blocks > 0) {
+        return cpu_dot_gguf_q4_0_f32_avx2(a, b, n_blocks);
+    }
+#endif
+    return quant::dot_gguf_q4_0_f32(a, b, n_blocks);
+}
+
+float cpu_dot_q8_k_f32_dispatch(const quant::GgufBlockQ8_K* a, const float* b, size_t n_blocks) noexcept {
+#if defined(DITCH_HAS_AVX2)
+    static const bool use_avx2 = core::probe_hardware().has_avx2;
+    if (use_avx2 && n_blocks > 0) {
+        return cpu_dot_q8_k_f32_avx2(a, b, n_blocks);
+    }
+#endif
+    return quant::dot_q8_k_f32(a, b, n_blocks);
+}
+
 void cpu_rmsnorm(const float* x, const float* weight, float* out, size_t n, float eps) noexcept {
     if (n == 0) return;
     float ss = 0.0f;
@@ -85,15 +115,15 @@ void cpu_matmul_f32(const float* a, const float* b, float* c, size_t m, size_t n
     }
 }
 
-uint32_t recommended_threads(uint32_t logical_cores, ditch_power_mode_t mode) noexcept {
-    uint32_t c = logical_cores == 0 ? 1u : logical_cores;
+uint32_t recommended_threads(uint32_t physical_cores, ditch_power_mode_t mode) noexcept {
+    uint32_t c = physical_cores == 0 ? 1u : physical_cores;
     switch (mode) {
-        case DITCH_POWER_PERFORMANCE: return c > 2 ? c - 1 : c;
-        case DITCH_POWER_BALANCED: return std::max(1u, c / 2);
-        case DITCH_POWER_BATTERY: return std::max(1u, c / 4);
-        case DITCH_POWER_QUIET: return std::max(1u, c / 4);
+        case DITCH_POWER_PERFORMANCE: return c;
+        case DITCH_POWER_BALANCED: return std::max(1u, (c * 3u) / 4u);
+        case DITCH_POWER_BATTERY: return std::max(1u, c / 2u);
+        case DITCH_POWER_QUIET: return std::max(1u, c / 4u);
     }
-    return std::max(1u, c / 2);
+    return std::max(1u, (c * 3u) / 4u);
 }
 
 BackendCapabilities probe_cpu() noexcept {

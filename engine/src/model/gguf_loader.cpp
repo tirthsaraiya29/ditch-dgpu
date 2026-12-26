@@ -1,4 +1,6 @@
 #include "model/gguf_loader.hpp"
+#include <algorithm>
+#include <cctype>
 #include <cstring>
 
 namespace ditch::model {
@@ -10,6 +12,14 @@ constexpr size_t kMaxStringLen = 16u * 1024u * 1024u;
 constexpr uint64_t kMaxTensors = 65536u;
 constexpr uint64_t kMaxKvEntries = 65536u;
 constexpr uint32_t kMaxDims = 8u;
+
+std::string to_lower_ascii(const std::string& s) {
+    std::string out = s;
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return out;
+}
 
 struct Reader {
     const uint8_t* data;
@@ -50,45 +60,99 @@ bool map_ggml_type(uint32_t raw, core::DType& out) noexcept {
         case 0: out = core::DType::F32; return true;
         case 1: out = core::DType::F16; return true;
         case 2: out = core::DType::Q4_0; return true;
+        case 3: out = core::DType::Q4_1; return true;
+        case 6: out = core::DType::Q5_0; return true;
+        case 7: out = core::DType::Q5_1; return true;
         case 8: out = core::DType::Q8_0; return true;
+        case 12: out = core::DType::Q4_K; return true;
+        case 13: out = core::DType::Q5_K; return true;
+        case 14: out = core::DType::Q6_K; return true;
+        case 15: out = core::DType::Q8_K; return true;
+        case 16: out = core::DType::IQ2_XXS; return true;
+        case 21: out = core::DType::IQ3_S; return true;
+        case 23: out = core::DType::IQ4_XS; return true;
         case 24: out = core::DType::I8; return true;
         case 30: out = core::DType::BF16; return true;
         default: return false;
     }
 }
 
-bool skip_kv_value(Reader& r, uint32_t vtype, std::string* captured_str, uint32_t* captured_u32) {
+struct KvCapture {
+    std::string* str = nullptr;
+    uint32_t* u32 = nullptr;
+    int32_t* i32 = nullptr;
+    float* f32 = nullptr;
+    uint64_t* u64 = nullptr;
+    uint64_t* array_count = nullptr;
+};
+
+bool skip_kv_value(Reader& r, uint32_t vtype, KvCapture* cap) {
     switch (vtype) {
         case 0: case 1: case 7: return r.skip(1); /* u8/i8/bool */
         case 2: case 3: return r.skip(2);         /* u16/i16 */
         case 4: {                                 /* u32 */
             uint32_t v = 0;
             if (!r.read_pod(v)) return false;
-            if (captured_u32) *captured_u32 = v;
+            if (cap && cap->u32) *cap->u32 = v;
             return true;
         }
-        case 5: case 6: return r.skip(4);         /* i32/f32 */
+        case 5: {                                 /* i32 */
+            int32_t v = 0;
+            if (!r.read_pod(v)) return false;
+            if (cap && cap->i32) *cap->i32 = v;
+            return true;
+        }
+        case 6: {                                 /* f32 */
+            float v = 0.0f;
+            if (!r.read_pod(v)) return false;
+            if (cap && cap->f32) *cap->f32 = v;
+            return true;
+        }
         case 8: {                                 /* string */
             std::string s;
             if (!r.read_string(s)) return false;
-            if (captured_str) *captured_str = std::move(s);
+            if (cap && cap->str) *cap->str = std::move(s);
             return true;
         }
         case 9: {                                 /* array */
             uint32_t elem_type = 0;
             uint64_t count = 0;
             if (!r.read_pod(elem_type) || !r.read_pod(count) || count > 1000000u) return false;
+            if (cap && cap->array_count) *cap->array_count = count;
             for (uint64_t i = 0; i < count; ++i) {
-                if (!skip_kv_value(r, elem_type, nullptr, nullptr)) return false;
+                if (!skip_kv_value(r, elem_type, nullptr)) return false;
             }
             return true;
         }
-        case 10: case 11: case 12: return r.skip(8); /* u64/i64/f64 */
+        case 10: {                                /* u64 */
+            uint64_t v = 0;
+            if (!r.read_pod(v)) return false;
+            if (cap && cap->u64) *cap->u64 = v;
+            return true;
+        }
+        case 11: case 12: return r.skip(8);       /* i64/f64 */
         default: return false;
     }
 }
 
 } // namespace
+
+ModelFamily classify_model_family(const std::string& arch, const std::string& model_name) noexcept {
+    std::string a = to_lower_ascii(arch);
+    std::string n = to_lower_ascii(model_name);
+    auto has = [&](const char* needle) {
+        return a.find(needle) != std::string::npos || n.find(needle) != std::string::npos;
+    };
+    if (has("dory") || has("nemotron_dory")) return ModelFamily::Dory2;
+    if (has("qwen4")) return ModelFamily::Qwen4;
+    if (has("qwen3")) return ModelFamily::Qwen3;
+    if (has("gemma4")) return ModelFamily::Gemma4;
+    if (has("mellum")) return ModelFamily::Mellum;
+    if (has("mamba")) return ModelFamily::Mamba;
+    if (has("ornith")) return ModelFamily::Ornith;
+    if (has("inkling2") || has("inkling")) return ModelFamily::Inkling2;
+    return ModelFamily::Dense;
+}
 
 ditch_status_t parse_gguf_bytes(const uint8_t* data, size_t size, ModelManifest& out, std::string& err) {
     out = ModelManifest{};
@@ -130,28 +194,69 @@ ditch_status_t parse_gguf_bytes(const uint8_t* data, size_t size, ModelManifest&
         }
         std::string sval;
         uint32_t uval = 0;
-        bool has_s = (vtype == 8);
-        bool has_u = (vtype == 4);
-        if (!skip_kv_value(r, vtype, has_s ? &sval : nullptr, has_u ? &uval : nullptr)) {
+        int32_t ival = 0;
+        float fval = 0.0f;
+        uint64_t u64val = 0;
+        uint64_t arr_count = 0;
+        KvCapture cap{};
+        if (vtype == 8) cap.str = &sval;
+        else if (vtype == 4) cap.u32 = &uval;
+        else if (vtype == 5) cap.i32 = &ival;
+        else if (vtype == 6) cap.f32 = &fval;
+        else if (vtype == 10) cap.u64 = &u64val;
+        else if (vtype == 9) cap.array_count = &arr_count;
+
+        if (!skip_kv_value(r, vtype, &cap)) {
             err = "invalid GGUF metadata value for key: " + key;
             return DITCH_ERR_PARSE;
         }
-        if (has_s) {
+        if (vtype == 8) {
             out.metadata[key] = sval;
             if (key == "general.architecture") {
                 out.architecture = sval;
-                if (sval == "dory" || sval == "dory2" || sval == "nemotron_dory") {
-                    out.is_dory2 = true;
-                }
+            } else if (key == "general.name") {
+                out.model_name = sval;
             }
-        } else if (has_u) {
+        } else if (vtype == 4) {
             if (key.ends_with(".context_length")) out.context_length = uval;
             else if (key.ends_with(".block_count")) out.layer_count = uval;
             else if (key.ends_with(".embedding_length")) out.embedding_dim = uval;
             else if (key.ends_with(".attention.head_count")) out.head_count = uval;
             else if (key.ends_with(".attention.head_count_kv")) out.kv_head_count = uval;
+            else if (key.ends_with(".attention.sliding_window")) out.sliding_window = uval;
+            else if (key.ends_with(".expert_count")) out.expert_count = uval;
+            else if (key.ends_with(".expert_used_count")) out.expert_used_count = uval;
+            else if (key.ends_with(".ssm.conv_kernel")) out.ssm_conv_kernel = uval;
+            else if (key.ends_with(".ssm.state_size")) out.ssm_state_size = uval;
+            else if (key.ends_with(".ssm.inner_size")) out.ssm_inner_size = uval;
+            else if (key.ends_with(".ssm.group_count")) out.ssm_group_count = uval;
+        } else if (vtype == 5) {
+            if (ival > 0) {
+                uint32_t uv = static_cast<uint32_t>(ival);
+                if (key.ends_with(".attention.sliding_window")) out.sliding_window = uv;
+                else if (key.ends_with(".expert_count")) out.expert_count = uv;
+                else if (key.ends_with(".expert_used_count")) out.expert_used_count = uv;
+                else if (key.ends_with(".ssm.conv_kernel")) out.ssm_conv_kernel = uv;
+                else if (key.ends_with(".ssm.state_size")) out.ssm_state_size = uv;
+                else if (key.ends_with(".ssm.inner_size")) out.ssm_inner_size = uv;
+                else if (key.ends_with(".ssm.group_count")) out.ssm_group_count = uv;
+            }
+        } else if (vtype == 6) {
+            if (key.ends_with(".rope.freq_base")) out.rope_freq_base = fval;
+            else if (key.ends_with(".attention.layer_norm_rms_epsilon")) out.rms_norm_eps = fval;
+        } else if (vtype == 10) {
+            if (key == "tokenizer.ggml.vocab_size" || key == "general.vocab_size") {
+                out.vocab_size = u64val;
+            }
+        } else if (vtype == 9) {
+            if (key == "tokenizer.ggml.tokens") {
+                out.vocab_size = arr_count;
+            }
         }
     }
+
+    out.family = classify_model_family(out.architecture, out.model_name);
+    out.is_dory2 = (out.family == ModelFamily::Dory2);
 
     out.tensors.reserve(static_cast<size_t>(tensor_count));
     for (uint64_t i = 0; i < tensor_count; ++i) {
@@ -185,6 +290,10 @@ ditch_status_t parse_gguf_bytes(const uint8_t* data, size_t size, ModelManifest&
         }
         if (!ti.shape.checked_bytes(ti.dtype, ti.byte_size)) {
             err = "tensor byte size overflow or unaligned block for: " + ti.name;
+            return DITCH_ERR_PARSE;
+        }
+        if (!core::checked_add_u64(out.total_tensor_bytes, ti.byte_size, out.total_tensor_bytes)) {
+            err = "total tensor bytes overflow at: " + ti.name;
             return DITCH_ERR_PARSE;
         }
         out.tensors.push_back(std::move(ti));

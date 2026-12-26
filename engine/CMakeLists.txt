@@ -65,6 +65,7 @@ set(DITCH_ENGINE_SOURCES
   src/graph/graph.cpp
   src/arch/dense.cpp
   src/arch/dory2.cpp
+  src/arch/registry.cpp
   src/cache/kv_cache.cpp
   src/cache/recurrent_state.cpp
   src/sampling/sampling.cpp

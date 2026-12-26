@@ -564,6 +564,20 @@ async fn upsert_provider(
         .into_response()
 }
 
+fn config_json(cfg: &crate::state::RuntimeConfig) -> serde_json::Value {
+    let mut v = serde_json::to_value(cfg.view()).unwrap_or_default();
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert("auto_accept_permissions".into(), serde_json::json!(cfg.auto_accept_permissions));
+        obj.insert("context_limit".into(), serde_json::json!(cfg.context_limit));
+        obj.insert("engine_backend".into(), serde_json::json!(cfg.engine_backend));
+        obj.insert("power_mode".into(), serde_json::json!(cfg.power_mode));
+        obj.insert("dory_loops".into(), serde_json::json!(cfg.dory_loops));
+        obj.insert("memory_reserve_mb".into(), serde_json::json!(cfg.memory_reserve_mb));
+        obj.insert("ssd_offload".into(), serde_json::json!(cfg.ssd_offload));
+    }
+    v
+}
+
 async fn get_config(
     State(state): State<AppState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -573,15 +587,10 @@ async fn get_config(
         return resp;
     }
     let cfg = state.config.read().await;
-    let mut v = serde_json::to_value(cfg.view()).unwrap_or_default();
-    if let Some(obj) = v.as_object_mut() {
-        obj.insert("auto_accept_permissions".into(), serde_json::json!(cfg.auto_accept_permissions));
-        obj.insert("context_limit".into(), serde_json::json!(cfg.context_limit));
-    }
-    Json(v).into_response()
+    Json(config_json(&cfg)).into_response()
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct UpdateConfigBody {
     api_base: Option<String>,
     model: Option<String>,
@@ -591,6 +600,11 @@ struct UpdateConfigBody {
     auto_accept_permissions: Option<bool>,
     context_limit: Option<u64>,
     theme: Option<String>,
+    engine_backend: Option<String>,
+    power_mode: Option<String>,
+    dory_loops: Option<u8>,
+    memory_reserve_mb: Option<u64>,
+    ssd_offload: Option<bool>,
 }
 
 async fn update_config(
@@ -603,6 +617,7 @@ async fn update_config(
         return resp;
     }
     let mut cfg = state.config.write().await;
+    let mut next = cfg.clone();
     if let Some(url) = body.api_base.filter(|u| !u.trim().is_empty()) {
         if url.trim() != ditch_core::BUILTIN_ENGINE_URI {
             return (
@@ -611,35 +626,79 @@ async fn update_config(
             )
                 .into_response();
         }
-        cfg.api_base = ditch_core::BUILTIN_ENGINE_URI.to_owned();
+        next.api_base = ditch_core::BUILTIN_ENGINE_URI.to_owned();
     }
     if let Some(model) = body.model.filter(|m| !m.trim().is_empty()) {
-        cfg.model = model.trim().to_owned();
+        next.model = model.trim().to_owned();
     }
     if let Some(key) = body.api_key {
-        cfg.api_key = if key.trim().is_empty() { None } else { Some(key) };
+        next.api_key = if key.trim().is_empty() { None } else { Some(key) };
     }
     if let Some(mode) = body.default_mode {
-        cfg.default_mode = mode;
+        next.default_mode = mode;
     }
     if let Some(auto) = body.auto_approve_reads {
-        cfg.auto_approve_reads = auto;
+        next.auto_approve_reads = auto;
     }
     if let Some(auto_accept) = body.auto_accept_permissions {
-        cfg.auto_accept_permissions = auto_accept;
+        next.auto_accept_permissions = auto_accept;
     }
     if let Some(limit) = body.context_limit.filter(|&l| l >= 1024) {
-        cfg.context_limit = limit;
+        next.context_limit = limit;
     }
     if let Some(theme) = body.theme.filter(|t| matches!(t.as_str(), "dark" | "light" | "system")) {
-        cfg.theme = theme;
+        next.theme = theme;
     }
-    let mut v = serde_json::to_value(cfg.view()).unwrap_or_default();
-    if let Some(obj) = v.as_object_mut() {
-        obj.insert("auto_accept_permissions".into(), serde_json::json!(cfg.auto_accept_permissions));
-        obj.insert("context_limit".into(), serde_json::json!(cfg.context_limit));
+    if let Some(backend) = body.engine_backend {
+        let normalized = backend.trim().to_ascii_lowercase();
+        if matches!(normalized.as_str(), "cuda" | "cublas" | "tensorrt") {
+            return (
+                StatusCode::BAD_REQUEST,
+                format!("unsupported backend '{backend}': Ditch dGPU does not allow CUDA backends"),
+            )
+                .into_response();
+        }
+        if !matches!(normalized.as_str(), "auto" | "cpu" | "vulkan" | "mlx" | "npu") {
+            return (
+                StatusCode::BAD_REQUEST,
+                format!("unknown backend '{backend}': expected auto, cpu, vulkan, mlx, or npu"),
+            )
+                .into_response();
+        }
+        next.engine_backend = normalized;
     }
-    Json(v).into_response()
+    if let Some(mode) = body.power_mode {
+        let normalized = mode.trim().to_ascii_lowercase();
+        if !matches!(normalized.as_str(), "performance" | "balanced" | "battery" | "quiet") {
+            return (
+                StatusCode::BAD_REQUEST,
+                format!("unknown power_mode '{mode}': expected performance, balanced, battery, or quiet"),
+            )
+                .into_response();
+        }
+        next.power_mode = normalized;
+    }
+    if let Some(loops) = body.dory_loops {
+        if !(1..=4).contains(&loops) {
+            return (
+                StatusCode::BAD_REQUEST,
+                format!("dory_loops must be between 1 and 4, got {loops}"),
+            )
+                .into_response();
+        }
+        next.dory_loops = loops;
+    }
+    if let Some(mb) = body.memory_reserve_mb {
+        next.memory_reserve_mb = mb;
+    }
+    if let Some(offload) = body.ssd_offload {
+        next.ssd_offload = offload;
+    }
+    if let Err(err) = next.inference_config().validate() {
+        return (StatusCode::BAD_REQUEST, format!("{err:#}")).into_response();
+    }
+    *cfg = next;
+    Json(config_json(&cfg)).into_response()
 }
 
 async fn get_telemetry(
@@ -658,9 +717,30 @@ async fn get_telemetry(
     let snap = state.telemetry.lock().await.snapshot(
         &cfg.api_base,
         inference_reachable,
-        Some(cfg.model),
+        Some(cfg.model.clone()),
     );
-    Json(snap).into_response()
+    let mut v = serde_json::to_value(&snap).unwrap_or_default();
+    if let Some(obj) = v.as_object_mut() {
+        let caps = ditch_core::NativeEngine::probe_capabilities().ok();
+        let native = ditch_core::NativeEngine::new(
+            cfg.dory_loops,
+            &cfg.power_mode,
+            &cfg.engine_backend,
+            Some(cfg.memory_reserve_mb),
+        )
+        .ok()
+        .and_then(|e| e.telemetry().ok());
+        obj.insert("engine".into(), serde_json::json!({
+            "backend": cfg.engine_backend,
+            "power_mode": cfg.power_mode,
+            "dory_loops": cfg.dory_loops,
+            "memory_reserve_mb": cfg.memory_reserve_mb,
+            "ssd_offload": cfg.ssd_offload,
+            "capabilities": caps,
+            "telemetry": native,
+        }));
+    }
+    Json(v).into_response()
 }
 
 async fn list_approvals(
@@ -1128,5 +1208,99 @@ async fn handle_ws(mut socket: WebSocket, state: AppState) {
                 _ => continue,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::AuthStore;
+    use crate::state::{default_providers, RuntimeConfig};
+    use ditch_core::{SessionStore, TelemetryCollector, ToolExecutor};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use tokio::sync::{broadcast, Mutex, RwLock};
+
+    fn test_state(name: &str) -> (AppState, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("ditch-routes-test-{name}-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SessionStore::new(dir.join("sessions")).unwrap();
+        let tools = ToolExecutor::new(&dir).unwrap();
+        let cfg = RuntimeConfig::from_env();
+        let auth = AuthStore::open(dir.join("devices.json")).unwrap();
+        let (events, _) = broadcast::channel(16);
+        let state = AppState {
+            store,
+            tools: Arc::new(RwLock::new(tools)),
+            projects: Arc::new(RwLock::new(vec![dir.clone()])),
+            providers: Arc::new(RwLock::new(default_providers(&cfg.api_base, &cfg.model, false))),
+            config: Arc::new(RwLock::new(cfg)),
+            auth: Arc::new(Mutex::new(auth)),
+            telemetry: Arc::new(Mutex::new(TelemetryCollector::new())),
+            events,
+            active_runs: Arc::new(Mutex::new(HashMap::new())),
+            approvals: Arc::new(Mutex::new(HashMap::new())),
+            listen_addr: "127.0.0.1:4190".into(),
+            started_at: Instant::now(),
+        };
+        (state, dir)
+    }
+
+    #[tokio::test]
+    async fn config_round_trip_and_validation() {
+        let (state, dir) = test_state("config");
+        let addr: SocketAddr = "127.0.0.1:12345".parse().unwrap();
+
+        let update_resp = update_config(
+            State(state.clone()),
+            ConnectInfo(addr),
+            HeaderMap::new(),
+            Json(UpdateConfigBody {
+                engine_backend: Some("vulkan".into()),
+                power_mode: Some("quiet".into()),
+                dory_loops: Some(3),
+                memory_reserve_mb: Some(1024),
+                ssd_offload: Some(true),
+                ..Default::default()
+            }),
+        )
+        .await;
+        assert_eq!(update_resp.status(), StatusCode::OK);
+
+        let get_resp = get_config(State(state.clone()), ConnectInfo(addr), HeaderMap::new()).await;
+        assert_eq!(get_resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(get_resp.into_body(), 16 * 1024).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["engine_backend"], "vulkan");
+        assert_eq!(json["power_mode"], "quiet");
+        assert_eq!(json["dory_loops"], 3);
+        assert_eq!(json["memory_reserve_mb"], 1024);
+        assert_eq!(json["ssd_offload"], true);
+
+        let bad_cuda = update_config(
+            State(state.clone()),
+            ConnectInfo(addr),
+            HeaderMap::new(),
+            Json(UpdateConfigBody {
+                engine_backend: Some("cuda".into()),
+                ..Default::default()
+            }),
+        )
+        .await;
+        assert_eq!(bad_cuda.status(), StatusCode::BAD_REQUEST);
+
+        let bad_loops = update_config(
+            State(state),
+            ConnectInfo(addr),
+            HeaderMap::new(),
+            Json(UpdateConfigBody {
+                dory_loops: Some(5),
+                ..Default::default()
+            }),
+        )
+        .await;
+        assert_eq!(bad_loops.status(), StatusCode::BAD_REQUEST);
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -27,12 +27,12 @@ private:
     std::condition_variable cv_work_;
     std::condition_variable cv_done_;
     std::vector<std::thread> workers_;
-    std::function<void(size_t, size_t)> current_fn_;
+    const std::function<void(size_t, size_t)>* current_fn_ = nullptr;
     size_t current_begin_ = 0;
     size_t current_end_ = 0;
-    size_t generation_ = 0;
-    size_t pending_ = 0;
-    bool stop_ = false;
+    std::atomic<size_t> generation_{0};
+    std::atomic<size_t> pending_{0};
+    std::atomic<bool> stop_{false};
 
     void worker_loop(size_t worker_idx);
 };

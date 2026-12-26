@@ -15,6 +15,16 @@ enum class DType : uint8_t {
     I8 = 3,
     Q8_0 = 4,
     Q4_0 = 5,
+    Q4_1 = 6,
+    Q5_0 = 7,
+    Q5_1 = 8,
+    Q4_K = 9,
+    Q5_K = 10,
+    Q6_K = 11,
+    Q8_K = 12,
+    IQ2_XXS = 13,
+    IQ3_S = 14,
+    IQ4_XS = 15,
 };
 
 struct TensorShape {
@@ -31,11 +41,13 @@ size_t dtype_block_bytes(DType dtype) noexcept;
 
 struct HardwareInfo {
     uint32_t logical_cores = 1;
+    uint32_t physical_cores = 1;
     uint64_t total_ram_bytes = 0;
     uint64_t available_ram_bytes = 0;
     bool has_sse2 = false;
     bool has_avx2 = false;
     bool has_avx512 = false;
+    bool has_f16c = false;
     bool has_neon = false;
     bool has_vulkan = false;
     bool has_mlx = false;

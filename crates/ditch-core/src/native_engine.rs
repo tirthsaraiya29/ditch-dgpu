@@ -112,6 +112,11 @@ pub struct NativeTelemetry {
     pub worker_threads: u32,
     pub dory_loop_count: u8,
     pub ssd_stream_enabled: bool,
+    pub io_ns: u64,
+    pub cpu_ns: u64,
+    pub vk_ns: u64,
+    pub npu_ns: u64,
+    pub sync_ns: u64,
     pub bottleneck: String,
 }
 
@@ -263,6 +268,11 @@ impl NativeEngine {
             worker_threads: raw.worker_threads,
             dory_loop_count: raw.dory_loop_count,
             ssd_stream_enabled: raw.ssd_stream_enabled != 0,
+            io_ns: raw.io_ns,
+            cpu_ns: raw.cpu_ns,
+            vk_ns: raw.vk_ns,
+            npu_ns: raw.npu_ns,
+            sync_ns: raw.sync_ns,
             bottleneck,
         })
     }
@@ -282,6 +292,7 @@ mod tests {
         let tm = engine.telemetry().unwrap();
         assert_eq!(tm.dory_loop_count, 2);
         assert_eq!(tm.power_mode, "balanced");
+        assert_eq!(tm.io_ns + tm.cpu_ns + tm.vk_ns + tm.npu_ns + tm.sync_ns, 0);
     }
 
     #[test]
