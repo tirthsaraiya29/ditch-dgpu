@@ -7,6 +7,12 @@
 
 namespace ditch::model {
 
+enum class TokenizerModel : uint8_t {
+    Auto = 0,
+    Gpt2 = 1,
+    SentencePiece = 2,
+};
+
 struct SpecialTokens {
     int32_t bos = 1;
     int32_t eos = 2;
@@ -27,7 +33,8 @@ public:
         const std::vector<std::string>& tokens,
         const std::vector<float>& scores = {},
         const std::vector<std::string>& merges = {},
-        const SpecialTokens* specials_override = nullptr
+        const SpecialTokens* specials_override = nullptr,
+        TokenizerModel model_kind = TokenizerModel::Auto
     );
     bool has_vocab() const noexcept { return has_vocab_; }
     size_t vocab_size() const noexcept { return id_to_token_.size(); }
@@ -42,6 +49,7 @@ private:
     std::unordered_map<std::string, float> token_scores_;
     std::unordered_map<std::string, int32_t> merge_ranks_;
     std::vector<std::string> special_texts_;
+    TokenizerModel model_kind_ = TokenizerModel::Auto;
     bool has_vocab_ = false;
     static constexpr int32_t kByteOffset = 256;
 

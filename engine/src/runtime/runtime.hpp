@@ -25,6 +25,7 @@ struct LoadedModel {
     ditch::cache::KvQuantMode kv_mode = ditch::cache::KvQuantMode::F32;
     uint32_t loaded_max_context = 0;
     bool in_ram = false;
+    ditch::memory::BudgetLease weight_lease;
     std::string loaded_model_path;
 };
 

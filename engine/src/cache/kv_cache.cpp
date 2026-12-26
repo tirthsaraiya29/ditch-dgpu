@@ -208,23 +208,26 @@ bool PagedKvCache::decode_entry(size_t idx, std::vector<float>& k, std::vector<f
     if (idx >= entries_.size()) return false;
     const KvEntry& e = entries_[idx];
     if (quant_mode_ == KvQuantMode::F16) {
+        if (e.key_f16.size() < kv_dim_ || e.value_f16.size() < kv_dim_) return false;
         k.resize(kv_dim_);
         v.resize(kv_dim_);
         kv_unpack_f16(e.key_f16.data(), kv_dim_, k.data());
         kv_unpack_f16(e.value_f16.data(), kv_dim_, v.data());
     } else if (quant_mode_ == KvQuantMode::Q8_0) {
+        if (e.key_q8.size() * 32u < kv_dim_ || e.value_q8.size() * 32u < kv_dim_) return false;
         k.resize(kv_dim_);
         v.resize(kv_dim_);
         kv_unpack_q8_0(e.key_q8.data(), e.key_q8.size(), kv_dim_, k.data());
         kv_unpack_q8_0(e.value_q8.data(), e.value_q8.size(), kv_dim_, v.data());
     } else {
+        if (e.key.size() < kv_dim_ || e.value.size() < kv_dim_) return false;
         k = e.key;
         v = e.value;
     }
     return true;
 }
 
-void PagedKvCache::clone_into(PagedKvCache& dst) const {
+ditch_status_t PagedKvCache::clone_into(PagedKvCache& dst) const {
     dst.clear();
     dst.identity_ = identity_;
     dst.kv_dim_ = kv_dim_;
@@ -236,11 +239,15 @@ void PagedKvCache::clone_into(PagedKvCache& dst) const {
     if (dst.budget_) {
         const uint64_t b = dst.entry_bytes();
         for (size_t i = 0; i < dst.entries_.size(); ++i) {
-            if (dst.budget_->try_acquire(memory::AllocKind::KvCache, b) == DITCH_OK) {
-                dst.leases_.emplace_back(dst.budget_, memory::AllocKind::KvCache, b);
+            ditch_status_t st = dst.budget_->try_acquire(memory::AllocKind::KvCache, b);
+            if (st != DITCH_OK) {
+                dst.clear();
+                return st;
             }
+            dst.leases_.emplace_back(dst.budget_, memory::AllocKind::KvCache, b);
         }
     }
+    return DITCH_OK;
 }
 
 } // namespace ditch::cache

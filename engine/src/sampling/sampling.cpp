@@ -34,12 +34,16 @@ int32_t sample_token(
         }
     }
     if (cfg.repeat_penalty > 1.0f) {
+        std::vector<uint8_t> seen(work.size(), 0);
         for (int32_t tok : recent_tokens) {
             if (tok >= 0 && static_cast<size_t>(tok) < work.size()) {
-                if (work[static_cast<size_t>(tok)] > 0.0f) {
-                    work[static_cast<size_t>(tok)] /= cfg.repeat_penalty;
+                const size_t idx = static_cast<size_t>(tok);
+                if (seen[idx]) continue;
+                seen[idx] = 1;
+                if (work[idx] > 0.0f) {
+                    work[idx] /= cfg.repeat_penalty;
                 } else {
-                    work[static_cast<size_t>(tok)] *= cfg.repeat_penalty;
+                    work[idx] *= cfg.repeat_penalty;
                 }
             }
         }

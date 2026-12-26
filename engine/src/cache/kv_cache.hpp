@@ -98,7 +98,7 @@ public:
     const std::vector<KvEntry>& entries() const noexcept { return entries_; }
 
     // Clone committed state for branching conversations.
-    void clone_into(PagedKvCache& dst) const;
+    ditch_status_t clone_into(PagedKvCache& dst) const;
 
 private:
     CacheKeyIdentity identity_;

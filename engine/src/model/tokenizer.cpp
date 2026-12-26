@@ -24,6 +24,32 @@ int gpt2_unicode_to_byte(uint32_t cp) noexcept {
     return -1;
 }
 
+std::string byte_to_gpt2_unicode(unsigned char b) {
+    uint32_t cp = b;
+    if (b <= 32u) {
+        cp = 0x100u + static_cast<uint32_t>(b);
+    } else if (b >= 127u && b <= 160u) {
+        cp = 0x100u + 33u + static_cast<uint32_t>(b - 127u);
+    } else if (b == 173u) {
+        cp = 0x100u + 67u;
+    }
+    if (cp < 0x80u) {
+        return std::string(1, static_cast<char>(cp));
+    }
+    std::string out;
+    out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
+    out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+    return out;
+}
+
+std::string format_hex_byte_token(unsigned char b, bool upper) {
+    const char* digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+    std::string tok = "<0x00>";
+    tok[3] = digits[(b >> 4) & 0x0Fu];
+    tok[4] = digits[b & 0x0Fu];
+    return tok;
+}
+
 std::string decode_token_piece(const std::string& raw) {
     if (raw.size() == 6 && raw[0] == '<' && raw[1] == '0' && (raw[2] == 'x' || raw[2] == 'X') && raw[5] == '>') {
         int hi = hex_digit(raw[3]);
@@ -90,11 +116,15 @@ void Tokenizer::load_vocab(
     const std::vector<std::string>& tokens,
     const std::vector<float>& scores,
     const std::vector<std::string>& merges,
-    const SpecialTokens* specials_override
+    const SpecialTokens* specials_override,
+    TokenizerModel model_kind
 ) {
     if (specials_override) {
         specials_ = *specials_override;
+    } else {
+        specials_ = SpecialTokens{-1, -1, -1, -1, -1, -1, -1};
     }
+    model_kind_ = model_kind;
     token_to_id_.clear();
     id_to_token_.clear();
     token_scores_.clear();
@@ -114,26 +144,31 @@ void Tokenizer::load_vocab(
         merge_ranks_[merges[i]] = static_cast<int32_t>(i);
     }
 
-    auto ensure_special = [&](int32_t fallback_id, const std::string& text) {
+    auto register_if_present = [&](int32_t& slot, const std::string& text) {
         auto it = token_to_id_.find(text);
-        if (it == token_to_id_.end()) {
-            // Preserve default special tokens when absent from an embedded vocab.
-            if (id_to_token_.find(fallback_id) == id_to_token_.end()) {
-                add_token(fallback_id, text);
+        if (it != token_to_id_.end()) {
+            if (slot < 0) slot = it->second;
+            special_texts_.push_back(text);
+            return;
+        }
+        if (slot >= 0) {
+            auto id_it = id_to_token_.find(slot);
+            if (id_it != id_to_token_.end() && !id_it->second.empty()) {
+                special_texts_.push_back(id_it->second);
             }
         }
-        special_texts_.push_back(text);
     };
-    ensure_special(specials_.bos, "<|bos|>");
-    ensure_special(specials_.eos, "<|eos|>");
-    ensure_special(specials_.eot, "<|eot|>");
-    ensure_special(specials_.think_start, "<think>");
-    ensure_special(specials_.think_end, "</think>");
-    ensure_special(specials_.tool_start, "<tool_call>");
-    ensure_special(specials_.tool_end, "</tool_call>");
+    register_if_present(specials_.bos, "<|bos|>");
+    register_if_present(specials_.eos, "<|eos|>");
+    register_if_present(specials_.eot, "<|eot|>");
+    register_if_present(specials_.think_start, "<think>");
+    register_if_present(specials_.think_end, "</think>");
+    register_if_present(specials_.tool_start, "<tool_call>");
+    register_if_present(specials_.tool_end, "</tool_call>");
     std::sort(special_texts_.begin(), special_texts_.end(), [](const std::string& a, const std::string& b) {
         return a.size() > b.size();
     });
+    special_texts_.erase(std::unique(special_texts_.begin(), special_texts_.end()), special_texts_.end());
 
     has_vocab_ = !tokens.empty();
 }
@@ -141,6 +176,20 @@ void Tokenizer::load_vocab(
 std::vector<int32_t> Tokenizer::encode_segment(const std::string& seg) const {
     std::vector<int32_t> out;
     if (seg.empty()) return out;
+
+    auto lookup_byte = [&](unsigned char ch) -> int32_t {
+        if (model_kind_ == TokenizerModel::Gpt2) {
+            auto it = token_to_id_.find(byte_to_gpt2_unicode(ch));
+            if (it != token_to_id_.end()) return it->second;
+        }
+        auto raw_it = token_to_id_.find(std::string(1, static_cast<char>(ch)));
+        if (raw_it != token_to_id_.end()) return raw_it->second;
+        auto hex_up = token_to_id_.find(format_hex_byte_token(ch, true));
+        if (hex_up != token_to_id_.end()) return hex_up->second;
+        auto hex_lo = token_to_id_.find(format_hex_byte_token(ch, false));
+        if (hex_lo != token_to_id_.end()) return hex_lo->second;
+        return kByteOffset + static_cast<int32_t>(ch);
+    };
 
     if (!merge_ranks_.empty()) {
         // Chunk long inputs into short word-like runs so greedy BPE stays near-linear.
@@ -162,11 +211,12 @@ std::vector<int32_t> Tokenizer::encode_segment(const std::string& seg) const {
             pos = end;
         }
 
+        const bool use_gpt2_bytes = (model_kind_ == TokenizerModel::Gpt2);
         for (const auto& chunk : chunks) {
             std::vector<std::string> pieces;
             pieces.reserve(chunk.size());
             for (unsigned char ch : chunk) {
-                pieces.emplace_back(1, static_cast<char>(ch));
+                pieces.push_back(use_gpt2_bytes ? byte_to_gpt2_unicode(ch) : std::string(1, static_cast<char>(ch)));
             }
 
             while (pieces.size() >= 2) {
@@ -193,12 +243,7 @@ std::vector<int32_t> Tokenizer::encode_segment(const std::string& seg) const {
                     out.push_back(it->second);
                 } else {
                     for (unsigned char ch : p) {
-                        auto bit = token_to_id_.find(std::string(1, static_cast<char>(ch)));
-                        if (bit != token_to_id_.end()) {
-                            out.push_back(bit->second);
-                        } else {
-                            out.push_back(kByteOffset + static_cast<int32_t>(ch));
-                        }
+                        out.push_back(lookup_byte(ch));
                     }
                 }
             }
@@ -206,13 +251,32 @@ std::vector<int32_t> Tokenizer::encode_segment(const std::string& seg) const {
         return out;
     }
 
+    std::string spm_buf;
+    const std::string* work = &seg;
+    if (model_kind_ == TokenizerModel::SentencePiece) {
+        spm_buf.reserve(seg.size() + 16);
+        const bool starts_with_marker =
+            seg.size() >= 3 &&
+            static_cast<unsigned char>(seg[0]) == 0xE2 &&
+            static_cast<unsigned char>(seg[1]) == 0x96 &&
+            static_cast<unsigned char>(seg[2]) == 0x81;
+        if (!starts_with_marker) {
+            spm_buf += "\xE2\x96\x81";
+        }
+        for (char c : seg) {
+            if (c == ' ') spm_buf += "\xE2\x96\x81";
+            else spm_buf.push_back(c);
+        }
+        work = &spm_buf;
+    }
+
     size_t i = 0;
-    while (i < seg.size()) {
+    while (i < work->size()) {
         size_t best_len = 0;
         int32_t best_id = -1;
-        const size_t max_len = std::min<size_t>(64, seg.size() - i);
+        const size_t max_len = std::min<size_t>(64, work->size() - i);
         for (size_t len = max_len; len >= 1; --len) {
-            auto it = token_to_id_.find(seg.substr(i, len));
+            auto it = token_to_id_.find(work->substr(i, len));
             if (it != token_to_id_.end()) {
                 best_len = len;
                 best_id = it->second;
@@ -223,7 +287,7 @@ std::vector<int32_t> Tokenizer::encode_segment(const std::string& seg) const {
             out.push_back(best_id);
             i += best_len;
         } else {
-            out.push_back(kByteOffset + static_cast<unsigned char>(seg[i]));
+            out.push_back(lookup_byte(static_cast<unsigned char>((*work)[i])));
             ++i;
         }
     }
@@ -232,7 +296,7 @@ std::vector<int32_t> Tokenizer::encode_segment(const std::string& seg) const {
 
 std::vector<int32_t> Tokenizer::encode(const std::string& text, bool add_bos) const {
     std::vector<int32_t> out;
-    if (add_bos) {
+    if (add_bos && specials_.bos >= 0) {
         out.push_back(specials_.bos);
     }
 

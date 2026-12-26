@@ -53,8 +53,14 @@ ditch_status_t MmapFile::open(const std::string& path, bool sequential) noexcept
     }
 
 #if defined(_WIN32)
-    HANDLE fh = CreateFileA(
-        path.c_str(),
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
+    if (wlen <= 0) {
+        return DITCH_ERR_IO;
+    }
+    std::wstring wpath(static_cast<size_t>(wlen), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, wpath.data(), wlen);
+    HANDLE fh = CreateFileW(
+        wpath.c_str(),
         GENERIC_READ,
         FILE_SHARE_READ,
         nullptr,

@@ -30,15 +30,22 @@ BackendCapabilities probe_vulkan() noexcept {
         }
 
         uint32_t count = 0;
-        vkEnumeratePhysicalDevices(instance, &count, nullptr);
-        if (count == 0) {
+        VkResult res = vkEnumeratePhysicalDevices(instance, &count, nullptr);
+        if ((res != VK_SUCCESS && res != VK_INCOMPLETE) || count == 0) {
             vkDestroyInstance(instance, nullptr);
             caps.available = false;
-            caps.notes = "No Vulkan physical devices found";
+            caps.notes = res != VK_SUCCESS ? "vkEnumeratePhysicalDevices failed" : "No Vulkan physical devices found";
             return caps;
         }
         std::vector<VkPhysicalDevice> devs(count);
-        vkEnumeratePhysicalDevices(instance, &count, devs.data());
+        res = vkEnumeratePhysicalDevices(instance, &count, devs.data());
+        if (res != VK_SUCCESS && res != VK_INCOMPLETE) {
+            vkDestroyInstance(instance, nullptr);
+            caps.available = false;
+            caps.notes = "vkEnumeratePhysicalDevices failed";
+            return caps;
+        }
+        devs.resize(count);
 
         bool picked = false;
         for (VkPhysicalDevice pd : devs) {
@@ -67,7 +74,8 @@ BackendCapabilities probe_vulkan() noexcept {
                          std::string(" | API ") +
                          std::to_string(VK_API_VERSION_MAJOR(props.apiVersion)) + "." +
                          std::to_string(VK_API_VERSION_MINOR(props.apiVersion)) + "." +
-                         std::to_string(VK_API_VERSION_PATCH(props.apiVersion));
+                         std::to_string(VK_API_VERSION_PATCH(props.apiVersion)) +
+                         " | probe-only (compute dispatch not yet wired)";
             picked = true;
             if (caps.shared_memory) break;
         }

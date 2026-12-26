@@ -23,6 +23,7 @@ public:
     void parallel_for(size_t begin, size_t end, const std::function<void(size_t, size_t)>& fn);
 
 private:
+    std::mutex call_mu_;
     std::mutex mu_;
     std::condition_variable cv_work_;
     std::condition_variable cv_done_;

@@ -60,11 +60,13 @@ struct ModelManifest {
     uint64_t total_tensor_bytes = 0;
     float rope_freq_base = 0.0f;
     float rms_norm_eps = 0.0f;
+    float final_logit_softcap = 0.0f;
     uint64_t tensor_data_offset = 0;
     uint32_t alignment = 32;
     int32_t bos_token_id = -1;
     int32_t eos_token_id = -1;
     int32_t eot_token_id = -1;
+    std::string tokenizer_model;
     std::vector<std::string> tokenizer_tokens;
     std::vector<float> tokenizer_scores;
     std::vector<std::string> tokenizer_merges;

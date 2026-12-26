@@ -17,7 +17,7 @@ bool is_interleaved_rope_arch(const std::string& arch) noexcept {
     return arch == "llama" || arch == "mistral" || arch == "codellama" || arch == "starcoder" || arch == "internlm2";
 }
 
-void decode_norm_to_f32(const uint8_t* ptr, core::DType dtype, size_t n, float* dst) noexcept {
+void decode_norm_to_f32(const uint8_t* ptr, core::DType dtype, size_t n, float* dst, float offset = 0.0f) noexcept {
     if (dtype == core::DType::F32) {
         std::memcpy(dst, ptr, n * sizeof(float));
     } else if (dtype == core::DType::F16) {
@@ -34,6 +34,34 @@ void decode_norm_to_f32(const uint8_t* ptr, core::DType dtype, size_t n, float* 
         }
     } else {
         std::fill(dst, dst + n, 1.0f);
+        return;
+    }
+    if (offset != 0.0f) {
+        for (size_t i = 0; i < n; ++i) {
+            dst[i] += offset;
+        }
+    }
+}
+
+void add_bias_f32(const uint8_t* ptr, core::DType dtype, size_t n, float* dst) noexcept {
+    if (dtype == core::DType::F32) {
+        for (size_t i = 0; i < n; ++i) {
+            float b = 0.0f;
+            std::memcpy(&b, ptr + i * sizeof(float), sizeof(float));
+            dst[i] += b;
+        }
+    } else if (dtype == core::DType::F16) {
+        for (size_t i = 0; i < n; ++i) {
+            uint16_t raw = 0;
+            std::memcpy(&raw, ptr + i * sizeof(uint16_t), sizeof(uint16_t));
+            dst[i] += quant::f16_to_f32(raw);
+        }
+    } else if (dtype == core::DType::BF16) {
+        for (size_t i = 0; i < n; ++i) {
+            uint16_t raw = 0;
+            std::memcpy(&raw, ptr + i * sizeof(uint16_t), sizeof(uint16_t));
+            dst[i] += quant::bf16_to_f32(raw);
+        }
     }
 }
 
@@ -382,7 +410,11 @@ ditch_status_t ModelRunner::bind(
             return DITCH_ERR_PARSE;
         }
         if (index.find(p + "attn_q.weight") == index.end()) {
-            err = "hybrid/SSM attention layer ('" + p + "attn_q.weight' missing) is not yet supported by ModelRunner";
+            if (index.find(p + "attn_qkv.weight") != index.end()) {
+                err = "fused QKV attention tensor ('" + p + "attn_qkv.weight') is not yet supported by ModelRunner (arch='" + manifest.architecture + "')";
+            } else {
+                err = "hybrid/SSM attention layer ('" + p + "attn_q.weight' missing) is not yet supported by ModelRunner (arch='" + manifest.architecture + "')";
+            }
             return DITCH_ERR_UNSUPPORTED;
         }
         if (!make_view(p + "attn_q.weight", 2, dim, q_dim, 1, lw.attn_q) ||
@@ -390,6 +422,24 @@ ditch_status_t ModelRunner::bind(
             !make_view(p + "attn_v.weight", 2, dim, v_dim, 1, lw.attn_v) ||
             !make_view(p + "attn_output.weight", 2, attn_out_in, dim, 1, lw.attn_output)) {
             return DITCH_ERR_PARSE;
+        }
+        if (index.find(p + "attn_q.bias") != index.end()) {
+            if (!make_view(p + "attn_q.bias", 1, q_dim, 1, 1, lw.attn_q_bias)) {
+                return DITCH_ERR_PARSE;
+            }
+            lw.has_q_bias = true;
+        }
+        if (index.find(p + "attn_k.bias") != index.end()) {
+            if (!make_view(p + "attn_k.bias", 1, k_dim, 1, 1, lw.attn_k_bias)) {
+                return DITCH_ERR_PARSE;
+            }
+            lw.has_k_bias = true;
+        }
+        if (index.find(p + "attn_v.bias") != index.end()) {
+            if (!make_view(p + "attn_v.bias", 1, v_dim, 1, 1, lw.attn_v_bias)) {
+                return DITCH_ERR_PARSE;
+            }
+            lw.has_v_bias = true;
         }
         if (index.find(p + "attn_q_norm.weight") != index.end()) {
             if (!make_view(p + "attn_q_norm.weight", 1, key_dim, 1, 1, lw.attn_q_norm)) {
@@ -414,6 +464,17 @@ ditch_status_t ModelRunner::bind(
         } else {
             // Parallel-residual architectures (e.g. Cohere2) share attn_norm across FFN.
             lw.ffn_norm = lw.attn_norm;
+        }
+        if (index.find(p + "post_ffw_norm.weight") != index.end()) {
+            if (!make_view(p + "post_ffw_norm.weight", 1, dim, 1, 1, lw.post_ffw_norm)) {
+                return DITCH_ERR_PARSE;
+            }
+            lw.has_post_ffw_norm = true;
+        } else if (index.find(p + "post_feedforward_layernorm.weight") != index.end()) {
+            if (!make_view(p + "post_feedforward_layernorm.weight", 1, dim, 1, 1, lw.post_ffw_norm)) {
+                return DITCH_ERR_PARSE;
+            }
+            lw.has_post_ffw_norm = true;
         }
 
         if (index.find(p + "ffn_gate.weight") != index.end()) {
@@ -500,12 +561,15 @@ ditch_status_t ModelRunner::bind(
     max_context_ = cfg.max_context;
     rms_eps_ = manifest.rms_norm_eps > 0.0f ? manifest.rms_norm_eps : 1e-5f;
     use_geglu_ = cfg.use_geglu || (manifest.family == model::ModelFamily::Gemma4);
+    is_gemma_ = (manifest.family == model::ModelFamily::Gemma4) ||
+                manifest.architecture.starts_with("gemma");
+    embed_scale_ = is_gemma_ ? std::sqrt(static_cast<float>(dim_)) : 1.0f;
+    logit_softcap_ = manifest.final_logit_softcap > 0.0f ? manifest.final_logit_softcap : 0.0f;
     interleaved_rope_ = is_interleaved_rope_arch(manifest.architecture);
 
-    const uint32_t worker_count = backends::recommended_threads(
-        core::probe_hardware().physical_cores,
-        DITCH_POWER_BALANCED
-    );
+    const uint32_t worker_count = cfg.max_threads > 0
+        ? cfg.max_threads
+        : backends::recommended_threads(core::probe_hardware().physical_cores, cfg.power_mode);
     if (worker_count > 1) {
         pool_ = std::make_unique<backends::cpu::ThreadPool>(std::min<uint32_t>(worker_count, 8u));
     } else {
@@ -604,13 +668,19 @@ ditch_status_t ModelRunner::eval_prompt(
 
         const uint64_t t_emb = core::now_ns();
         decode_row(token_embd_, static_cast<uint64_t>(tokens[pos]), x.data());
+        if (embed_scale_ != 1.0f) {
+            for (uint32_t d = 0; d < dim_; ++d) {
+                x[d] *= embed_scale_;
+            }
+        }
         local_t.embed_ns += core::now_ns() - t_emb;
 
+        const float norm_offset = is_gemma_ ? 1.0f : 0.0f;
         for (uint32_t l = 0; l < layer_count_; ++l) {
             const LayerWeights& lw = layers_[l];
 
             const uint64_t t_n0 = core::now_ns();
-            decode_norm_to_f32(lw.attn_norm.ptr, lw.attn_norm.dtype, dim_, norm_w.data());
+            decode_norm_to_f32(lw.attn_norm.ptr, lw.attn_norm.dtype, dim_, norm_w.data(), norm_offset);
             backends::cpu_rmsnorm(x.data(), norm_w.data(), xn.data(), dim_, rms_eps_);
             local_t.norm_ns += core::now_ns() - t_n0;
 
@@ -618,16 +688,19 @@ ditch_status_t ModelRunner::eval_prompt(
             matvec(lw.attn_q, xn.data(), q.data());
             matvec(lw.attn_k, xn.data(), k.data());
             matvec(lw.attn_v, xn.data(), v.data());
+            if (lw.has_q_bias) add_bias_f32(lw.attn_q_bias.ptr, lw.attn_q_bias.dtype, q_dim_, q.data());
+            if (lw.has_k_bias) add_bias_f32(lw.attn_k_bias.ptr, lw.attn_k_bias.dtype, k_dim_, k.data());
+            if (lw.has_v_bias) add_bias_f32(lw.attn_v_bias.ptr, lw.attn_v_bias.dtype, v_dim_, v.data());
 
             if (lw.has_q_norm) {
-                decode_norm_to_f32(lw.attn_q_norm.ptr, lw.attn_q_norm.dtype, key_dim_, norm_w.data());
+                decode_norm_to_f32(lw.attn_q_norm.ptr, lw.attn_q_norm.dtype, key_dim_, norm_w.data(), norm_offset);
                 for (uint32_t h = 0; h < head_count_; ++h) {
                     float* qh = q.data() + static_cast<size_t>(h) * key_dim_;
                     backends::cpu_rmsnorm(qh, norm_w.data(), qh, key_dim_, rms_eps_);
                 }
             }
             if (lw.has_k_norm) {
-                decode_norm_to_f32(lw.attn_k_norm.ptr, lw.attn_k_norm.dtype, key_dim_, norm_w.data());
+                decode_norm_to_f32(lw.attn_k_norm.ptr, lw.attn_k_norm.dtype, key_dim_, norm_w.data(), norm_offset);
                 for (uint32_t h = 0; h < kv_head_count_; ++h) {
                     float* kh = k.data() + static_cast<size_t>(h) * key_dim_;
                     backends::cpu_rmsnorm(kh, norm_w.data(), kh, key_dim_, rms_eps_);
@@ -701,7 +774,7 @@ ditch_status_t ModelRunner::eval_prompt(
             local_t.attn_ns += core::now_ns() - t_attn;
 
             const uint64_t t_n1 = core::now_ns();
-            decode_norm_to_f32(lw.ffn_norm.ptr, lw.ffn_norm.dtype, dim_, norm_w.data());
+            decode_norm_to_f32(lw.ffn_norm.ptr, lw.ffn_norm.dtype, dim_, norm_w.data(), norm_offset);
             backends::cpu_rmsnorm(x.data(), norm_w.data(), xn.data(), dim_, rms_eps_);
             local_t.norm_ns += core::now_ns() - t_n1;
 
@@ -715,6 +788,10 @@ ditch_status_t ModelRunner::eval_prompt(
                     backends::cpu_swiglu(gate.data(), up.data(), act.data(), lw.ffn_dim);
                 }
                 matvec(lw.ffn_down, act.data(), proj.data());
+                if (lw.has_post_ffw_norm) {
+                    decode_norm_to_f32(lw.post_ffw_norm.ptr, lw.post_ffw_norm.dtype, dim_, norm_w.data(), norm_offset);
+                    backends::cpu_rmsnorm(proj.data(), norm_w.data(), proj.data(), dim_, rms_eps_);
+                }
                 for (uint32_t d = 0; d < dim_; ++d) {
                     x[d] += proj[d];
                 }
@@ -769,6 +846,10 @@ ditch_status_t ModelRunner::eval_prompt(
                         proj[d] += sh_scale * exp_out[d];
                     }
                 }
+                if (lw.has_post_ffw_norm) {
+                    decode_norm_to_f32(lw.post_ffw_norm.ptr, lw.post_ffw_norm.dtype, dim_, norm_w.data(), norm_offset);
+                    backends::cpu_rmsnorm(proj.data(), norm_w.data(), proj.data(), dim_, rms_eps_);
+                }
                 for (uint32_t d = 0; d < dim_; ++d) {
                     x[d] += proj[d];
                 }
@@ -785,7 +866,8 @@ ditch_status_t ModelRunner::eval_prompt(
     }
 
     const uint64_t t_lm = core::now_ns();
-    decode_norm_to_f32(output_norm_.ptr, output_norm_.dtype, dim_, norm_w.data());
+    const float out_norm_offset = is_gemma_ ? 1.0f : 0.0f;
+    decode_norm_to_f32(output_norm_.ptr, output_norm_.dtype, dim_, norm_w.data(), out_norm_offset);
     backends::cpu_rmsnorm(
         session.last_hidden.data(),
         norm_w.data(),
@@ -795,6 +877,13 @@ ditch_status_t ModelRunner::eval_prompt(
     );
     logits_out.resize(vocab_size_);
     matvec(output_, xn.data(), logits_out.data());
+    if (logit_softcap_ > 0.0f) {
+        const float cap = logit_softcap_;
+        const float inv_cap = 1.0f / cap;
+        for (float& lv : logits_out) {
+            lv = cap * std::tanh(lv * inv_cap);
+        }
+    }
     local_t.lm_head_ns += core::now_ns() - t_lm;
     local_t.total_ns = core::now_ns() - t_start;
 

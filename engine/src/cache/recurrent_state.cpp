@@ -36,9 +36,17 @@ ditch_status_t DoryRecurrentState::set_loop_count(uint8_t new_loops) noexcept {
         return DITCH_OK;
     }
     // Loop-count change alters execution semantics: invalidate prior recurrent state.
+    const uint8_t prev_loops = loop_count_;
+    const uint64_t prev_rev = revision_;
     loop_count_ = new_loops;
     ++revision_;
-    allocate_loops();
+    try {
+        allocate_loops();
+    } catch (const std::bad_alloc&) {
+        loop_count_ = prev_loops;
+        revision_ = prev_rev;
+        return DITCH_ERR_OUT_OF_MEMORY;
+    }
     return DITCH_OK;
 }
 
@@ -67,6 +75,12 @@ void DoryRecurrentState::save_snapshot(std::vector<std::vector<float>>& out) con
 void DoryRecurrentState::restore_snapshot(const std::vector<std::vector<float>>& snap) {
     if (snap.size() == loop_count_ && per_loop_state_.size() == loop_count_) {
         per_loop_state_ = snap;
+    }
+}
+
+void DoryRecurrentState::reset() noexcept {
+    for (auto& st : per_loop_state_) {
+        std::fill(st.begin(), st.end(), 0.0f);
     }
 }
 

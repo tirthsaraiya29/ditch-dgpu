@@ -46,12 +46,20 @@ int main(int argc, char** argv) {
             std::cout << "ditch-infer [--probe] [--bench] [--json] [--model <path>]\n"
                       << "Standalone thin-laptop inference engine (non-NVIDIA, no model loaded by default).\n";
             return 0;
-        } else if (arg == "--model" && i + 1 < argc) {
+        } else if (arg == "--model") {
+            if (i + 1 >= argc) {
+                std::cerr << "Missing path argument for --model\n";
+                return 1;
+            }
             model_path = argv[++i];
+        } else {
+            std::cerr << "Unknown argument: " << arg << "\n";
+            return 1;
         }
     }
     (void)probe;
 
+    const uint64_t bench_start_ns = bench ? ditch::core::now_ns() : 0;
     ditch_capabilities_t caps{};
     if (ditch_probe_capabilities(&caps) != DITCH_OK) {
         std::cerr << "Failed to probe capabilities.\n";
@@ -66,7 +74,10 @@ int main(int argc, char** argv) {
     auto cfg = ditch_default_config();
     auto engine = ditch::create_engine(cfg);
     ditch_memory_stats_t mem{};
-    ditch_engine_memory_stats(engine.get(), &mem);
+    if (ditch_engine_memory_stats(engine.get(), &mem) != DITCH_OK) {
+        std::cerr << "Failed to read engine memory stats.\n";
+        return 1;
+    }
 
     bool model_loaded = false;
     std::string load_error;
@@ -81,6 +92,7 @@ int main(int argc, char** argv) {
     }
 
     if (json || bench) {
+        const double bench_ms = bench ? static_cast<double>(ditch::core::now_ns() - bench_start_ns) / 1e6 : 0.0;
         std::cout << "{\n"
                   << "  \"abi\": \"" << caps.abi_major << "." << caps.abi_minor << "\",\n"
                   << "  \"logical_cores\": " << caps.logical_cores << ",\n"
@@ -96,6 +108,9 @@ int main(int argc, char** argv) {
                   << ", \"npu\": " << (npu.available ? "true" : "false") << "},\n"
                   << "  \"active_allocations\": " << mem.active_allocations << ",\n"
                   << "  \"model_loaded\": " << (model_loaded ? "true" : "false");
+        if (bench) {
+            std::cout << ",\n  \"bench_elapsed_ms\": " << bench_ms;
+        }
         if (!load_error.empty()) {
             std::cout << ",\n  \"load_error\": \"" << escape_json_str(load_error) << "\"";
         }

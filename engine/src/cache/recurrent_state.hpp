@@ -26,6 +26,7 @@ public:
     const std::vector<float>& loop_state(uint8_t loop_idx) const;
     void save_snapshot(std::vector<std::vector<float>>& out) const;
     void restore_snapshot(const std::vector<std::vector<float>>& snap);
+    void reset() noexcept;
     void clear() noexcept;
 
 private:

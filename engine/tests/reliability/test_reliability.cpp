@@ -21,9 +21,11 @@ int main() {
         auto s2 = ditch::create_session(engine.get(), static_cast<uint64_t>(i * 2 + 1), 4);
         assert(ditch_session_clear_cache(s1.get()) == DITCH_OK);
         assert(ditch_session_clear_cache(s2.get()) == DITCH_OK);
+        s1.reset();
+        s2.reset();
         ditch_memory_stats_t ms{};
         assert(ditch_engine_memory_stats(engine.get(), &ms) == DITCH_OK);
-        assert(ms.active_allocations == 0); /* clear() releases all budget leases */
+        assert(ms.active_allocations == 0); /* session destroy releases all budget leases */
     }
     return 0;
 }

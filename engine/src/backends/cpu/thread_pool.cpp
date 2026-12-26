@@ -81,6 +81,7 @@ void ThreadPool::parallel_for(size_t begin, size_t end, const std::function<void
         fn(begin, end);
         return;
     }
+    std::lock_guard<std::mutex> call_lock(call_mu_);
     size_t total = workers_.size() + 1;
     size_t n = end - begin;
     size_t chunk = (n + total - 1) / total;

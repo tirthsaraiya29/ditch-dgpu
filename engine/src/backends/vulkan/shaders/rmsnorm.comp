@@ -31,6 +31,7 @@ layout(push_constant) uniform PushConstants {
 shared float s_sum[128];
 
 void main() {
+    if (pc.n == 0u) return;
     uint tid = gl_LocalInvocationID.x;
     float ss = 0.0;
     for (uint i = tid; i < pc.n; i += 128u) {

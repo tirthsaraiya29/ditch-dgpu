@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <limits>
 
 namespace ditch::model {
 
@@ -292,6 +293,8 @@ ditch_status_t parse_gguf_bytes(
                 out.architecture = sval;
             } else if (key == "general.name") {
                 out.model_name = sval;
+            } else if (key == "tokenizer.ggml.model") {
+                out.tokenizer_model = sval;
             }
         } else if (vtype == 4) {
             if (key == "general.alignment") {
@@ -334,7 +337,14 @@ ditch_status_t parse_gguf_bytes(
             else if (key == "tokenizer.ggml.eot_token_id" && ival >= 0) out.eot_token_id = ival;
             else if (ival > 0) {
                 uint32_t uv = static_cast<uint32_t>(ival);
-                if (key.ends_with(".attention.sliding_window")) out.sliding_window = uv;
+                if (key.ends_with(".context_length")) out.context_length = uv;
+                else if (key.ends_with(".block_count")) out.layer_count = uv;
+                else if (key.ends_with(".embedding_length")) out.embedding_dim = uv;
+                else if (key.ends_with(".feed_forward_length")) out.feed_forward_length = uv;
+                else if (key.ends_with(".attention.head_count")) out.head_count = uv;
+                else if (key.ends_with(".attention.head_count_kv")) out.kv_head_count = uv;
+                else if (key.ends_with(".full_attention_interval")) out.full_attention_interval = uv;
+                else if (key.ends_with(".attention.sliding_window")) out.sliding_window = uv;
                 else if (key.ends_with(".attention.key_length")) out.key_length = uv;
                 else if (key.ends_with(".attention.value_length")) out.value_length = uv;
                 else if (key.ends_with(".nextn_predict_layers")) out.nextn_predict_layers = uv;
@@ -349,6 +359,7 @@ ditch_status_t parse_gguf_bytes(
         } else if (vtype == 6) {
             if (key.ends_with(".rope.freq_base")) out.rope_freq_base = fval;
             else if (key.ends_with(".attention.layer_norm_rms_epsilon")) out.rms_norm_eps = fval;
+            else if (key.ends_with(".final_logit_softcapping")) out.final_logit_softcap = fval;
         } else if (vtype == 10) {
             if (key == "tokenizer.ggml.vocab_size" || key == "general.vocab_size") {
                 out.vocab_size = u64val;
@@ -419,6 +430,10 @@ ditch_status_t parse_gguf_bytes(
     }
 
     const size_t align = out.alignment > 0 ? static_cast<size_t>(out.alignment) : 32u;
+    if (align - 1u > std::numeric_limits<size_t>::max() - r.pos) {
+        err = "tensor data offset alignment overflow";
+        return DITCH_ERR_PARSE;
+    }
     size_t aligned = ((r.pos + align - 1u) / align) * align;
     out.tensor_data_offset = static_cast<uint64_t>(aligned);
 

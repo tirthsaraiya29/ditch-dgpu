@@ -5,6 +5,7 @@
 #include "runtime/scheduler.hpp"
 #include "sampling/sampling.hpp"
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <new>
 #include <string>
@@ -192,7 +193,7 @@ ditch_status_t ditch_session_clear_cache(ditch_session_t* session) {
     if (!session) return DITCH_ERR_INVALID_ARG;
     std::lock_guard<std::mutex> lock(session->gen_mu);
     if (session->kv) session->kv->clear();
-    if (session->dory_state) session->dory_state->clear();
+    if (session->dory_state) session->dory_state->reset();
     session->kv_session.reset();
     return DITCH_OK;
 }
@@ -274,7 +275,7 @@ ditch_status_t ditch_engine_probe_gguf_header(
     out->residency_policy = static_cast<uint32_t>(plan.strategy);
     out->fits_in_ram = plan.fits_in_ram ? 1u : 0u;
     out->file_size_bytes = file_size_bytes;
-    out->weights_bytes = plan.active_weight_bytes + plan.expert_bytes;
+    out->weights_bytes = manifest.total_tensor_bytes;
     out->kv_bytes_estimate = plan.kv_cache_bytes;
     out->recurrent_bytes_estimate = plan.recurrent_state_bytes;
     out->reserve_bytes = plan.reserve_bytes;
@@ -356,6 +357,8 @@ ditch_status_t ditch_engine_load_model(
     auto runner = std::make_unique<ditch::runtime::ModelRunner>();
     ditch::runtime::ModelRunnerConfig rcfg;
     rcfg.max_context = target_ctx;
+    rcfg.max_threads = engine->config.max_threads;
+    rcfg.power_mode = engine->config.power_mode;
     rcfg.use_geglu = (manifest.family == ditch::model::ModelFamily::Gemma4);
     st = runner->bind(manifest, mmap->data(), mmap->size(), rcfg, err);
     if (st != DITCH_OK) {
@@ -369,15 +372,22 @@ ditch_status_t ditch_engine_load_model(
 
     auto loaded = std::make_shared<ditch::runtime::LoadedModel>();
     if (!manifest.tokenizer_tokens.empty()) {
-        ditch::model::SpecialTokens specials;
+        ditch::model::SpecialTokens specials{-1, -1, -1, -1, -1, -1, -1};
         if (manifest.bos_token_id >= 0) specials.bos = manifest.bos_token_id;
         if (manifest.eos_token_id >= 0) specials.eos = manifest.eos_token_id;
         if (manifest.eot_token_id >= 0) specials.eot = manifest.eot_token_id;
+        ditch::model::TokenizerModel tok_kind = ditch::model::TokenizerModel::Auto;
+        if (manifest.tokenizer_model == "gpt2") {
+            tok_kind = ditch::model::TokenizerModel::Gpt2;
+        } else if (manifest.tokenizer_model == "llama") {
+            tok_kind = ditch::model::TokenizerModel::SentencePiece;
+        }
         loaded->tokenizer.load_vocab(
             manifest.tokenizer_tokens,
             manifest.tokenizer_scores,
             manifest.tokenizer_merges,
-            &specials
+            &specials,
+            tok_kind
         );
     }
     loaded->mmap_file = std::move(mmap);
@@ -391,7 +401,19 @@ ditch_status_t ditch_engine_load_model(
     const auto hw = ditch::core::probe_hardware();
     const uint64_t reserve = engine->config.memory_reserve_bytes;
     const uint64_t avail = hw.available_ram_bytes > reserve ? (hw.available_ram_bytes - reserve) : 0;
-    const bool fits_in_ram = (avail > 0 && static_cast<uint64_t>(loaded->mmap_file->size()) <= avail);
+    const uint64_t model_bytes = static_cast<uint64_t>(loaded->mmap_file->size());
+    bool fits_in_ram = (avail > 0 && model_bytes <= avail);
+    if (fits_in_ram && engine->budget) {
+        if (engine->budget->try_acquire(ditch::memory::AllocKind::Weights, model_bytes) == DITCH_OK) {
+            loaded->weight_lease = ditch::memory::BudgetLease(
+                engine->budget.get(),
+                ditch::memory::AllocKind::Weights,
+                model_bytes
+            );
+        } else {
+            fits_in_ram = false;
+        }
+    }
     if (fits_in_ram) {
         loaded->mmap_file->prefault_pages();
     }
@@ -475,9 +497,20 @@ ditch_status_t ditch_session_generate_ex(
     }
     const uint32_t prompt_count = static_cast<uint32_t>(tokens.size());
     const uint32_t vocab_size = loaded->runner->vocab_size();
-    for (auto& tid : tokens) {
-        if (tid < 0 || static_cast<uint32_t>(tid) >= vocab_size) {
-            tid = 0;
+    if (!loaded->tokenizer.has_vocab()) {
+        for (auto& tid : tokens) {
+            if (tid < 0 || static_cast<uint32_t>(tid) >= vocab_size) {
+                tid = 0;
+            }
+        }
+    } else {
+        for (size_t i = 0; i < tokens.size(); ++i) {
+            const int32_t tid = tokens[i];
+            if (tid < 0 || static_cast<uint32_t>(tid) >= vocab_size) {
+                std::fprintf(stderr, "ditch: prompt token out of range at index %zu (id=%d, vocab_size=%u)\n",
+                             i, tid, vocab_size);
+                return DITCH_ERR_PARSE;
+            }
         }
     }
 
@@ -518,7 +551,9 @@ ditch_status_t ditch_session_generate_ex(
             reused_prefix = step_reused;
         }
         const int32_t next = ditch::sampling::sample_token(logits, tokens, scfg, rng);
-        if (next == loaded->tokenizer.specials().eos || next == loaded->tokenizer.specials().eot) {
+        const int32_t eos = loaded->tokenizer.specials().eos;
+        const int32_t eot = loaded->tokenizer.specials().eot;
+        if ((eos >= 0 && next == eos) || (eot >= 0 && next == eot)) {
             break;
         }
         tokens.push_back(next);

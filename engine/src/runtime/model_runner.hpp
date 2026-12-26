@@ -25,6 +25,8 @@ struct RunnerStageTimings {
 
 struct ModelRunnerConfig {
     uint32_t max_context = 512;
+    uint32_t max_threads = 0;
+    ditch_power_mode_t power_mode = DITCH_POWER_BALANCED;
     bool use_geglu = false;
 };
 
@@ -102,8 +104,12 @@ private:
 
     struct LayerWeights {
         bool is_moe = false;
+        bool has_q_bias = false;
+        bool has_k_bias = false;
+        bool has_v_bias = false;
         bool has_q_norm = false;
         bool has_k_norm = false;
+        bool has_post_ffw_norm = false;
         bool has_shared_exp = false;
         bool has_shared_gate_inp = false;
         uint32_t ffn_dim = 0;
@@ -112,10 +118,14 @@ private:
         TensorView attn_q;
         TensorView attn_k;
         TensorView attn_v;
+        TensorView attn_q_bias;
+        TensorView attn_k_bias;
+        TensorView attn_v_bias;
         TensorView attn_q_norm;
         TensorView attn_k_norm;
         TensorView attn_output;
         TensorView ffn_norm;
+        TensorView post_ffw_norm;
         TensorView ffn_gate;
         TensorView ffn_up;
         TensorView ffn_down;
@@ -131,7 +141,10 @@ private:
 
     bool bound_ = false;
     bool use_geglu_ = false;
+    bool is_gemma_ = false;
     bool interleaved_rope_ = false;
+    float embed_scale_ = 1.0f;
+    float logit_softcap_ = 0.0f;
     uint32_t layer_count_ = 0;
     uint32_t dim_ = 0;
     uint32_t max_ffn_dim_ = 0;
