@@ -1,6 +1,6 @@
 # Ditch dGPU Design System
 
-Direction derived from the existing monochrome charcoal palette in `app/src/main/java/com/ditchdgpu/mobile/ui/theme/Color.kt` and `index.html`.
+Direction derived from the monochrome charcoal palette shared across `apps/ditch-desktop/ui/src/tokens.css`, `app/src/main/java/com/ditchdgpu/mobile/ui/theme/Color.kt`, and `index.html`.
 
 ## Dials
 
@@ -14,22 +14,24 @@ Direction derived from the existing monochrome charcoal palette in `app/src/main
 
 Dark default is intentional: terminal and code-review workspaces are long-session developer tools matching the existing repository palette.
 
-| Token | Hex | Contrast check |
-|---|---|---|
-| `--bg-canvas` | `#090909` | base |
-| `--bg-surface` | `#101010` | surface 1 |
-| `--bg-panel` | `#151515` | surface 2 |
-| `--bg-elevated` | `#1B1B1B` | menus, dialogs |
-| `--border` | `#2E2E2E` | subtle structural divider |
-| `--border-strong` | `#5A5A5A` | focus ring / active boundary |
-| `--text-primary` | `#F1F1F1` | 17.63:1 on `#090909` (PASS) |
-| `--text-secondary` | `#B0B0B0` | 8.77:1 on `#101010` (PASS) |
-| `--text-muted` | `#888888` | 5.37:1 on `#101010` (PASS) |
-| `--accent` | `#E6E6E6` | primary interactive marker |
-| `--accent-ink` | `#090909` | text on accent fill |
-| `--warning` | `#D6A45B` | 8.45:1 on `#101010` (PASS) |
-| `--error` | `#D66B6B` | 5.59:1 on `#101010` (PASS) |
-| `--success` | `#82A98A` | 7.24:1 on `#101010` (PASS) |
+The table below lists the desktop web UI tokens (`apps/ditch-desktop/ui/src/tokens.css`) alongside the Android OLED-charcoal counterparts (`Color.kt`).
+
+| Token | Desktop (`tokens.css`) | Android (`Color.kt`) | Contrast check (desktop) |
+|---|---|---|---|
+| `--bg-canvas` | `#090909` | `#121212` | base |
+| `--bg-surface` | `#101010` | `#1E1E1E` | surface 1 |
+| `--bg-panel` | `#151515` | `#222222` | surface 2 |
+| `--bg-elevated` | `#1B1B1B` | `#282828` | menus, dialogs |
+| `--border` | `#2E2E2E` | `#2E2E2E` | subtle structural divider |
+| `--border-strong` | `#5A5A5A` | — | focus ring / active boundary |
+| `--text-primary` | `#F1F1F1` | `#FFFFFF` | 17.63:1 on `#090909` (PASS) |
+| `--text-secondary` | `#B0B0B0` | `#B3B3B3` | 8.77:1 on `#101010` (PASS) |
+| `--text-muted` | `#888888` | `#9A9A9A` | 5.37:1 on `#101010` (PASS) |
+| `--accent` | `#E6E6E6` | `#E5E5E5` | primary interactive marker |
+| `--accent-ink` | `#090909` | `#121212` | text on accent fill |
+| `--warning` | `#D6A45B` | `#D6A45B` | 8.45:1 on `#101010` (PASS) |
+| `--error` | `#D66B6B` | `#EF4444` | 5.59:1 on `#101010` (PASS) |
+| `--success` | `#82A98A` | `#22C55E` | 7.24:1 on `#101010` (PASS) |
 
 ### Light Theme
 

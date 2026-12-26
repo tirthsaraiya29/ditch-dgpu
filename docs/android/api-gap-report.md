@@ -1,6 +1,8 @@
 # Android host API gap report
 
-## Finding
+> **Historical note:** The original finding below was written before `ditchd` (`crates/ditch-server/src/routes.rs`) landed. The daemon now implements `/v1/*` routes for health, OTP pairing, devices, sessions, messages, abort/clear/compact/btw/diff/context, models, providers, config, telemetry, approvals, workspace/files/git/terminal, SSE (`/v1/events`), and WebSocket (`/v1/ws`). Remaining gaps relative to this report are TLS certificate lifecycle, mDNS/LAN discovery, pagination, monotonic replay cursors, and hybrid post-quantum transport.
+
+## Finding (historical pre-daemon baseline)
 
 The inspected repository does not contain a host-side API implementation or protocol specification. There are no API route definitions, OpenAPI documents, protobuf schemas, WebSocket event types, authentication handlers or service listener configuration in the main branch tree.
 

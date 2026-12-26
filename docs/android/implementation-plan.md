@@ -14,7 +14,7 @@
 ## Phase 3 - host connectivity
 **Status: implemented (pending device validation).**
 - OTP pairing and bearer token auth against `ditchd` with Android Keystore AES-GCM encryption and legacy plaintext migration (`HostStore.kt`).
-- `network_security_config.xml` restricting cleartext traffic to `localhost`, `127.0.0.1`, and `10.0.2.2`.
+- `network_security_config.xml` restricts cleartext traffic to `localhost`, `127.0.0.1`, and `10.0.2.2` (**known blocker `AND-018`:** LAN IP cleartext pairing is currently blocked until TLS or explicit LAN policy is configured).
 - `X-Ditch-Client: android` header, `isSuccessful` response checks, and exponential-backoff (`1s..30s`) WebSocket reconnect loop (`DitchApiClient.kt`).
 
 ## Phase 4 - chat and sessions
@@ -25,12 +25,12 @@
 ## Phase 5 - models and hardware
 **Status: implemented (pending device validation).**
 - Live model list, filter/toggle/hide-unused controls, and explicit `selectModel` error reporting.
-- Real engine telemetry fields from `ditchd` with no fabricated sample models or changelogs.
+- Real engine telemetry fields from `ditchd` (note: `Models.kt` still keeps the legacy `SampleData` object name containing a hardcoded `changelog`, pending cleanup in Android source).
 
 ## Phase 6 - diagnostics, developer tools, and security
 **Status: implemented (pending device validation).**
 - Thread-safe app/network diagnostics ring buffer (`DiagnosticsLog.kt`) with `FileProvider` zip export.
-- In-app viewers for `App Log`, `Network`, `Session Lab`, and `Server Details`, plus Choreographer FPS/heap overlay and debug layout bounds.
+- In-app viewers for `App Log`, `Network`, `Session Lab`, and `Server Details`, plus Choreographer FPS/heap overlay and a debug layout-bounds toggle (global outline/overlay toggle; per-node bounds highlighting tracked under `AND-011`).
 - Host-side permission policy synced via `/v1/config` (`autoAcceptPermissions`).
 
 ## Phase 7 - hardening

@@ -3,10 +3,10 @@ name: Rust validation
 on:
   push:
     branches: [app, main]
-    paths: ["Cargo.toml", "Cargo.lock", "crates/**", "apps/**", "engine/include/**", ".github/workflows/rust.yml"]
+    paths: ["Cargo.toml", "Cargo.lock", "crates/**", "apps/**", "engine/include/**", "scripts/check-no-external-api.sh", ".github/workflows/rust.yml"]
   pull_request:
     branches: [app, main]
-    paths: ["Cargo.toml", "Cargo.lock", "crates/**", "apps/**", "engine/include/**", ".github/workflows/rust.yml"]
+    paths: ["Cargo.toml", "Cargo.lock", "crates/**", "apps/**", "engine/include/**", "scripts/check-no-external-api.sh", ".github/workflows/rust.yml"]
   workflow_dispatch:
 
 permissions:

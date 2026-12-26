@@ -32,16 +32,16 @@ if [[ -z "$SDK_ROOT" ]]; then
     if [[ -d "$candidate" ]]; then SDK_ROOT="$candidate"; break; fi
   done
 fi
-[[ -n "$SDK_ROOT" && -d "$SDK_ROOT" ]] || fail "Android SDK not found. Install Android SDK Platform 35 and Build Tools 35.0.0, then set ANDROID_HOME or ANDROID_SDK_ROOT."
+[[ -n "$SDK_ROOT" && -d "$SDK_ROOT" ]] || fail "Android SDK not found. Install Android SDK Platform 37.2 (compileSdk) and Build Tools 35.0.0, then set ANDROID_HOME or ANDROID_SDK_ROOT."
 export ANDROID_HOME="$SDK_ROOT"
 export ANDROID_SDK_ROOT="$SDK_ROOT"
 
-if [[ ! -d "$SDK_ROOT/platforms/android-35" || ! -d "$SDK_ROOT/build-tools/35.0.0" ]]; then
+if [[ ! -d "$SDK_ROOT/platforms/android-37.2" || ! -d "$SDK_ROOT/build-tools/35.0.0" ]]; then
   if [[ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]]; then
-    info "Installing Android SDK Platform 35 and Build Tools 35.0.0"
-    "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+    info "Installing Android SDK Platform 37.2 and Build Tools 35.0.0"
+    "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" "platforms;android-37.2" "build-tools;35.0.0" "platform-tools"
   else
-    fail "Android SDK Platform 35 or Build Tools 35.0.0 is missing and sdkmanager was not found at cmdline-tools/latest/bin/sdkmanager."
+    fail "Android SDK Platform 37.2 or Build Tools 35.0.0 is missing and sdkmanager was not found at cmdline-tools/latest/bin/sdkmanager."
   fi
 fi
 
@@ -166,7 +166,7 @@ if [[ -d "$ROOT/apps/ditch-desktop/ui" ]]; then
   if command -v bun >/dev/null 2>&1; then
     (cd "$ROOT/apps/ditch-desktop/ui" && bun install --frozen-lockfile && bun run build)
   elif command -v npm >/dev/null 2>&1; then
-    (cd "$ROOT/apps/ditch-desktop/ui" && npm ci && npm run build)
+    (cd "$ROOT/apps/ditch-desktop/ui" && npm install --no-audit --no-fund && npm run build)
   fi
 fi
 if [[ -d "$ROOT/apps/ditch-desktop/ui/dist" ]]; then

@@ -4,13 +4,13 @@
 
 The Android application is a remote control and observability client for a Ditch dGPU installation running on a supported computer. Model execution remains on the host. The Android process must never imply that inference is running on the phone.
 
-The README describes a Rust agent runtime and a custom native inference engine as intended foundations. It does not currently define a mobile-facing service, API schema, authentication handshake or event transport.
+The daemon (`ditchd` in `crates/ditch-server`) implements the `/v1/*` HTTP/SSE/WebSocket API with OTP pairing and bearer-token authentication. TLS/post-quantum transport and mDNS LAN discovery remain pending.
 
 ## Current implementation
 
-The initial app foundation uses Kotlin, Jetpack Compose, Material 3 primitives with a custom fixed dark color scheme, Navigation Compose, a single Activity and destination-level composables. Host-dependent surfaces show explicit unavailable states.
+The app uses Kotlin, Jetpack Compose, Material 3 with selectable Dark, Light, and System themes, Navigation Compose with drawer navigation, a single Activity, and destination-level composables.
 
-No network client, local database, credential store, model repository, session repository, telemetry repository or tool-execution client has been added. These are blocked on stable host contracts and threat-model decisions.
+`DitchApiClient.kt` implements HTTP/WebSocket communication against `ditchd` (`/v1/*`) with `X-Ditch-Client: android`, response validation, and exponential-backoff WebSocket reconnects. `HostStore.kt` stores host URL and bearer token encrypted with Android Keystore AES-GCM (with legacy plaintext migration). Diagnostics logging is provided by `DiagnosticsLog.kt`.
 
 ## Target architecture after protocol definition
 

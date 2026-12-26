@@ -1,4 +1,6 @@
-# Android companion repository audit
+# Android companion repository audit (historical baseline)
+
+> **Historical snapshot:** This audit predates the addition of the Rust workspace (`crates/`), C++20/C11 inference engine (`engine/`), daemon (`ditchd`), desktop web UI (`apps/ditch-desktop/ui`), and Android network/pairing implementation (`DitchApiClient.kt`, `HostStore.kt`). See `docs/android/implementation-plan.md` and `docs/android/feature-compatibility.md` for current status.
 
 Audit scope: the complete recursive Git tree on the `app` branch, the Android Gradle project, Android source and manifest, existing Android documentation, repository README, GitHub Actions workflows, recent branch history, open pull requests/issues, and the latest available workflow runs.
 

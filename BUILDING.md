@@ -27,7 +27,7 @@ Install these once:
   - macOS: Xcode Command Line Tools, CMake 3.20+. Apple Silicon / MLX targets apply on macOS only and are unvalidated on Linux hosts.
   - Windows: MSVC (Visual Studio Build Tools) or Clang, CMake 3.20+.
 - **JDK 17 or newer**.
-- **Android SDK** with Android SDK Platform 35 and Android Build Tools 35.0.0.
+- **Android SDK** with Android SDK Platform 37.2 (`compileSdk`) and Android Build Tools 35.0.0.
   - Android Studio can install these through SDK Manager.
   - Alternatively, install Android command-line tools and let the script install the platform/build-tools packages when `sdkmanager` is available.
 - A working internet connection on the first run, so the script can bootstrap the pinned Gradle distribution and Gradle can resolve dependencies.
@@ -39,12 +39,14 @@ Note: `build.sh` and `build.bat` currently bootstrap Gradle `9.9.4` (update this
 ## What the scripts do
 
 1. Validate the selected mode and required toolchains.
-2. Locate the Android SDK and check for Platform 35.
-3. Install Platform 35, Build Tools 35.0.0 and Platform Tools if Platform 35 is missing and `sdkmanager` is available.
+2. Locate the Android SDK and check for Platform 37.2 (`compileSdk`) and Build Tools 35.0.0.
+3. Install Platform 37.2, Build Tools 35.0.0 and Platform Tools if missing and `sdkmanager` is available.
 4. Download the pinned Gradle distribution into the user's Gradle cache if it is not already present. No system-wide Gradle installation is needed.
-5. Build every Rust workspace member in debug or release mode.
-6. Build the Android APK with the matching Gradle variant.
-7. Install the `ditch`, `ditch-desktop` and `ditchd` binaries and configure the user service (`ditchd.service` on Linux, LaunchAgent on macOS, Startup shortcut on Windows).
+5. Configure, build, and test the standalone C++20/C11 engine into `build-engine/` (unless `--no-engine` is passed).
+6. Build every Rust workspace member in debug or release mode.
+7. Build the Android APK with the matching Gradle variant.
+8. Build the desktop web UI (`apps/ditch-desktop/ui`) with `bun` (or `npm install --no-audit --no-fund`).
+9. Install the `ditch`, `ditch-desktop`, `ditchd`, and (when built) `ditch-infer` binaries plus the built desktop UI assets, and configure the user service (`ditchd.service` on Linux, LaunchAgent on macOS, Startup shortcut with `--static-dir` on Windows).
 
 The scripts stop on the first failed step and return a non-zero exit code.
 
@@ -74,7 +76,7 @@ For memory-safety verification on Linux, run with ASan, UBSan, and LSan (see `.g
 | Component | Debug | Release |
 |---|---|---|
 | Rust workspace | `target/debug/` | `target/release/` |
-| Standalone engine | `engine/build/` | `engine/build/` |
+| Standalone engine (scripts) | `build-engine/` | `build-engine/` |
 | Android APK | `app/build/outputs/apk/debug/app-debug.apk` | `app/build/outputs/apk/release/app-release-unsigned.apk` |
 
 The release Android APK is **unsigned** by default. Configure a release signing setup separately before distributing it. The build script deliberately does not generate, embed, or request keystore credentials.

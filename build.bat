@@ -35,17 +35,17 @@ if defined ANDROID_SDK_ROOT (
 ) else (
   if exist "%LOCALAPPDATA%\Android\Sdk" set "SDK=%LOCALAPPDATA%\Android\Sdk"
 )
-if not defined SDK (echo ERROR: Android SDK not found. Install Android SDK Platform 35 and set ANDROID_HOME or ANDROID_SDK_ROOT. & exit /b 1)
+if not defined SDK (echo ERROR: Android SDK not found. Install Android SDK Platform 37.2 and set ANDROID_HOME or ANDROID_SDK_ROOT. & exit /b 1)
 set "SDK_MISSING="
-if not exist "%SDK%\platforms\android-35" set "SDK_MISSING=1"
+if not exist "%SDK%\platforms\android-37.2" set "SDK_MISSING=1"
 if not exist "%SDK%\build-tools\35.0.0" set "SDK_MISSING=1"
 if defined SDK_MISSING (
   if exist "%SDK%\cmdline-tools\latest\bin\sdkmanager.bat" (
-    echo Installing Android SDK Platform 35 and Build Tools 35.0.0...
-    call "%SDK%\cmdline-tools\latest\bin\sdkmanager.bat" --sdk_root="%SDK%" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+    echo Installing Android SDK Platform 37.2 and Build Tools 35.0.0...
+    call "%SDK%\cmdline-tools\latest\bin\sdkmanager.bat" --sdk_root="%SDK%" "platforms;android-37.2" "build-tools;35.0.0" "platform-tools"
     if errorlevel 1 exit /b 1
   ) else (
-    echo ERROR: Android SDK Platform 35 or Build Tools 35.0.0 is missing and sdkmanager was not found.
+    echo ERROR: Android SDK Platform 37.2 or Build Tools 35.0.0 is missing and sdkmanager was not found.
     exit /b 1
   )
 )
@@ -86,16 +86,8 @@ if /I "%MODE%"=="debug" (
   echo Building Android application (debug)...
   call "%GRADLE%" --no-daemon --stacktrace :app:assembleDebug
   if errorlevel 1 exit /b 1
-  echo.
-  echo Build completed successfully.
-  echo Rust binaries: %ROOT%\target\debug\
-  echo Android APK:   %ROOT%\app\build\outputs\apk\debug\app-debug.apk
-  set "INSTALL_BIN=%LOCALAPPDATA%\ditch-dgpu\bin"
-  if not exist "%INSTALL_BIN%" mkdir "%INSTALL_BIN%"
-  copy /Y "%ROOT%\target\debug\ditch.exe" "%INSTALL_BIN%\" >nul
-  copy /Y "%ROOT%\target\debug\ditchd.exe" "%INSTALL_BIN%\" >nul
-  copy /Y "%ROOT%\target\debug\ditch-desktop.exe" "%INSTALL_BIN%\" >nul
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws=New-Object -ComObject WScript.Shell; $sc=$ws.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'ditchd.lnk')); $sc.TargetPath='%INSTALL_BIN%\ditchd.exe'; $sc.Arguments='--listen 127.0.0.1:4190'; $sc.WindowStyle=7; $sc.Save()"
+  set "CARGO_OUT=%ROOT%\target\debug"
+  set "APK_OUT=%ROOT%\app\build\outputs\apk\debug\app-debug.apk"
 ) else (
   echo Building Rust workspace (release)...
   cargo build --workspace --release
@@ -103,16 +95,46 @@ if /I "%MODE%"=="debug" (
   echo Building Android application (release)...
   call "%GRADLE%" --no-daemon --stacktrace :app:assembleRelease
   if errorlevel 1 exit /b 1
-  echo.
-  echo Build completed successfully.
-  echo Rust binaries: %ROOT%\target\release\
-  echo Android APK:   %ROOT%\app\build\outputs\apk\release\app-release-unsigned.apk
-  echo NOTE: Release APK is unsigned unless a signing configuration is supplied.
-  set "INSTALL_BIN=%LOCALAPPDATA%\ditch-dgpu\bin"
-  if not exist "%INSTALL_BIN%" mkdir "%INSTALL_BIN%"
-  copy /Y "%ROOT%\target\release\ditch.exe" "%INSTALL_BIN%\" >nul
-  copy /Y "%ROOT%\target\release\ditchd.exe" "%INSTALL_BIN%\" >nul
-  copy /Y "%ROOT%\target\release\ditch-desktop.exe" "%INSTALL_BIN%\" >nul
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws=New-Object -ComObject WScript.Shell; $sc=$ws.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'ditchd.lnk')); $sc.TargetPath='%INSTALL_BIN%\ditchd.exe'; $sc.Arguments='--listen 127.0.0.1:4190'; $sc.WindowStyle=7; $sc.Save()"
+  set "CARGO_OUT=%ROOT%\target\release"
+  set "APK_OUT=%ROOT%\app\build\outputs\apk\release\app-release-unsigned.apk"
 )
+set "INSTALL_BIN=%LOCALAPPDATA%\ditch-dgpu\bin"
+set "INSTALL_UI=%LOCALAPPDATA%\ditch-dgpu\ui"
+if not exist "%INSTALL_BIN%" mkdir "%INSTALL_BIN%"
+if not exist "%INSTALL_UI%" mkdir "%INSTALL_UI%"
+copy /Y "%CARGO_OUT%\ditch.exe" "%INSTALL_BIN%\" >nul
+copy /Y "%CARGO_OUT%\ditchd.exe" "%INSTALL_BIN%\" >nul
+copy /Y "%CARGO_OUT%\ditch-desktop.exe" "%INSTALL_BIN%\" >nul
+if "%BUILD_ENGINE%"=="1" (
+  if exist "%ROOT%\build-engine\%ENGINE_CMAKE_TYPE%\ditch-infer.exe" (
+    copy /Y "%ROOT%\build-engine\%ENGINE_CMAKE_TYPE%\ditch-infer.exe" "%INSTALL_BIN%\" >nul
+  ) else if exist "%ROOT%\build-engine\ditch-infer.exe" (
+    copy /Y "%ROOT%\build-engine\ditch-infer.exe" "%INSTALL_BIN%\" >nul
+  )
+)
+if exist "%ROOT%\apps\ditch-desktop\ui\package.json" (
+  echo Building Desktop web UI...
+  pushd "%ROOT%\apps\ditch-desktop\ui"
+  where bun >nul 2>nul
+  if not errorlevel 1 (
+    call bun install --frozen-lockfile && call bun run build
+  ) else (
+    where npm >nul 2>nul
+    if not errorlevel 1 (
+      call npm install --no-audit --no-fund && call npm run build
+    )
+  )
+  set "UI_RC=%ERRORLEVEL%"
+  popd
+  if not "%UI_RC%"=="0" exit /b %UI_RC%
+)
+if exist "%ROOT%\apps\ditch-desktop\ui\dist" (
+  xcopy /E /I /Y "%ROOT%\apps\ditch-desktop\ui\dist\*" "%INSTALL_UI%\" >nul
+)
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws=New-Object -ComObject WScript.Shell; $sc=$ws.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'ditchd.lnk')); $sc.TargetPath='%INSTALL_BIN%\ditchd.exe'; $sc.Arguments='--listen 127.0.0.1:4190 --static-dir \"%INSTALL_UI%\"'; $sc.WindowStyle=7; $sc.Save()"
+echo.
+echo Build completed successfully.
+echo Rust binaries: %CARGO_OUT%\
+echo Android APK:   %APK_OUT%
+if /I "%MODE%"=="release" echo NOTE: Release APK is unsigned unless a signing configuration is supplied.
 endlocal

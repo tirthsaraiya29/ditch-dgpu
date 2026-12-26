@@ -11,7 +11,7 @@
     <circle cx="48" cy="0" r="3" fill="#d63831"/>
   </g>
   <text x="146" y="105" font-family="Arial, Helvetica, sans-serif" font-size="30" font-weight="700" letter-spacing="-1.8" fill="#171616">ditch<tspan fill="#d63831">.</tspan><tspan font-weight="500" fill="#777273">dGPU</tspan></text>
-  <text x="78" y="218" font-family="monospace" font-size="13" letter-spacing="3" fill="#777273">LOCAL COMPUTE / OPEN DEVELOPMENT</text>
+  <text x="78" y="218" font-family="monospace" font-size="13" letter-spacing="3" fill="#777273">LOCAL COMPUTE / PROPRIETARY / EARLY DEVELOPMENT</text>
   <text x="72" y="320" font-family="Arial, Helvetica, sans-serif" font-size="82" font-weight="700" letter-spacing="-6" fill="#171616">Local AI.</text>
   <text x="74" y="397" font-family="Arial, Helvetica, sans-serif" font-size="56" font-weight="650" letter-spacing="-3.5" fill="#171616">For the laptop</text>
   <text x="74" y="466" font-family="Arial, Helvetica, sans-serif" font-size="56" font-weight="500" letter-spacing="-3.5" fill="#777273">you already own.</text>

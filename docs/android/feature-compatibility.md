@@ -1,19 +1,19 @@
 # Android feature compatibility matrix
 
-Audit basis: the complete recursive Git tree of `main`, repository README, website implementation notes and the README's current-status checklist. The inspected `main` tree contains project documentation and static website assets only; it contains no Rust runtime, inference engine, agent service, API definitions, protocol schemas, Android source, test suite or release workflow.
+Audit basis: updated to reflect implemented source code in `crates/ditch-server`, `engine/`, and `app/` vs pending on-device/checkpoint validation.
 
-| Feature | Existing implementation in repository | Android support on `app` | Required backend work |
+| Feature | Existing implementation in repository | Android support | Remaining work |
 |---|---|---|---|
-| Host discovery | Not present; no service advertisement or discovery protocol | Not implemented | Define LAN discovery, host identity, expiry and manual endpoint validation |
-| Pairing | Security principles documented; no handshake or credential implementation | Not implemented | Define authenticated pairing, identity confirmation, client credentials, revocation and recovery |
-| Chat streaming | Agent/model streaming described as planned; no runtime or transport | UI shell only; sending disabled | Implement agent request API and authenticated, resumable event stream |
-| Model selection | Custom inference engine is a design target; no model inventory API | Unavailable state only | Implement host model catalog, compatibility metadata and load state API |
-| Session history | Persistent agent task/session state is planned; no implementation | Empty state only | Implement session CRUD, pagination, ownership and synchronization |
-| Hardware monitoring | Resource metrics are benchmark/telemetry goals; no collector | Unavailable state only | Implement host telemetry collector, capability flags, timestamps and units |
-| Tool execution | Tool permissions and execution are design requirements only | Not implemented | Implement typed tool events, audit trail, cancellation contract and approval policy |
-| Generation cancellation | Cancellation is a planned harness capability; no API | Not implemented | Add idempotent cancellation and terminal-state events |
-| Authentication | High-level security principles only; no concrete trust architecture | Not implemented | Define threat model, host identity, client identity, token lifecycle and TLS policy |
-| Notifications | Mobile notifications are planned | Not implemented | Define event subscription, notification policy and background delivery constraints |
+| Host discovery | Manual host URL entry; no mDNS advertisement | Manual endpoint entry | Define LAN discovery, host identity verification, and expiry |
+| Pairing | `ditchd` OTP pairing (`/v1/pair/start`, `/v1/pair/complete`) and device revocation | Implemented (`HostStore.kt` Keystore AES-GCM) | LAN cleartext blocker (`AND-018`) / TLS identity & rotation |
+| Chat streaming | `ditchd` `/v1/sessions/{id}/messages` + SSE (`/v1/events`) and WebSocket (`/v1/ws`) | Implemented (`DitchApiClient.kt`, pending device validation) | Replay cursors, idempotency keys, device testing |
+| Model selection | `ditchd` `/v1/models`, `/v1/models/dir`, `/v1/models/select` | Implemented (filter/toggle/select) | Real GGUF checkpoint validation |
+| Session history | `ditchd` session CRUD + clear/compact/diff/context | Implemented (drawer with grouping) | Pagination and conflict handling |
+| Hardware monitoring | `ditchd` `/v1/telemetry` | Implemented (live telemetry view) | Physical hardware validation |
+| Tool execution | `ditchd` `/v1/approvals` and `/v1/approvals/{id}/decide` | Implemented (permission policy & approval flow) | Audit trail hardening and device testing |
+| Generation cancellation | `ditchd` `/v1/sessions/{id}/abort` | Implemented | Idempotency/terminal-state testing |
+| Authentication | Bearer token auth + CSRF guard middleware | Implemented (Keystore AES-GCM) | TLS certificate lifecycle and hybrid PQ transport |
+| Notifications | Client-side notifications & sound cues | Implemented (pending device validation) | Background push/delivery policy |
 
 ## Status definitions
 

@@ -6,7 +6,9 @@ PATTERN='api\.openai\.com|api\.anthropic\.com|openrouter\.ai|11434/v1'
 TARGETS=(
   "$ROOT_DIR/crates"
   "$ROOT_DIR/apps/ditch-cli"
+  "$ROOT_DIR/apps/ditch-desktop/src"
   "$ROOT_DIR/apps/ditch-desktop/ui/src"
+  "$ROOT_DIR/app/src"
 )
 
 existing=()

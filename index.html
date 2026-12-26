@@ -19,12 +19,14 @@
   <meta property="og:title" content="Ditch dGPU: Local AI for thin laptops">
   <meta property="og:description" content="A custom inference engine and engineering-agent harness designed together for integrated-graphics and CPU-first laptops. Early development.">
   <meta property="og:url" content="https://tirthsaraiya29.github.io/ditch-dgpu/">
-  <meta property="og:image" content="https://tirthsaraiya29.github.io/ditch-dgpu/assets/social-card.svg">
-  <meta property="og:image:type" content="image/svg+xml">
+  <meta property="og:image" content="https://tirthsaraiya29.github.io/ditch-dgpu/assets/social-card.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Ditch dGPU: Local AI for thin laptops">
   <meta name="twitter:description" content="A custom inference engine and coding-agent harness designed together for integrated-graphics and CPU-first laptops. Early development.">
-  <meta name="twitter:image" content="https://tirthsaraiya29.github.io/ditch-dgpu/assets/social-card.svg">
+  <meta name="twitter:image" content="https://tirthsaraiya29.github.io/ditch-dgpu/assets/social-card.png">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -220,7 +222,7 @@
         </div>
         <div class="system-map-foot"><span>MODEL OUTPUT IS A PROPOSAL</span><span>HARNESS OWNS EXECUTION</span><span>VERIFICATION OWNS COMPLETION</span></div>
       </div>
-      <p class="section-footnote"><span class="note-asterisk">*</span> These are the documented architectural responsibilities. The runtime and inference capabilities are not yet implemented and validated in this repository.</p>
+      <p class="section-footnote"><span class="note-asterisk">*</span> The shared daemon (<code>ditchd</code>), built-in C++20/C11 CPU inference engine (synthetic unit-tested), terminal workspace, desktop web UI, and Android companion are implemented. Real GGUF checkpoint validation, Vulkan compute dispatch, and hardware benchmarks remain pending.</p>
     </section>
 
     <section class="workflow-section section-pad" id="workflow">
@@ -453,7 +455,7 @@
         <div class="faq-list">
           <div class="faq-item" data-open="false">
             <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-a1"><span>Can I download and use Ditch dGPU today?</span><span class="faq-icon" aria-hidden="true"></span></button>
-            <div class="faq-content" id="faq-a1" role="region"><div class="faq-content-inner"><p>Not yet. The repository currently contains the project architecture and design brief. There is no stable release, installer or validated runnable application to download.</p></div></div>
+            <div class="faq-content" id="faq-a1" role="region"><div class="faq-content-inner"><p>Not as a stable release yet. The repository implements the shared daemon (<code>ditchd</code>), built-in C++20/C11 CPU inference engine (synthetic unit-tested), terminal workspace, desktop web UI, and Android companion, which can be built from source. Real GGUF checkpoint validation, Vulkan compute dispatch, and hardware benchmarks remain pending.</p></div></div>
           </div>
           <div class="faq-item" data-open="false">
             <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-a2"><span>Does it support my integrated GPU?</span><span class="faq-icon" aria-hidden="true"></span></button>

@@ -35,12 +35,7 @@ jobs:
       - name: Check brand hygiene
         run: bash scripts/check-clean-brand.sh
       - name: Check no CUDA dependencies
-        run: |
-          if [ -f scripts/check-no-cuda.sh ]; then
-            bash scripts/check-no-cuda.sh
-          else
-            echo "scripts/check-no-cuda.sh not present yet; skipping until engine scripts land."
-          fi
+        run: bash scripts/check-no-cuda.sh
 
   build-and-test:
     name: Engine CMake (${{ matrix.os }})
@@ -59,10 +54,6 @@ jobs:
       - name: Configure, build, and test engine
         shell: bash
         run: |
-          if [ ! -f engine/CMakeLists.txt ]; then
-            echo "engine/CMakeLists.txt not present yet; skipping CMake build."
-            exit 0
-          fi
           cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release
           cmake --build engine/build --config Release
           ctest --test-dir engine/build --output-on-failure -C Release
@@ -80,10 +71,6 @@ jobs:
       - name: Configure, build, and test AVX2 engine
         shell: bash
         run: |
-          if [ ! -f engine/CMakeLists.txt ]; then
-            echo "engine/CMakeLists.txt not present yet; skipping CMake build."
-            exit 0
-          fi
           cmake -S engine -B engine/build-avx2 -DCMAKE_BUILD_TYPE=Release -DDITCH_AVX2=ON -DDITCH_TESTS=ON -DDITCH_WERROR=ON
           cmake --build engine/build-avx2 -j
           ctest --test-dir engine/build-avx2 --output-on-failure
