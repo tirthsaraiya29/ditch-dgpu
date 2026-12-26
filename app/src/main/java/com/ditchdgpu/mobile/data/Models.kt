@@ -129,6 +129,7 @@ sealed interface HostEvent {
         val diff: String?,
     ) : HostEvent
     data class MessageCompleted(val sessionId: String) : HostEvent
+    data class SessionDeleted(val sessionId: String) : HostEvent
     data class ApprovalRequested(val approval: PendingApprovalItem) : HostEvent
     data class ApprovalResolved(val approvalId: String) : HostEvent
     data class Error(val sessionId: String?, val message: String) : HostEvent

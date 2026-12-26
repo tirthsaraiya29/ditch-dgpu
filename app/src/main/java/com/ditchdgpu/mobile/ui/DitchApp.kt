@@ -131,6 +131,9 @@ fun DitchApp(
                         backStack.add(AppScreen.Home)
                         scope.launch { drawerState.close() }
                     },
+                    onDeleteSession = { session ->
+                        vm.deleteSession(session)
+                    },
                     onNewSession = {
                         vm.newSession()
                         backStack.clear()
@@ -171,6 +174,7 @@ fun DitchApp(
                         onRecordCallEvent = vm::recordCallEvent,
                         onSend = vm::sendMessage,
                         onStop = vm::stopGeneration,
+                        onDeleteSession = vm::deleteSession,
                         onOpenConnections = { navigateTo(AppScreen.Settings(SettingsRoute.Connections)) },
                     )
                     is AppScreen.Settings -> when (screen.route) {

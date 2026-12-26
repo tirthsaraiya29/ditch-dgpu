@@ -442,7 +442,12 @@ async fn delete_session(
         tok.cancel();
     }
     match state.store.delete(id) {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            let _ = state
+                .events
+                .send(ServerEvent::SessionDeleted { session_id: id });
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(_) => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -2347,6 +2352,37 @@ mod tests {
         );
 
         srv.abort();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn delete_session_removes_file_and_emits_event() {
+        let (state, dir) = test_state("delete-session");
+        let mut rx = state.events.subscribe();
+        let s = state.store.create().unwrap();
+        let addr = SocketAddr::from(([127, 0, 0, 1], 4190));
+
+        let resp = delete_session(
+            State(state.clone()),
+            ConnectInfo(addr),
+            HeaderMap::new(),
+            Path(s.id),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert!(state.store.load(s.id).is_err());
+
+        let ev = rx.try_recv().unwrap();
+        assert_eq!(ev, ServerEvent::SessionDeleted { session_id: s.id });
+
+        let second = delete_session(
+            State(state),
+            ConnectInfo(addr),
+            HeaderMap::new(),
+            Path(s.id),
+        )
+        .await;
+        assert_eq!(second.status(), StatusCode::NOT_FOUND);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

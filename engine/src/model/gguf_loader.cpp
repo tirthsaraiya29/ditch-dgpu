@@ -87,6 +87,7 @@ bool map_ggml_type(uint32_t raw, core::DType& out) noexcept {
 
 struct KvCapture {
     std::string* str = nullptr;
+    uint16_t* u16 = nullptr;
     uint32_t* u32 = nullptr;
     int32_t* i32 = nullptr;
     float* f32 = nullptr;
@@ -94,12 +95,19 @@ struct KvCapture {
     uint64_t* array_count = nullptr;
     std::vector<std::string>* str_array = nullptr;
     std::vector<float>* f32_array = nullptr;
+    std::vector<uint32_t>* u32_array = nullptr;
 };
 
 bool skip_kv_value(Reader& r, uint32_t vtype, KvCapture* cap) {
     switch (vtype) {
         case 0: case 1: case 7: return r.skip(1); /* u8/i8/bool */
-        case 2: case 3: return r.skip(2);         /* u16/i16 */
+        case 2: {                                 /* u16 */
+            uint16_t v = 0;
+            if (!r.read_pod(v)) return false;
+            if (cap && cap->u16) *cap->u16 = v;
+            return true;
+        }
+        case 3: return r.skip(2);                 /* i16 */
         case 4: {                                 /* u32 */
             uint32_t v = 0;
             if (!r.read_pod(v)) return false;
@@ -146,6 +154,22 @@ bool skip_kv_value(Reader& r, uint32_t vtype, KvCapture* cap) {
                     float v = 0.0f;
                     if (!r.read_pod(v)) return false;
                     cap->f32_array->push_back(v);
+                }
+                return true;
+            }
+            if (cap && cap->u32_array && (elem_type == 4 || elem_type == 5)) {
+                cap->u32_array->clear();
+                cap->u32_array->reserve(static_cast<size_t>(count));
+                for (uint64_t i = 0; i < count; ++i) {
+                    if (elem_type == 4) {
+                        uint32_t v = 0;
+                        if (!r.read_pod(v)) return false;
+                        cap->u32_array->push_back(v);
+                    } else {
+                        int32_t v = 0;
+                        if (!r.read_pod(v)) return false;
+                        cap->u32_array->push_back(v > 0 ? static_cast<uint32_t>(v) : 0u);
+                    }
                 }
                 return true;
             }
@@ -229,19 +253,25 @@ ditch_status_t parse_gguf_bytes(
             return DITCH_ERR_PARSE;
         }
         std::string sval;
+        uint16_t u16val = 0;
         uint32_t uval = 0;
         int32_t ival = 0;
         float fval = 0.0f;
         uint64_t u64val = 0;
         uint64_t arr_count = 0;
+        std::vector<uint32_t> u32_arr;
         KvCapture cap{};
         if (vtype == 8) cap.str = &sval;
+        else if (vtype == 2) cap.u16 = &u16val;
         else if (vtype == 4) cap.u32 = &uval;
         else if (vtype == 5) cap.i32 = &ival;
         else if (vtype == 6) cap.f32 = &fval;
         else if (vtype == 10) cap.u64 = &u64val;
         else if (vtype == 9) {
             cap.array_count = &arr_count;
+            if (key.ends_with(".attention.head_count") || key.ends_with(".attention.head_count_kv")) {
+                cap.u32_array = &u32_arr;
+            }
             if (load_tokenizer_arrays) {
                 if (key == "tokenizer.ggml.tokens") cap.str_array = &out.tokenizer_tokens;
                 else if (key == "tokenizer.ggml.merges") cap.str_array = &out.tokenizer_merges;
@@ -253,7 +283,10 @@ ditch_status_t parse_gguf_bytes(
             err = "invalid GGUF metadata value for key: " + key;
             return DITCH_ERR_PARSE;
         }
-        if (vtype == 8) {
+        if (vtype == 2) {
+            if (key == "split.no") out.split_no = u16val;
+            else if (key == "split.count") out.split_count = u16val;
+        } else if (vtype == 8) {
             out.metadata[key] = sval;
             if (key == "general.architecture") {
                 out.architecture = sval;
@@ -267,7 +300,9 @@ ditch_status_t parse_gguf_bytes(
                     return DITCH_ERR_PARSE;
                 }
                 out.alignment = uval;
-            } else if (key == "tokenizer.ggml.bos_token_id" && uval <= static_cast<uint32_t>(INT32_MAX)) {
+            } else if (key == "split.no") out.split_no = uval;
+            else if (key == "split.count") out.split_count = uval;
+            else if (key == "tokenizer.ggml.bos_token_id" && uval <= static_cast<uint32_t>(INT32_MAX)) {
                 out.bos_token_id = static_cast<int32_t>(uval);
             } else if (key == "tokenizer.ggml.eos_token_id" && uval <= static_cast<uint32_t>(INT32_MAX)) {
                 out.eos_token_id = static_cast<int32_t>(uval);
@@ -276,9 +311,17 @@ ditch_status_t parse_gguf_bytes(
             } else if (key.ends_with(".context_length")) out.context_length = uval;
             else if (key.ends_with(".block_count")) out.layer_count = uval;
             else if (key.ends_with(".embedding_length")) out.embedding_dim = uval;
+            else if (key.ends_with(".feed_forward_length")) out.feed_forward_length = uval;
+            else if (key.ends_with(".expert_feed_forward_length")) out.expert_feed_forward_length = uval;
+            else if (key.ends_with(".expert_shared_feed_forward_length")) out.expert_shared_feed_forward_length = uval;
             else if (key.ends_with(".attention.head_count")) out.head_count = uval;
             else if (key.ends_with(".attention.head_count_kv")) out.kv_head_count = uval;
+            else if (key.ends_with(".attention.key_length")) out.key_length = uval;
+            else if (key.ends_with(".attention.value_length")) out.value_length = uval;
             else if (key.ends_with(".attention.sliding_window")) out.sliding_window = uval;
+            else if (key.ends_with(".full_attention_interval")) out.full_attention_interval = uval;
+            else if (key.ends_with(".nextn_predict_layers")) out.nextn_predict_layers = uval;
+            else if (key.ends_with(".rope.dimension_count")) out.rope_dim = uval;
             else if (key.ends_with(".expert_count")) out.expert_count = uval;
             else if (key.ends_with(".expert_used_count")) out.expert_used_count = uval;
             else if (key.ends_with(".ssm.conv_kernel")) out.ssm_conv_kernel = uval;
@@ -292,6 +335,10 @@ ditch_status_t parse_gguf_bytes(
             else if (ival > 0) {
                 uint32_t uv = static_cast<uint32_t>(ival);
                 if (key.ends_with(".attention.sliding_window")) out.sliding_window = uv;
+                else if (key.ends_with(".attention.key_length")) out.key_length = uv;
+                else if (key.ends_with(".attention.value_length")) out.value_length = uv;
+                else if (key.ends_with(".nextn_predict_layers")) out.nextn_predict_layers = uv;
+                else if (key.ends_with(".rope.dimension_count")) out.rope_dim = uv;
                 else if (key.ends_with(".expert_count")) out.expert_count = uv;
                 else if (key.ends_with(".expert_used_count")) out.expert_used_count = uv;
                 else if (key.ends_with(".ssm.conv_kernel")) out.ssm_conv_kernel = uv;
@@ -309,6 +356,20 @@ ditch_status_t parse_gguf_bytes(
         } else if (vtype == 9) {
             if (key == "tokenizer.ggml.tokens") {
                 out.vocab_size = arr_count;
+            } else if (key.ends_with(".attention.head_count") && !u32_arr.empty()) {
+                for (uint32_t hv : u32_arr) {
+                    if (hv > 0) {
+                        out.head_count = hv;
+                        break;
+                    }
+                }
+            } else if (key.ends_with(".attention.head_count_kv") && !u32_arr.empty()) {
+                for (uint32_t hv : u32_arr) {
+                    if (hv > 0) {
+                        out.kv_head_count = hv;
+                        break;
+                    }
+                }
             }
         }
     }

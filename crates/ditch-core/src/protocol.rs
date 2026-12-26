@@ -176,6 +176,9 @@ pub enum ServerEvent {
         agent_mode: AgentMode,
         model: Option<String>,
     },
+    SessionDeleted {
+        session_id: Uuid,
+    },
     MessageDelta {
         session_id: Uuid,
         message_id: Uuid,

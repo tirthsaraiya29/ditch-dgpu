@@ -263,6 +263,21 @@ fun UiIcon(
                 )
                 drawLine(tint, Offset(w * 0.16f, h * 0.54f), Offset(w * 0.84f, h * 0.54f), stroke.width)
             }
+            "close" -> {
+                drawLine(tint, Offset(w * 0.24f, h * 0.24f), Offset(w * 0.76f, h * 0.76f), stroke.width, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.76f, h * 0.24f), Offset(w * 0.24f, h * 0.76f), stroke.width, StrokeCap.Round)
+            }
+            "trash" -> {
+                drawLine(tint, Offset(w * 0.18f, h * 0.26f), Offset(w * 0.82f, h * 0.26f), stroke.width, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.36f, h * 0.16f), Offset(w * 0.64f, h * 0.16f), stroke.width, StrokeCap.Round)
+                val body = Path().apply {
+                    moveTo(w * 0.26f, h * 0.26f)
+                    lineTo(w * 0.30f, h * 0.82f)
+                    lineTo(w * 0.70f, h * 0.82f)
+                    lineTo(w * 0.74f, h * 0.26f)
+                }
+                drawPath(body, tint, style = stroke)
+            }
             else -> {
                 drawCircle(tint, radius = w * 0.30f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
             }

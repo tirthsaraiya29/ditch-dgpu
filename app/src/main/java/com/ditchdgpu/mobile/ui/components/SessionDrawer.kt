@@ -7,9 +7,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,10 +40,12 @@ fun SessionDrawerContent(
     showListOptions: Boolean = true,
     inboxSidebar: Boolean = true,
     onSelectSession: (DitchSession) -> Unit,
+    onDeleteSession: (DitchSession) -> Unit,
     onNewSession: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val c = LocalDitchColors.current
+    var pendingDelete by remember { mutableStateOf<DitchSession?>(null) }
     val sorted = if (openSessionsPinned) {
         val (pinned, rest) = sessions.partition { openSessionIds.contains(it.id) || it.id == activeSessionId }
         pinned + rest
@@ -128,55 +138,106 @@ fun SessionDrawerContent(
                 }
                 items(groupSessions, key = { it.id }) { session ->
                 val isSelected = session.id == activeSessionId
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(if (isSelected) c.surface else c.canvas)
                         .clickable { onSelectSession(session) }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                        .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Text(
-                            text = session.title,
-                            color = c.textPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                        )
-                        Text(
-                            text = session.relativeTime,
-                            color = c.textMuted,
-                            fontSize = 12.sp,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = session.title,
+                                color = c.textPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            )
+                            Text(
+                                text = session.relativeTime,
+                                color = c.textMuted,
+                                fontSize = 12.sp,
+                            )
+                        }
+                        if (session.project.isNotBlank()) {
+                            Text(
+                                text = session.project,
+                                color = c.textSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                        }
+                        if (session.preview.isNotBlank()) {
+                            Text(
+                                text = session.preview,
+                                color = c.textMuted,
+                                fontSize = 13.sp,
+                                lineHeight = 17.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                    Text(
-                        text = session.project,
-                        color = c.textSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                    )
-                    if (session.preview.isNotBlank()) {
-                        Text(
-                            text = session.preview,
-                            color = c.textMuted,
-                            fontSize = 13.sp,
-                            lineHeight = 17.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .clickable { pendingDelete = session },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        UiIcon(name = "trash", tint = c.textMuted, size = 16.dp)
                     }
                 }
                 }
             }
+        }
+
+        pendingDelete?.let { target ->
+            AlertDialog(
+                onDismissRequest = { pendingDelete = null },
+                containerColor = c.elevated,
+                title = { Text("Delete session?", color = c.textPrimary) },
+                text = {
+                    Text(
+                        "\"${target.title}\" will be permanently removed from the host.",
+                        color = c.textSecondary,
+                        fontSize = 14.sp,
+                    )
+                },
+                dismissButton = {
+                    OutlinedButton(
+                        onClick = { pendingDelete = null },
+                        modifier = Modifier.heightIn(min = 44.dp),
+                    ) {
+                        Text("Cancel", color = c.textPrimary)
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            pendingDelete = null
+                            onDeleteSession(target)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = c.error),
+                        modifier = Modifier.heightIn(min = 44.dp),
+                    ) {
+                        Text("Delete")
+                    }
+                },
+            )
         }
 
         HorizontalDivider(thickness = 0.75.dp, color = c.border)

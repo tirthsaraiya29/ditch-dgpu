@@ -70,7 +70,7 @@ public:
     bool is_bound() const noexcept { return bound_; }
     uint32_t layer_count() const noexcept { return layer_count_; }
     uint32_t embedding_dim() const noexcept { return dim_; }
-    uint32_t kv_dim() const noexcept { return kv_dim_; }
+    uint32_t kv_dim() const noexcept { return k_dim_; }
     uint32_t vocab_size() const noexcept { return vocab_size_; }
 
     ditch_status_t eval_prompt(
@@ -88,19 +88,45 @@ private:
         core::DType dtype = core::DType::F32;
         uint64_t cols = 0;
         uint64_t rows = 0;
+        uint64_t depth = 1;
         uint64_t row_bytes = 0;
+        uint64_t expert_bytes = 0;
+
+        TensorView slice_expert(uint32_t e) const noexcept {
+            TensorView v = *this;
+            v.ptr = ptr + static_cast<size_t>(e) * static_cast<size_t>(expert_bytes);
+            v.depth = 1;
+            return v;
+        }
     };
 
     struct LayerWeights {
+        bool is_moe = false;
+        bool has_q_norm = false;
+        bool has_k_norm = false;
+        bool has_shared_exp = false;
+        bool has_shared_gate_inp = false;
+        uint32_t ffn_dim = 0;
+        uint32_t shexp_dim = 0;
         TensorView attn_norm;
         TensorView attn_q;
         TensorView attn_k;
         TensorView attn_v;
+        TensorView attn_q_norm;
+        TensorView attn_k_norm;
         TensorView attn_output;
         TensorView ffn_norm;
         TensorView ffn_gate;
         TensorView ffn_up;
         TensorView ffn_down;
+        TensorView ffn_gate_inp;
+        TensorView ffn_gate_exps;
+        TensorView ffn_up_exps;
+        TensorView ffn_down_exps;
+        TensorView ffn_gate_shexp;
+        TensorView ffn_up_shexp;
+        TensorView ffn_down_shexp;
+        TensorView ffn_gate_inp_shexp;
     };
 
     bool bound_ = false;
@@ -108,11 +134,18 @@ private:
     bool interleaved_rope_ = false;
     uint32_t layer_count_ = 0;
     uint32_t dim_ = 0;
-    uint32_t ffn_dim_ = 0;
+    uint32_t max_ffn_dim_ = 0;
     uint32_t head_count_ = 0;
     uint32_t kv_head_count_ = 0;
-    uint32_t head_dim_ = 0;
-    uint32_t kv_dim_ = 0;
+    uint32_t key_dim_ = 0;
+    uint32_t val_dim_ = 0;
+    uint32_t q_dim_ = 0;
+    uint32_t k_dim_ = 0;
+    uint32_t v_dim_ = 0;
+    uint32_t rope_dim_ = 0;
+    uint32_t sliding_window_ = 0;
+    uint32_t expert_count_ = 0;
+    uint32_t expert_used_count_ = 0;
     uint32_t vocab_size_ = 0;
     uint32_t max_context_ = 0;
     float rms_eps_ = 1e-5f;

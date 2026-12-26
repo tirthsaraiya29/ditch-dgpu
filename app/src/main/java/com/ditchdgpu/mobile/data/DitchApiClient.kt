@@ -369,6 +369,7 @@ class DitchApiClient(private val baseUrlProvider: () -> String, private val toke
                 diff = if (o.isNull("diff")) null else o.optString("diff"),
             )
             "message_completed" -> HostEvent.MessageCompleted(o.getString("session_id"))
+            "session_deleted" -> HostEvent.SessionDeleted(o.getString("session_id"))
             "approval_requested" -> HostEvent.ApprovalRequested(parseApproval(o.getJSONObject("approval")))
             "approval_resolved" -> HostEvent.ApprovalResolved(o.getString("approval_id"))
             "error" -> HostEvent.Error(

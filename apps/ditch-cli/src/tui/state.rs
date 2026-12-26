@@ -95,6 +95,11 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
         action: "debug",
     },
     SlashCommand {
+        name: "/delete",
+        desc: "Delete active session",
+        action: "delete",
+    },
+    SlashCommand {
         name: "/diff",
         desc: "Open git diff viewer",
         action: "diff",

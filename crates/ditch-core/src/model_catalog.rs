@@ -210,6 +210,7 @@ enum KvValue {
     U64(u64),
     Str(String),
     Array(u64),
+    FirstU32(u32),
 }
 
 fn read_kv_value(r: &mut Reader<'_>, vtype: u32, capture: bool) -> Option<KvValue> {
@@ -235,6 +236,23 @@ fn read_kv_value(r: &mut Reader<'_>, vtype: u32, capture: bool) -> Option<KvValu
             let count = r.read_u64()?;
             if count > MAX_ARRAY_LEN {
                 return None;
+            }
+            if capture && (elem_type == 4 || elem_type == 5) {
+                let mut first = 0u32;
+                for _ in 0..count {
+                    let v = match read_kv_value(r, elem_type, true)? {
+                        KvValue::U32(u) => u,
+                        KvValue::I32(i) if i > 0 => i as u32,
+                        _ => 0,
+                    };
+                    if first == 0 && v > 0 {
+                        first = v;
+                    }
+                }
+                if first > 0 {
+                    return Some(KvValue::FirstU32(first));
+                }
+                return Some(KvValue::Array(count));
             }
             for _ in 0..count {
                 read_kv_value(r, elem_type, false)?;
@@ -374,6 +392,13 @@ fn parse_gguf_header_prefix(data: &[u8], file_size_bytes: u64) -> Result<ParsedH
             KvValue::Array(count) if key == "tokenizer.ggml.tokens" => {
                 out.vocab_size = count;
             }
+            KvValue::FirstU32(val) => {
+                if key.ends_with(".attention.head_count") {
+                    out.head_count = val;
+                } else if key.ends_with(".attention.head_count_kv") {
+                    out.kv_head_count = val;
+                }
+            }
             _ => {}
         }
     }
@@ -507,12 +532,12 @@ fn assess_engine_support(
             )),
         );
     }
-    if header.expert_count > 1 {
+    if header.ssm_state_size > 0 {
         return (
             false,
             Some(format!(
-                "MoE architecture ('{}', {} experts) not yet supported by dense ModelRunner",
-                header.architecture, header.expert_count
+                "hybrid SSM architecture ('{}') not yet supported by ModelRunner",
+                header.architecture
             )),
         );
     }
@@ -520,20 +545,28 @@ fn assess_engine_support(
         return (
             false,
             Some(format!(
-                "non-attention architecture ('{}') not yet supported by dense ModelRunner",
+                "non-attention architecture ('{}') not yet supported by ModelRunner",
                 header.architecture
             )),
         );
     }
     let qu = quant_summary.to_ascii_uppercase();
-    let unsupported = qu.contains("IQ")
-        || qu.contains("Q2_K")
-        || qu.contains("Q3_")
-        || qu.contains("Q4_1")
-        || qu.contains("Q5_")
-        || qu == "I8"
-        || qu == "MIXED";
-    if unsupported {
+    let has_iq_unsupported = |s: &str| {
+        s.contains("IQ1") || s.contains("IQ2") || s.contains("IQ3")
+    };
+    let dtype_unsupported = header
+        .dtype_counts
+        .keys()
+        .find(|k| has_iq_unsupported(k));
+    if let Some(dt) = dtype_unsupported {
+        return (
+            false,
+            Some(format!(
+                "quantization '{dt}' not yet supported by ModelRunner"
+            )),
+        );
+    }
+    if has_iq_unsupported(&qu) || qu == "MIXED" {
         return (
             false,
             Some(format!(

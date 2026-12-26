@@ -262,6 +262,276 @@ float dot_q8_k_f32(const GgufBlockQ8_K* a, const float* b, size_t n_blocks) noex
     return acc;
 }
 
+static constexpr int8_t kIq4NlValues[16] = {
+    -127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113
+};
+
+void dequantize_q4_1(const GgufBlockQ4_1* src, size_t n_blocks, float* dst) noexcept {
+    for (size_t blk = 0; blk < n_blocks; ++blk) {
+        const float d = f16_to_f32(src[blk].d);
+        const float m = f16_to_f32(src[blk].m);
+        float* y = dst + blk * 32;
+        for (int i = 0; i < 16; ++i) {
+            y[i] = static_cast<float>(src[blk].qs[i] & 0x0F) * d + m;
+            y[i + 16] = static_cast<float>(src[blk].qs[i] >> 4) * d + m;
+        }
+    }
+}
+
+float dot_q4_1_f32(const GgufBlockQ4_1* a, const float* b, size_t n_blocks) noexcept {
+    float acc = 0.0f;
+    float tmp[32]{};
+    for (size_t blk = 0; blk < n_blocks; ++blk) {
+        dequantize_q4_1(a + blk, 1, tmp);
+        const float* bp = b + blk * 32;
+        for (size_t i = 0; i < 32; ++i) acc += tmp[i] * bp[i];
+    }
+    return acc;
+}
+
+void dequantize_q5_0(const GgufBlockQ5_0* src, size_t n_blocks, float* dst) noexcept {
+    for (size_t blk = 0; blk < n_blocks; ++blk) {
+        const float d = f16_to_f32(src[blk].d);
+        uint32_t qh = 0;
+        std::memcpy(&qh, src[blk].qh, sizeof(qh));
+        float* y = dst + blk * 32;
+        for (int i = 0; i < 16; ++i) {
+            const uint8_t xh_0 = static_cast<uint8_t>(((qh >> (i + 0)) << 4) & 0x10u);
+            const uint8_t xh_1 = static_cast<uint8_t>((qh >> (i + 12)) & 0x10u);
+            const int32_t x0 = static_cast<int32_t>((src[blk].qs[i] & 0x0Fu) | xh_0) - 16;
+            const int32_t x1 = static_cast<int32_t>((src[blk].qs[i] >> 4) | xh_1) - 16;
+            y[i] = static_cast<float>(x0) * d;
+            y[i + 16] = static_cast<float>(x1) * d;
+        }
+    }
+}
+
+float dot_q5_0_f32(const GgufBlockQ5_0* a, const float* b, size_t n_blocks) noexcept {
+    float acc = 0.0f;
+    float tmp[32]{};
+    for (size_t blk = 0; blk < n_blocks; ++blk) {
+        dequantize_q5_0(a + blk, 1, tmp);
+        const float* bp = b + blk * 32;
+        for (size_t i = 0; i < 32; ++i) acc += tmp[i] * bp[i];
+    }
+    return acc;
+}
+
+void dequantize_q5_1(const GgufBlockQ5_1* src, size_t n_blocks, float* dst) noexcept {
+    for (size_t blk = 0; blk < n_blocks; ++blk) {
+        const float d = f16_to_f32(src[blk].d);
+        const float m = f16_to_f32(src[blk].m);
+        uint32_t qh = 0;
+        std::memcpy(&qh, src[blk].qh, sizeof(qh));
+        float* y = dst + blk * 32;
+        for (int i = 0; i < 16; ++i) {
+            const uint8_t xh_0 = static_cast<uint8_t>(((qh >> (i + 0)) << 4) & 0x10u);
+            const uint8_t xh_1 = static_cast<uint8_t>((qh >> (i + 12)) & 0x10u);
+            const uint32_t x0 = (src[blk].qs[i] & 0x0Fu) | xh_0;
+            const uint32_t x1 = (src[blk].qs[i] >> 4) | xh_1;
+            y[i] = static_cast<float>(x0) * d + m;
+            y[i + 16] = static_cast<float>(x1) * d + m;
+        }
+    }
+}
+
+float dot_q5_1_f32(const GgufBlockQ5_1* a, const float* b, size_t n_blocks) noexcept {
+    float acc = 0.0f;
+    float tmp[32]{};
+    for (size_t blk = 0; blk < n_blocks; ++blk) {
+        dequantize_q5_1(a + blk, 1, tmp);
+        const float* bp = b + blk * 32;
+        for (size_t i = 0; i < 32; ++i) acc += tmp[i] * bp[i];
+    }
+    return acc;
+}
+
+void dequantize_q2_k(const GgufBlockQ2_K* src, size_t n_blocks, float* dst) noexcept {
+    for (size_t blk = 0; blk < n_blocks; ++blk) {
+        const float d = f16_to_f32(src[blk].d);
+        const float min_val = f16_to_f32(src[blk].dmin);
+        const uint8_t* q = src[blk].qs;
+        float* y = dst + blk * 256;
+        int is = 0;
+        for (int n = 0; n < 256; n += 128) {
+            int shift = 0;
+            for (int j = 0; j < 4; ++j) {
+                uint8_t sc = src[blk].scales[is++];
+                float dl = d * static_cast<float>(sc & 0x0Fu);
+                float ml = min_val * static_cast<float>(sc >> 4);
+                for (int l = 0; l < 16; ++l) {
+                    *y++ = dl * static_cast<float>((q[l] >> shift) & 3u) - ml;
+                }
+                sc = src[blk].scales[is++];
+                dl = d * static_cast<float>(sc & 0x0Fu);
+                ml = min_val * static_cast<float>(sc >> 4);
+                for (int l = 0; l < 16; ++l) {
+                    *y++ = dl * static_cast<float>((q[l + 16] >> shift) & 3u) - ml;
+                }
+                shift += 2;
+            }
+            q += 32;
+        }
+    }
+}
+
+float dot_q2_k_f32(const GgufBlockQ2_K* a, const float* b, size_t n_blocks) noexcept {
+    float acc = 0.0f;
+    float tmp[256]{};
+    for (size_t blk = 0; blk < n_blocks; ++blk) {
+        dequantize_q2_k(a + blk, 1, tmp);
+        const float* bp = b + blk * 256;
+        for (size_t i = 0; i < 256; ++i) acc += tmp[i] * bp[i];
+    }
+    return acc;
+}
+
+void dequantize_q3_k(const GgufBlockQ3_K* src, size_t n_blocks, float* dst) noexcept {
+    constexpr uint32_t kmask1 = 0x03030303u;
+    constexpr uint32_t kmask2 = 0x0f0f0f0fu;
+    for (size_t blk = 0; blk < n_blocks; ++blk) {
+        const float d_all = f16_to_f32(src[blk].d);
+        uint32_t aux[4]{};
+        std::memcpy(aux, src[blk].scales, 12);
+        const uint32_t tmp = aux[2];
+        aux[2] = ((aux[0] >> 4) & kmask2) | (((tmp >> 4) & kmask1) << 4);
+        aux[3] = ((aux[1] >> 4) & kmask2) | (((tmp >> 6) & kmask1) << 4);
+        aux[0] = (aux[0] & kmask2) | (((tmp >> 0) & kmask1) << 4);
+        aux[1] = (aux[1] & kmask2) | (((tmp >> 2) & kmask1) << 4);
+        const int8_t* scales = reinterpret_cast<const int8_t*>(aux);
+
+        const uint8_t* q = src[blk].qs;
+        const uint8_t* hm = src[blk].hmask;
+        float* y = dst + blk * 256;
+        uint8_t m = 1;
+        int is = 0;
+        for (int n = 0; n < 256; n += 128) {
+            int shift = 0;
+            for (int j = 0; j < 4; ++j) {
+                float dl = d_all * static_cast<float>(scales[is++] - 32);
+                for (int l = 0; l < 16; ++l) {
+                    const int v = static_cast<int>((q[l] >> shift) & 3u) - ((hm[l] & m) ? 0 : 4);
+                    *y++ = dl * static_cast<float>(v);
+                }
+                dl = d_all * static_cast<float>(scales[is++] - 32);
+                for (int l = 0; l < 16; ++l) {
+                    const int v = static_cast<int>((q[l + 16] >> shift) & 3u) - ((hm[l + 16] & m) ? 0 : 4);
+                    *y++ = dl * static_cast<float>(v);
+                }
+                shift += 2;
+                m = static_cast<uint8_t>(m << 1);
+            }
+            q += 32;
+        }
+    }
+}
+
+float dot_q3_k_f32(const GgufBlockQ3_K* a, const float* b, size_t n_blocks) noexcept {
+    float acc = 0.0f;
+    float tmp[256]{};
+    for (size_t blk = 0; blk < n_blocks; ++blk) {
+        dequantize_q3_k(a + blk, 1, tmp);
+        const float* bp = b + blk * 256;
+        for (size_t i = 0; i < 256; ++i) acc += tmp[i] * bp[i];
+    }
+    return acc;
+}
+
+void dequantize_q5_k(const GgufBlockQ5_K* src, size_t n_blocks, float* dst) noexcept {
+    for (size_t blk = 0; blk < n_blocks; ++blk) {
+        const float d = f16_to_f32(src[blk].d);
+        const float min_val = f16_to_f32(src[blk].dmin);
+        const uint8_t* ql = src[blk].qs;
+        const uint8_t* qh = src[blk].qh;
+        float* y = dst + blk * 256;
+        int is = 0;
+        uint8_t u1 = 1;
+        uint8_t u2 = 2;
+        for (int j = 0; j < 256; j += 64) {
+            uint8_t sc = 0, m = 0;
+            get_scale_min_k4(is + 0, src[blk].scales, sc, m);
+            const float d1 = d * static_cast<float>(sc);
+            const float m1 = min_val * static_cast<float>(m);
+            get_scale_min_k4(is + 1, src[blk].scales, sc, m);
+            const float d2 = d * static_cast<float>(sc);
+            const float m2 = min_val * static_cast<float>(m);
+            for (int l = 0; l < 32; ++l) {
+                y[j + l] = d1 * static_cast<float>((ql[l] & 0x0Fu) + ((qh[l] & u1) ? 16u : 0u)) - m1;
+            }
+            for (int l = 0; l < 32; ++l) {
+                y[j + 32 + l] = d2 * static_cast<float>((ql[l] >> 4) + ((qh[l] & u2) ? 16u : 0u)) - m2;
+            }
+            ql += 32;
+            is += 2;
+            u1 = static_cast<uint8_t>(u1 << 2);
+            u2 = static_cast<uint8_t>(u2 << 2);
+        }
+    }
+}
+
+float dot_q5_k_f32(const GgufBlockQ5_K* a, const float* b, size_t n_blocks) noexcept {
+    float acc = 0.0f;
+    float tmp[256]{};
+    for (size_t blk = 0; blk < n_blocks; ++blk) {
+        dequantize_q5_k(a + blk, 1, tmp);
+        const float* bp = b + blk * 256;
+        for (size_t i = 0; i < 256; ++i) acc += tmp[i] * bp[i];
+    }
+    return acc;
+}
+
+void dequantize_iq4_nl(const GgufBlockIQ4_NL* src, size_t n_blocks, float* dst) noexcept {
+    for (size_t blk = 0; blk < n_blocks; ++blk) {
+        const float d = f16_to_f32(src[blk].d);
+        float* y = dst + blk * 32;
+        for (int i = 0; i < 16; ++i) {
+            y[i] = d * static_cast<float>(kIq4NlValues[src[blk].qs[i] & 0x0Fu]);
+            y[i + 16] = d * static_cast<float>(kIq4NlValues[src[blk].qs[i] >> 4]);
+        }
+    }
+}
+
+float dot_iq4_nl_f32(const GgufBlockIQ4_NL* a, const float* b, size_t n_blocks) noexcept {
+    float acc = 0.0f;
+    float tmp[32]{};
+    for (size_t blk = 0; blk < n_blocks; ++blk) {
+        dequantize_iq4_nl(a + blk, 1, tmp);
+        const float* bp = b + blk * 32;
+        for (size_t i = 0; i < 32; ++i) acc += tmp[i] * bp[i];
+    }
+    return acc;
+}
+
+void dequantize_iq4_xs(const GgufBlockIQ4_XS* src, size_t n_blocks, float* dst) noexcept {
+    for (size_t blk = 0; blk < n_blocks; ++blk) {
+        const float d = f16_to_f32(src[blk].d);
+        const uint8_t* qs = src[blk].qs;
+        float* y = dst + blk * 256;
+        for (int ib = 0; ib < 8; ++ib) {
+            const int ls = static_cast<int>(((src[blk].scales_l[ib / 2] >> (4 * (ib % 2))) & 0x0Fu) |
+                (((src[blk].scales_h >> (2 * ib)) & 0x03u) << 4));
+            const float dl = d * static_cast<float>(ls - 32);
+            for (int j = 0; j < 16; ++j) {
+                y[j] = dl * static_cast<float>(kIq4NlValues[qs[j] & 0x0Fu]);
+                y[j + 16] = dl * static_cast<float>(kIq4NlValues[qs[j] >> 4]);
+            }
+            y += 32;
+            qs += 16;
+        }
+    }
+}
+
+float dot_iq4_xs_f32(const GgufBlockIQ4_XS* a, const float* b, size_t n_blocks) noexcept {
+    float acc = 0.0f;
+    float tmp[256]{};
+    for (size_t blk = 0; blk < n_blocks; ++blk) {
+        dequantize_iq4_xs(a + blk, 1, tmp);
+        const float* bp = b + blk * 256;
+        for (size_t i = 0; i < 256; ++i) acc += tmp[i] * bp[i];
+    }
+    return acc;
+}
+
 uint16_t f32_to_f16(float v) noexcept {
     uint32_t bits = 0;
     std::memcpy(&bits, &v, sizeof(bits));

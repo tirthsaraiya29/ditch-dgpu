@@ -390,9 +390,12 @@ function renderSidebar(): string {
             : filtered
                 .map(
                   (s) => `
-                <button type="button" class="session-item ${state.activeId === s.id ? "active" : ""}" data-sid="${s.id}">
-                  <span class="session-title">${esc(s.title)}</span>
-                </button>`,
+                <div class="session-row ${state.activeId === s.id ? "active" : ""}">
+                  <button type="button" class="session-item ${state.activeId === s.id ? "active" : ""}" data-sid="${s.id}">
+                    <span class="session-title">${esc(s.title)}</span>
+                  </button>
+                  <button type="button" class="session-delete" data-delete-sid="${s.id}" title="Delete session" aria-label="Delete ${esc(s.title)}"><span aria-hidden="true">×</span></button>
+                </div>`,
                 )
                 .join("")
         }
@@ -887,6 +890,12 @@ function bindEvents() {
   document.querySelectorAll<HTMLButtonElement>("[data-sid]").forEach((el) => {
     el.addEventListener("click", () => void selectSession(el.dataset.sid!));
   });
+  document.querySelectorAll<HTMLButtonElement>("[data-delete-sid]").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      e.stopPropagation();
+      void deleteSession(el.dataset.deleteSid!);
+    });
+  });
   document.querySelectorAll<HTMLButtonElement>("[data-tab-sid]").forEach((el) => {
     el.addEventListener("click", () => void selectSession(el.dataset.tabSid!));
   });
@@ -1173,14 +1182,8 @@ function bindEvents() {
       if (cmd === "theme") { state.prefs.theme = state.prefs.theme === "dark" ? "light" : "dark"; savePrefs(state.prefs); }
       if (cmd === "settings") await openSettings("general");
       if (cmd === "delete" && state.active) {
-        const delId = state.active.id;
-        await api.deleteSession(delId);
-        state.openTabIds = state.openTabIds.filter((x) => x !== delId);
-        persistTabs();
-        state.sessions = await api.sessions();
-        state.activeId = null;
-        state.active = null;
-        state.contextTel = null;
+        await deleteSession(state.active.id);
+        return;
       }
       render();
     });
@@ -1511,6 +1514,38 @@ async function selectSession(id: string) {
   }
 }
 
+async function deleteSession(id: string) {
+  try {
+    await api.deleteSession(id);
+  } catch (err) {
+    const msg = String(err);
+    if (!msg.startsWith("404")) {
+      showToast(`Failed to delete session: ${msg}`);
+      return;
+    }
+  }
+  state.openTabIds = state.openTabIds.filter((x) => x !== id);
+  persistTabs();
+  state.sessions = state.sessions.filter((s) => s.id !== id);
+  if (state.activeId === id) {
+    state.busy = false;
+    state.streamingText = "";
+    state.streamingReasoning = "";
+    state.liveTools.clear();
+    const nextId = state.openTabIds[state.openTabIds.length - 1] ?? null;
+    if (nextId && state.sessions.some((s) => s.id === nextId)) {
+      await selectSession(nextId);
+      showToast("Session deleted");
+      return;
+    }
+    state.activeId = null;
+    state.active = null;
+    state.contextTel = null;
+  }
+  showToast("Session deleted");
+  render();
+}
+
 async function newSession() {
   const s = await api.createSession(state.mode, state.model, state.effort === "default" ? undefined : state.effort);
   state.sessions.unshift(s);
@@ -1668,6 +1703,26 @@ function connectEvents() {
         render();
       } else if (msg.type === "approval_resolved") {
         state.approvals = state.approvals.filter((a) => a.id !== msg.approval_id);
+        render();
+      } else if (msg.type === "session_deleted") {
+        const delId = msg.session_id as string;
+        state.sessions = state.sessions.filter((s) => s.id !== delId);
+        state.openTabIds = state.openTabIds.filter((x) => x !== delId);
+        persistTabs();
+        if (state.activeId === delId) {
+          state.busy = false;
+          state.streamingText = "";
+          state.streamingReasoning = "";
+          state.liveTools.clear();
+          const nextId = state.openTabIds[state.openTabIds.length - 1] ?? null;
+          if (nextId && state.sessions.some((s) => s.id === nextId)) {
+            await selectSession(nextId);
+            return;
+          }
+          state.activeId = null;
+          state.active = null;
+          state.contextTel = null;
+        }
         render();
       } else if (msg.type === "error" && (!msg.session_id || msg.session_id === aid)) {
         state.busy = false;

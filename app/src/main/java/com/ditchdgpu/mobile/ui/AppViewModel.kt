@@ -516,6 +516,36 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun deleteSession(session: DitchSession) {
+        viewModelScope.launch {
+            if (store.isPaired()) {
+                val res = runCatching { client.deleteSession(session.id) }
+                if (res.isFailure) {
+                    _state.update {
+                        it.copy(errorMessage = res.exceptionOrNull()?.message ?: "Failed to delete session")
+                    }
+                    return@launch
+                }
+            }
+            val nextPinned = _state.value.openSessionIds - session.id
+            store.openSessionIds = nextPinned
+            _state.update { cur ->
+                val remaining = cur.sessions.filterNot { it.id == session.id }
+                val deletingActive = cur.activeSession?.id == session.id
+                cur.copy(
+                    sessions = remaining,
+                    openSessionIds = nextPinned,
+                    activeSession = if (deletingActive) null else cur.activeSession,
+                    isBusy = if (deletingActive) false else cur.isBusy,
+                    streamingText = if (deletingActive) "" else cur.streamingText,
+                    streamingReasoning = if (deletingActive) "" else cur.streamingReasoning,
+                    liveTools = if (deletingActive) emptyList() else cur.liveTools,
+                    statusNotice = "Session deleted",
+                )
+            }
+        }
+    }
+
     fun selectSession(session: DitchSession) {
         val nextPinned = _state.value.openSessionIds + session.id
         store.openSessionIds = nextPinned
@@ -665,6 +695,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         maybeNotify("completion", "Response complete", _state.value.activeSession?.title ?: "Ditch dGPU")
                         runCatching { client.getSession(ev.sessionId) }
                             .onSuccess { s -> _state.update { it.copy(activeSession = s) } }
+                    }
+                    is HostEvent.SessionDeleted -> {
+                        val nextPinned = _state.value.openSessionIds - ev.sessionId
+                        store.openSessionIds = nextPinned
+                        _state.update { cur ->
+                            val deletingActive = cur.activeSession?.id == ev.sessionId
+                            cur.copy(
+                                sessions = cur.sessions.filterNot { it.id == ev.sessionId },
+                                openSessionIds = nextPinned,
+                                activeSession = if (deletingActive) null else cur.activeSession,
+                                isBusy = if (deletingActive) false else cur.isBusy,
+                                streamingText = if (deletingActive) "" else cur.streamingText,
+                                streamingReasoning = if (deletingActive) "" else cur.streamingReasoning,
+                                liveTools = if (deletingActive) emptyList() else cur.liveTools,
+                            )
+                        }
                     }
                     is HostEvent.ApprovalRequested -> {
                         maybeNotify("approval", "Approval required", ev.approval.summary)

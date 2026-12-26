@@ -37,32 +37,6 @@ void decode_norm_to_f32(const uint8_t* ptr, core::DType dtype, size_t n, float* 
     }
 }
 
-void pack_kv(const float* k, const float* v, size_t n, cache::KvQuantMode mode, LayerKvSlot& slot) {
-    if (mode == cache::KvQuantMode::F16) {
-        cache::kv_pack_f16(k, n, slot.k_f16);
-        cache::kv_pack_f16(v, n, slot.v_f16);
-    } else if (mode == cache::KvQuantMode::Q8_0) {
-        cache::kv_pack_q8_0(k, n, slot.k_q8);
-        cache::kv_pack_q8_0(v, n, slot.v_q8);
-    } else {
-        slot.k_f32.assign(k, k + n);
-        slot.v_f32.assign(v, v + n);
-    }
-}
-
-void unpack_kv(const LayerKvSlot& slot, size_t n, cache::KvQuantMode mode, float* k, float* v) noexcept {
-    if (mode == cache::KvQuantMode::F16) {
-        cache::kv_unpack_f16(slot.k_f16.data(), n, k);
-        cache::kv_unpack_f16(slot.v_f16.data(), n, v);
-    } else if (mode == cache::KvQuantMode::Q8_0) {
-        cache::kv_unpack_q8_0(slot.k_q8.data(), slot.k_q8.size(), n, k);
-        cache::kv_unpack_q8_0(slot.v_q8.data(), slot.v_q8.size(), n, v);
-    } else {
-        std::memcpy(k, slot.k_f32.data(), n * sizeof(float));
-        std::memcpy(v, slot.v_f32.data(), n * sizeof(float));
-    }
-}
-
 } // namespace
 
 bool ModelRunner::is_supported_weight_dtype(core::DType dtype) noexcept {
@@ -70,11 +44,20 @@ bool ModelRunner::is_supported_weight_dtype(core::DType dtype) noexcept {
         case core::DType::F32:
         case core::DType::F16:
         case core::DType::BF16:
+        case core::DType::I8:
         case core::DType::Q8_0:
         case core::DType::Q4_0:
+        case core::DType::Q4_1:
+        case core::DType::Q5_0:
+        case core::DType::Q5_1:
+        case core::DType::Q2_K:
+        case core::DType::Q3_K:
         case core::DType::Q4_K:
+        case core::DType::Q5_K:
         case core::DType::Q6_K:
         case core::DType::Q8_K:
+        case core::DType::IQ4_NL:
+        case core::DType::IQ4_XS:
             return true;
         default:
             return false;
@@ -115,21 +98,51 @@ float ModelRunner::dot_row(const TensorView& w, uint64_t row, const float* x) no
             }
             return acc;
         }
+        case core::DType::I8: {
+            const auto* q = reinterpret_cast<const int8_t*>(rp);
+            float acc = 0.0f;
+            for (size_t i = 0; i < cols; ++i) acc += static_cast<float>(q[i]) * x[i];
+            return acc;
+        }
         case core::DType::Q8_0:
             return backends::cpu_dot_gguf_q8_0_f32_dispatch(
                 reinterpret_cast<const quant::GgufBlockQ8_0*>(rp), x, cols / 32u);
         case core::DType::Q4_0:
             return backends::cpu_dot_gguf_q4_0_f32_dispatch(
                 reinterpret_cast<const quant::GgufBlockQ4_0*>(rp), x, cols / 32u);
+        case core::DType::Q4_1:
+            return quant::dot_q4_1_f32(
+                reinterpret_cast<const quant::GgufBlockQ4_1*>(rp), x, cols / 32u);
+        case core::DType::Q5_0:
+            return quant::dot_q5_0_f32(
+                reinterpret_cast<const quant::GgufBlockQ5_0*>(rp), x, cols / 32u);
+        case core::DType::Q5_1:
+            return quant::dot_q5_1_f32(
+                reinterpret_cast<const quant::GgufBlockQ5_1*>(rp), x, cols / 32u);
+        case core::DType::Q2_K:
+            return quant::dot_q2_k_f32(
+                reinterpret_cast<const quant::GgufBlockQ2_K*>(rp), x, cols / 256u);
+        case core::DType::Q3_K:
+            return quant::dot_q3_k_f32(
+                reinterpret_cast<const quant::GgufBlockQ3_K*>(rp), x, cols / 256u);
         case core::DType::Q4_K:
             return backends::cpu_dot_q4_k_f32_dispatch(
                 reinterpret_cast<const quant::GgufBlockQ4_K*>(rp), x, cols / 256u);
+        case core::DType::Q5_K:
+            return quant::dot_q5_k_f32(
+                reinterpret_cast<const quant::GgufBlockQ5_K*>(rp), x, cols / 256u);
         case core::DType::Q6_K:
             return backends::cpu_dot_q6_k_f32_dispatch(
                 reinterpret_cast<const quant::GgufBlockQ6_K*>(rp), x, cols / 256u);
         case core::DType::Q8_K:
             return backends::cpu_dot_q8_k_f32_dispatch(
                 reinterpret_cast<const quant::GgufBlockQ8_K*>(rp), x, cols / 256u);
+        case core::DType::IQ4_NL:
+            return quant::dot_iq4_nl_f32(
+                reinterpret_cast<const quant::GgufBlockIQ4_NL*>(rp), x, cols / 32u);
+        case core::DType::IQ4_XS:
+            return quant::dot_iq4_xs_f32(
+                reinterpret_cast<const quant::GgufBlockIQ4_XS*>(rp), x, cols / 256u);
         default:
             return 0.0f;
     }
@@ -172,20 +185,49 @@ void ModelRunner::decode_row(const TensorView& w, uint64_t row, float* out) noex
             }
             break;
         }
+        case core::DType::I8: {
+            const auto* q = reinterpret_cast<const int8_t*>(rp);
+            for (size_t i = 0; i < cols; ++i) out[i] = static_cast<float>(q[i]);
+            break;
+        }
         case core::DType::Q8_0:
             quant::dequantize_gguf_q8_0(reinterpret_cast<const quant::GgufBlockQ8_0*>(rp), cols / 32u, out);
             break;
         case core::DType::Q4_0:
             quant::dequantize_gguf_q4_0(reinterpret_cast<const quant::GgufBlockQ4_0*>(rp), cols / 32u, out);
             break;
+        case core::DType::Q4_1:
+            quant::dequantize_q4_1(reinterpret_cast<const quant::GgufBlockQ4_1*>(rp), cols / 32u, out);
+            break;
+        case core::DType::Q5_0:
+            quant::dequantize_q5_0(reinterpret_cast<const quant::GgufBlockQ5_0*>(rp), cols / 32u, out);
+            break;
+        case core::DType::Q5_1:
+            quant::dequantize_q5_1(reinterpret_cast<const quant::GgufBlockQ5_1*>(rp), cols / 32u, out);
+            break;
+        case core::DType::Q2_K:
+            quant::dequantize_q2_k(reinterpret_cast<const quant::GgufBlockQ2_K*>(rp), cols / 256u, out);
+            break;
+        case core::DType::Q3_K:
+            quant::dequantize_q3_k(reinterpret_cast<const quant::GgufBlockQ3_K*>(rp), cols / 256u, out);
+            break;
         case core::DType::Q4_K:
             quant::dequantize_q4_k(reinterpret_cast<const quant::GgufBlockQ4_K*>(rp), cols / 256u, out);
+            break;
+        case core::DType::Q5_K:
+            quant::dequantize_q5_k(reinterpret_cast<const quant::GgufBlockQ5_K*>(rp), cols / 256u, out);
             break;
         case core::DType::Q6_K:
             quant::dequantize_q6_k(reinterpret_cast<const quant::GgufBlockQ6_K*>(rp), cols / 256u, out);
             break;
         case core::DType::Q8_K:
             quant::dequantize_q8_k(reinterpret_cast<const quant::GgufBlockQ8_K*>(rp), cols / 256u, out);
+            break;
+        case core::DType::IQ4_NL:
+            quant::dequantize_iq4_nl(reinterpret_cast<const quant::GgufBlockIQ4_NL*>(rp), cols / 32u, out);
+            break;
+        case core::DType::IQ4_XS:
+            quant::dequantize_iq4_xs(reinterpret_cast<const quant::GgufBlockIQ4_XS*>(rp), cols / 256u, out);
             break;
         default:
             std::fill(out, out + cols, 0.0f);
@@ -209,9 +251,9 @@ ditch_status_t ModelRunner::bind(
         err = "invalid model buffer or context limit";
         return DITCH_ERR_INVALID_ARG;
     }
-    if (manifest.expert_count > 1) {
-        err = "MoE architecture ('" + manifest.architecture + "') with "
-            + std::to_string(manifest.expert_count) + " experts is not yet supported by dense ModelRunner";
+    if (manifest.split_count > 1) {
+        err = "multi-part (" + std::to_string(manifest.split_count)
+            + " shards) GGUF loading is not yet supported by ModelRunner";
         return DITCH_ERR_UNSUPPORTED;
     }
     if (manifest.layer_count == 0 || manifest.embedding_dim == 0) {
@@ -220,20 +262,32 @@ ditch_status_t ModelRunner::bind(
     }
     if (manifest.head_count == 0) {
         err = "architecture ('" + manifest.architecture
-            + "') has head_count=0 (non-attention/SSM/looped model not yet supported by dense ModelRunner)";
+            + "') has head_count=0 (non-attention/SSM model not yet supported by ModelRunner)";
         return DITCH_ERR_UNSUPPORTED;
     }
 
     const uint32_t kv_heads = manifest.kv_head_count > 0 ? manifest.kv_head_count : manifest.head_count;
-    if (manifest.embedding_dim % manifest.head_count != 0 || manifest.head_count % kv_heads != 0) {
-        err = "incompatible embedding_dim / head_count / kv_head_count";
+    if (manifest.head_count % kv_heads != 0) {
+        err = "incompatible head_count / kv_head_count";
         return DITCH_ERR_PARSE;
     }
-    const uint32_t head_dim = manifest.embedding_dim / manifest.head_count;
-    if (head_dim < 2 || (head_dim % 2u) != 0) {
-        err = "head_dim must be even and >= 2";
+    const uint32_t key_dim = manifest.key_length > 0
+        ? manifest.key_length
+        : (manifest.embedding_dim / manifest.head_count);
+    const uint32_t val_dim = manifest.value_length > 0 ? manifest.value_length : key_dim;
+    if (key_dim < 2 || (key_dim % 2u) != 0 || val_dim == 0) {
+        err = "invalid key_length / value_length (key_dim must be even and >= 2)";
         return DITCH_ERR_PARSE;
     }
+
+    uint32_t rope_dim = manifest.rope_dim > 0 ? manifest.rope_dim : key_dim;
+    if (rope_dim > key_dim || (rope_dim % 2u) != 0) {
+        rope_dim = key_dim;
+    }
+
+    const uint32_t backbone_layers = manifest.layer_count > manifest.nextn_predict_layers
+        ? (manifest.layer_count - manifest.nextn_predict_layers)
+        : manifest.layer_count;
 
     std::unordered_map<std::string, const model::TensorInfo*> index;
     index.reserve(manifest.tensors.size());
@@ -241,14 +295,14 @@ ditch_status_t ModelRunner::bind(
         index.emplace(t.name, &t);
     }
 
-    auto make_view = [&](const std::string& name, bool expect_1d, uint64_t cols, uint64_t rows, TensorView& out) -> bool {
+    auto make_view = [&](const std::string& name, size_t expect_rank, uint64_t cols, uint64_t rows, uint64_t depth, TensorView& out) -> bool {
         auto it = index.find(name);
         if (it == index.end()) {
             err = "missing required tensor: " + name;
             return false;
         }
         const model::TensorInfo& ti = *it->second;
-        if (expect_1d) {
+        if (expect_rank == 1) {
             const bool norm_ok = (ti.dtype == core::DType::F32 || ti.dtype == core::DType::F16 || ti.dtype == core::DType::BF16);
             if (ti.shape.dims.size() != 1 || !norm_ok) {
                 err = "expected 1D F32/F16/BF16 tensor: " + name;
@@ -259,14 +313,16 @@ ditch_status_t ModelRunner::bind(
                 return false;
             }
         } else {
-            if (ti.shape.dims.size() != 2 || !is_supported_weight_dtype(ti.dtype)) {
-                err = "unsupported 2D dtype (" + std::to_string(static_cast<int>(ti.dtype)) + ") for tensor: " + name;
+            if (ti.shape.dims.size() != expect_rank || !is_supported_weight_dtype(ti.dtype)) {
+                err = "unsupported " + std::to_string(expect_rank) + "D dtype ("
+                    + std::to_string(static_cast<int>(ti.dtype)) + ") for tensor: " + name;
                 return false;
             }
             const uint64_t tc = static_cast<uint64_t>(ti.shape.dims[0]);
             const uint64_t tr = static_cast<uint64_t>(ti.shape.dims[1]);
-            if ((cols > 0 && tc != cols) || (rows > 0 && tr != rows)) {
-                err = "unexpected 2D shape for: " + name;
+            const uint64_t td = expect_rank == 3 ? static_cast<uint64_t>(ti.shape.dims[2]) : 1u;
+            if ((cols > 0 && tc != cols) || (rows > 0 && tr != rows) || (depth > 0 && td != depth)) {
+                err = "unexpected shape for: " + name;
                 return false;
             }
             const size_t blk = core::dtype_block_size(ti.dtype);
@@ -286,67 +342,160 @@ ditch_status_t ModelRunner::bind(
         out.ptr = data + static_cast<size_t>(start);
         out.dtype = ti.dtype;
         out.cols = static_cast<uint64_t>(ti.shape.dims[0]);
-        out.rows = expect_1d ? 1u : static_cast<uint64_t>(ti.shape.dims[1]);
+        out.rows = expect_rank >= 2 ? static_cast<uint64_t>(ti.shape.dims[1]) : 1u;
+        out.depth = expect_rank == 3 ? static_cast<uint64_t>(ti.shape.dims[2]) : 1u;
         const size_t blk = core::dtype_block_size(ti.dtype);
         const size_t blk_bytes = core::dtype_block_bytes(ti.dtype);
         out.row_bytes = (out.cols / static_cast<uint64_t>(blk)) * static_cast<uint64_t>(blk_bytes);
+        out.expert_bytes = out.rows * out.row_bytes;
         return true;
     };
 
     const uint64_t dim = manifest.embedding_dim;
-    const uint64_t kv_dim = static_cast<uint64_t>(kv_heads) * head_dim;
+    const uint64_t q_dim = static_cast<uint64_t>(manifest.head_count) * key_dim;
+    const uint64_t k_dim = static_cast<uint64_t>(kv_heads) * key_dim;
+    const uint64_t v_dim = static_cast<uint64_t>(kv_heads) * val_dim;
+    const uint64_t attn_out_in = static_cast<uint64_t>(manifest.head_count) * val_dim;
 
-    if (!make_view("token_embd.weight", false, dim, 0, token_embd_)) {
+    if (!make_view("token_embd.weight", 2, dim, 0, 1, token_embd_)) {
         return DITCH_ERR_PARSE;
     }
-    if (!make_view("output_norm.weight", true, dim, 1, output_norm_)) {
+    if (!make_view("output_norm.weight", 1, dim, 1, 1, output_norm_)) {
         return DITCH_ERR_PARSE;
     }
     if (index.find("output.weight") != index.end()) {
-        if (!make_view("output.weight", false, dim, token_embd_.rows, output_)) {
+        if (!make_view("output.weight", 2, dim, token_embd_.rows, 1, output_)) {
             return DITCH_ERR_PARSE;
         }
     } else {
         output_ = token_embd_;
     }
 
-    layers_.resize(manifest.layer_count);
-    uint64_t ffn_dim = 0;
-    for (uint32_t l = 0; l < manifest.layer_count; ++l) {
+    layers_.resize(backbone_layers);
+    uint32_t max_ffn_dim = 0;
+    uint32_t detected_experts = manifest.expert_count;
+
+    for (uint32_t l = 0; l < backbone_layers; ++l) {
         const std::string p = "blk." + std::to_string(l) + ".";
         LayerWeights& lw = layers_[l];
-        if (!make_view(p + "attn_norm.weight", true, dim, 1, lw.attn_norm) ||
-            !make_view(p + "attn_q.weight", false, dim, dim, lw.attn_q) ||
-            !make_view(p + "attn_k.weight", false, dim, kv_dim, lw.attn_k) ||
-            !make_view(p + "attn_v.weight", false, dim, kv_dim, lw.attn_v) ||
-            !make_view(p + "attn_output.weight", false, dim, dim, lw.attn_output) ||
-            !make_view(p + "ffn_norm.weight", true, dim, 1, lw.ffn_norm) ||
-            !make_view(p + "ffn_gate.weight", false, dim, ffn_dim, lw.ffn_gate)) {
+        if (!make_view(p + "attn_norm.weight", 1, dim, 1, 1, lw.attn_norm)) {
             return DITCH_ERR_PARSE;
         }
-        if (l == 0) {
-            ffn_dim = lw.ffn_gate.rows;
+        if (index.find(p + "attn_q.weight") == index.end()) {
+            err = "hybrid/SSM attention layer ('" + p + "attn_q.weight' missing) is not yet supported by ModelRunner";
+            return DITCH_ERR_UNSUPPORTED;
         }
-        if (!make_view(p + "ffn_up.weight", false, dim, ffn_dim, lw.ffn_up) ||
-            !make_view(p + "ffn_down.weight", false, ffn_dim, dim, lw.ffn_down)) {
+        if (!make_view(p + "attn_q.weight", 2, dim, q_dim, 1, lw.attn_q) ||
+            !make_view(p + "attn_k.weight", 2, dim, k_dim, 1, lw.attn_k) ||
+            !make_view(p + "attn_v.weight", 2, dim, v_dim, 1, lw.attn_v) ||
+            !make_view(p + "attn_output.weight", 2, attn_out_in, dim, 1, lw.attn_output)) {
             return DITCH_ERR_PARSE;
+        }
+        if (index.find(p + "attn_q_norm.weight") != index.end()) {
+            if (!make_view(p + "attn_q_norm.weight", 1, key_dim, 1, 1, lw.attn_q_norm)) {
+                return DITCH_ERR_PARSE;
+            }
+            lw.has_q_norm = true;
+        }
+        if (index.find(p + "attn_k_norm.weight") != index.end()) {
+            if (!make_view(p + "attn_k_norm.weight", 1, key_dim, 1, 1, lw.attn_k_norm)) {
+                return DITCH_ERR_PARSE;
+            }
+            lw.has_k_norm = true;
+        }
+        if (index.find(p + "ffn_norm.weight") != index.end()) {
+            if (!make_view(p + "ffn_norm.weight", 1, dim, 1, 1, lw.ffn_norm)) {
+                return DITCH_ERR_PARSE;
+            }
+        } else if (index.find(p + "post_attention_norm.weight") != index.end()) {
+            if (!make_view(p + "post_attention_norm.weight", 1, dim, 1, 1, lw.ffn_norm)) {
+                return DITCH_ERR_PARSE;
+            }
+        } else {
+            // Parallel-residual architectures (e.g. Cohere2) share attn_norm across FFN.
+            lw.ffn_norm = lw.attn_norm;
+        }
+
+        if (index.find(p + "ffn_gate.weight") != index.end()) {
+            lw.is_moe = false;
+            if (!make_view(p + "ffn_gate.weight", 2, dim, 0, 1, lw.ffn_gate)) {
+                return DITCH_ERR_PARSE;
+            }
+            const uint64_t lffn = lw.ffn_gate.rows;
+            if (!make_view(p + "ffn_up.weight", 2, dim, lffn, 1, lw.ffn_up) ||
+                !make_view(p + "ffn_down.weight", 2, lffn, dim, 1, lw.ffn_down)) {
+                return DITCH_ERR_PARSE;
+            }
+            lw.ffn_dim = static_cast<uint32_t>(lffn);
+            max_ffn_dim = std::max(max_ffn_dim, lw.ffn_dim);
+        } else if (index.find(p + "ffn_gate_exps.weight") != index.end()) {
+            lw.is_moe = true;
+            if (!make_view(p + "ffn_gate_inp.weight", 2, dim, detected_experts, 1, lw.ffn_gate_inp)) {
+                return DITCH_ERR_PARSE;
+            }
+            if (detected_experts == 0) {
+                detected_experts = static_cast<uint32_t>(lw.ffn_gate_inp.rows);
+            }
+            if (!make_view(p + "ffn_gate_exps.weight", 3, dim, 0, detected_experts, lw.ffn_gate_exps)) {
+                return DITCH_ERR_PARSE;
+            }
+            const uint64_t effn = lw.ffn_gate_exps.rows;
+            if (!make_view(p + "ffn_up_exps.weight", 3, dim, effn, detected_experts, lw.ffn_up_exps) ||
+                !make_view(p + "ffn_down_exps.weight", 3, effn, dim, detected_experts, lw.ffn_down_exps)) {
+                return DITCH_ERR_PARSE;
+            }
+            lw.ffn_dim = static_cast<uint32_t>(effn);
+            max_ffn_dim = std::max(max_ffn_dim, lw.ffn_dim);
+
+            if (index.find(p + "ffn_gate_shexp.weight") != index.end()) {
+                if (!make_view(p + "ffn_gate_shexp.weight", 2, dim, 0, 1, lw.ffn_gate_shexp)) {
+                    return DITCH_ERR_PARSE;
+                }
+                const uint64_t sdim = lw.ffn_gate_shexp.rows;
+                if (!make_view(p + "ffn_up_shexp.weight", 2, dim, sdim, 1, lw.ffn_up_shexp) ||
+                    !make_view(p + "ffn_down_shexp.weight", 2, sdim, dim, 1, lw.ffn_down_shexp)) {
+                    return DITCH_ERR_PARSE;
+                }
+                lw.has_shared_exp = true;
+                lw.shexp_dim = static_cast<uint32_t>(sdim);
+                max_ffn_dim = std::max(max_ffn_dim, lw.shexp_dim);
+                if (index.find(p + "ffn_gate_inp_shexp.weight") != index.end()) {
+                    if (!make_view(p + "ffn_gate_inp_shexp.weight", 1, dim, 1, 1, lw.ffn_gate_inp_shexp)) {
+                        return DITCH_ERR_PARSE;
+                    }
+                    lw.has_shared_gate_inp = true;
+                }
+            }
+        } else {
+            err = "missing supported FFN tensors (ffn_gate or ffn_gate_exps) in layer " + std::to_string(l);
+            return DITCH_ERR_UNSUPPORTED;
         }
     }
 
-    if (ffn_dim > std::numeric_limits<uint32_t>::max() ||
-        kv_dim > std::numeric_limits<uint32_t>::max() ||
+    if (k_dim > std::numeric_limits<uint32_t>::max() ||
+        v_dim > std::numeric_limits<uint32_t>::max() ||
+        q_dim > std::numeric_limits<uint32_t>::max() ||
         token_embd_.rows > std::numeric_limits<uint32_t>::max()) {
         err = "tensor dimension exceeds uint32_t limits";
         return DITCH_ERR_PARSE;
     }
 
-    layer_count_ = manifest.layer_count;
+    layer_count_ = backbone_layers;
     dim_ = manifest.embedding_dim;
-    ffn_dim_ = static_cast<uint32_t>(ffn_dim);
+    max_ffn_dim_ = max_ffn_dim;
     head_count_ = manifest.head_count;
     kv_head_count_ = kv_heads;
-    head_dim_ = head_dim;
-    kv_dim_ = static_cast<uint32_t>(kv_dim);
+    key_dim_ = key_dim;
+    val_dim_ = val_dim;
+    q_dim_ = static_cast<uint32_t>(q_dim);
+    k_dim_ = static_cast<uint32_t>(k_dim);
+    v_dim_ = static_cast<uint32_t>(v_dim);
+    rope_dim_ = rope_dim;
+    sliding_window_ = manifest.sliding_window;
+    expert_count_ = detected_experts;
+    expert_used_count_ = manifest.expert_used_count > 0
+        ? std::min(manifest.expert_used_count, std::max(1u, detected_experts))
+        : (detected_experts > 0 ? std::min(2u, detected_experts) : 0u);
     vocab_size_ = static_cast<uint32_t>(token_embd_.rows);
     max_context_ = cfg.max_context;
     rms_eps_ = manifest.rms_norm_eps > 0.0f ? manifest.rms_norm_eps : 1e-5f;
@@ -364,10 +513,10 @@ ditch_status_t ModelRunner::bind(
     }
 
     const float rope_base = manifest.rope_freq_base > 0.0f ? manifest.rope_freq_base : 10000.0f;
-    const size_t half = head_dim_ / 2u;
+    const size_t half = rope_dim_ / 2u;
     rope_cos_.assign(static_cast<size_t>(max_context_) * half, 0.0f);
     rope_sin_.assign(static_cast<size_t>(max_context_) * half, 0.0f);
-    backends::cpu_rope_precompute(head_dim_, max_context_, rope_base, rope_cos_.data(), rope_sin_.data());
+    backends::cpu_rope_precompute(rope_dim_, max_context_, rope_base, rope_cos_.data(), rope_sin_.data());
 
     bound_ = true;
     return DITCH_OK;
@@ -419,27 +568,32 @@ ditch_status_t ModelRunner::eval_prompt(
 
     std::vector<float> x(dim_, 0.0f);
     std::vector<float> xn(dim_, 0.0f);
-    std::vector<float> norm_w(dim_, 1.0f);
-    std::vector<float> q(dim_, 0.0f);
-    std::vector<float> k(kv_dim_, 0.0f);
-    std::vector<float> v(kv_dim_, 0.0f);
-    std::vector<float> attn_ctx(dim_, 0.0f);
+    std::vector<float> norm_w(std::max(dim_, key_dim_), 1.0f);
+    std::vector<float> q(q_dim_, 0.0f);
+    std::vector<float> k(k_dim_, 0.0f);
+    std::vector<float> v(v_dim_, 0.0f);
+    std::vector<float> attn_ctx(static_cast<size_t>(head_count_) * val_dim_, 0.0f);
     std::vector<float> proj(dim_, 0.0f);
-    std::vector<float> gate(ffn_dim_, 0.0f);
-    std::vector<float> up(ffn_dim_, 0.0f);
-    std::vector<float> act(ffn_dim_, 0.0f);
-    std::vector<float> k_cache(tokens.size() * kv_dim_, 0.0f);
-    std::vector<float> v_cache(tokens.size() * kv_dim_, 0.0f);
+    std::vector<float> gate(max_ffn_dim_, 0.0f);
+    std::vector<float> up(max_ffn_dim_, 0.0f);
+    std::vector<float> act(max_ffn_dim_, 0.0f);
+    std::vector<float> exp_out(dim_, 0.0f);
+    std::vector<float> router_logits(expert_count_, 0.0f);
+    std::vector<float> router_probs(expert_count_, 0.0f);
+    std::vector<std::pair<float, uint32_t>> top_exps;
+    if (expert_count_ > 0) top_exps.reserve(expert_count_);
+    std::vector<float> k_cache(tokens.size() * k_dim_, 0.0f);
+    std::vector<float> v_cache(tokens.size() * v_dim_, 0.0f);
     std::vector<float> scores(tokens.size(), 0.0f);
     std::vector<float> probs(tokens.size(), 0.0f);
 
-    const float attn_scale = 1.0f / std::sqrt(static_cast<float>(head_dim_));
+    const float attn_scale = 1.0f / std::sqrt(static_cast<float>(key_dim_));
     const uint32_t gqa_ratio = head_count_ / kv_head_count_;
     auto apply_rope = [&](float* vec, uint32_t p) noexcept {
         if (interleaved_rope_) {
-            backends::cpu_rope_apply_table_interleaved(vec, head_dim_, p, rope_cos_.data(), rope_sin_.data());
+            backends::cpu_rope_apply_table_interleaved(vec, rope_dim_, p, rope_cos_.data(), rope_sin_.data());
         } else {
-            backends::cpu_rope_apply_table(vec, head_dim_, p, rope_cos_.data(), rope_sin_.data());
+            backends::cpu_rope_apply_table(vec, rope_dim_, p, rope_cos_.data(), rope_sin_.data());
         }
     };
 
@@ -465,43 +619,77 @@ ditch_status_t ModelRunner::eval_prompt(
             matvec(lw.attn_k, xn.data(), k.data());
             matvec(lw.attn_v, xn.data(), v.data());
 
+            if (lw.has_q_norm) {
+                decode_norm_to_f32(lw.attn_q_norm.ptr, lw.attn_q_norm.dtype, key_dim_, norm_w.data());
+                for (uint32_t h = 0; h < head_count_; ++h) {
+                    float* qh = q.data() + static_cast<size_t>(h) * key_dim_;
+                    backends::cpu_rmsnorm(qh, norm_w.data(), qh, key_dim_, rms_eps_);
+                }
+            }
+            if (lw.has_k_norm) {
+                decode_norm_to_f32(lw.attn_k_norm.ptr, lw.attn_k_norm.dtype, key_dim_, norm_w.data());
+                for (uint32_t h = 0; h < kv_head_count_; ++h) {
+                    float* kh = k.data() + static_cast<size_t>(h) * key_dim_;
+                    backends::cpu_rmsnorm(kh, norm_w.data(), kh, key_dim_, rms_eps_);
+                }
+            }
+
             for (uint32_t h = 0; h < head_count_; ++h) {
-                apply_rope(q.data() + static_cast<size_t>(h) * head_dim_, static_cast<uint32_t>(pos));
+                apply_rope(q.data() + static_cast<size_t>(h) * key_dim_, static_cast<uint32_t>(pos));
             }
             for (uint32_t h = 0; h < kv_head_count_; ++h) {
-                apply_rope(k.data() + static_cast<size_t>(h) * head_dim_, static_cast<uint32_t>(pos));
+                apply_rope(k.data() + static_cast<size_t>(h) * key_dim_, static_cast<uint32_t>(pos));
             }
 
             LayerKvSlot slot;
-            pack_kv(k.data(), v.data(), kv_dim_, session.mode, slot);
+            if (session.mode == cache::KvQuantMode::F16) {
+                cache::kv_pack_f16(k.data(), k_dim_, slot.k_f16);
+                cache::kv_pack_f16(v.data(), v_dim_, slot.v_f16);
+            } else if (session.mode == cache::KvQuantMode::Q8_0 && (k_dim_ % 32u == 0) && (v_dim_ % 32u == 0)) {
+                cache::kv_pack_q8_0(k.data(), k_dim_, slot.k_q8);
+                cache::kv_pack_q8_0(v.data(), v_dim_, slot.v_q8);
+            } else {
+                slot.k_f32.assign(k.data(), k.data() + k_dim_);
+                slot.v_f32.assign(v.data(), v.data() + v_dim_);
+            }
             session.layers[l].push_back(std::move(slot));
 
             const size_t seq_len = pos + 1;
+            const size_t win_start = (sliding_window_ > 0 && seq_len > sliding_window_)
+                ? (seq_len - sliding_window_)
+                : 0;
+            const size_t att_len = seq_len - win_start;
             std::fill(attn_ctx.begin(), attn_ctx.end(), 0.0f);
 
-            for (size_t t = 0; t < seq_len; ++t) {
-                unpack_kv(
-                    session.layers[l][t],
-                    kv_dim_,
-                    session.mode,
-                    k_cache.data() + t * kv_dim_,
-                    v_cache.data() + t * kv_dim_
-                );
+            for (size_t t = win_start; t < seq_len; ++t) {
+                const LayerKvSlot& s = session.layers[l][t];
+                float* kt = k_cache.data() + (t - win_start) * k_dim_;
+                float* vt = v_cache.data() + (t - win_start) * v_dim_;
+                if (session.mode == cache::KvQuantMode::F16) {
+                    cache::kv_unpack_f16(s.k_f16.data(), k_dim_, kt);
+                    cache::kv_unpack_f16(s.v_f16.data(), v_dim_, vt);
+                } else if (session.mode == cache::KvQuantMode::Q8_0 && !s.k_q8.empty()) {
+                    cache::kv_unpack_q8_0(s.k_q8.data(), s.k_q8.size(), k_dim_, kt);
+                    cache::kv_unpack_q8_0(s.v_q8.data(), s.v_q8.size(), v_dim_, vt);
+                } else {
+                    std::memcpy(kt, s.k_f32.data(), k_dim_ * sizeof(float));
+                    std::memcpy(vt, s.v_f32.data(), v_dim_ * sizeof(float));
+                }
             }
             for (uint32_t h = 0; h < head_count_; ++h) {
                 const uint32_t kvh = h / gqa_ratio;
-                const float* qh = q.data() + static_cast<size_t>(h) * head_dim_;
-                for (size_t t = 0; t < seq_len; ++t) {
-                    const float* kh = k_cache.data() + t * kv_dim_ + static_cast<size_t>(kvh) * head_dim_;
-                    scores[t] = backends::cpu_dot_f32_dispatch(qh, kh, head_dim_) * attn_scale;
+                const float* qh = q.data() + static_cast<size_t>(h) * key_dim_;
+                for (size_t t = 0; t < att_len; ++t) {
+                    const float* kh = k_cache.data() + t * k_dim_ + static_cast<size_t>(kvh) * key_dim_;
+                    scores[t] = backends::cpu_dot_f32_dispatch(qh, kh, key_dim_) * attn_scale;
                 }
-                backends::cpu_softmax_f32(scores.data(), probs.data(), seq_len);
-                float* ch = attn_ctx.data() + static_cast<size_t>(h) * head_dim_;
-                for (size_t t = 0; t < seq_len; ++t) {
-                    const float* vh = v_cache.data() + t * kv_dim_ + static_cast<size_t>(kvh) * head_dim_;
-                    const float p = probs[t];
-                    for (uint32_t d = 0; d < head_dim_; ++d) {
-                        ch[d] += p * vh[d];
+                backends::cpu_softmax_f32(scores.data(), probs.data(), att_len);
+                float* ch = attn_ctx.data() + static_cast<size_t>(h) * val_dim_;
+                for (size_t t = 0; t < att_len; ++t) {
+                    const float* vh = v_cache.data() + t * v_dim_ + static_cast<size_t>(kvh) * val_dim_;
+                    const float pr = probs[t];
+                    for (uint32_t d = 0; d < val_dim_; ++d) {
+                        ch[d] += pr * vh[d];
                     }
                 }
             }
@@ -518,16 +706,72 @@ ditch_status_t ModelRunner::eval_prompt(
             local_t.norm_ns += core::now_ns() - t_n1;
 
             const uint64_t t_ffn = core::now_ns();
-            matvec(lw.ffn_gate, xn.data(), gate.data());
-            matvec(lw.ffn_up, xn.data(), up.data());
-            if (use_geglu_) {
-                backends::cpu_geglu(gate.data(), up.data(), act.data(), ffn_dim_);
+            if (!lw.is_moe) {
+                matvec(lw.ffn_gate, xn.data(), gate.data());
+                matvec(lw.ffn_up, xn.data(), up.data());
+                if (use_geglu_) {
+                    backends::cpu_geglu(gate.data(), up.data(), act.data(), lw.ffn_dim);
+                } else {
+                    backends::cpu_swiglu(gate.data(), up.data(), act.data(), lw.ffn_dim);
+                }
+                matvec(lw.ffn_down, act.data(), proj.data());
+                for (uint32_t d = 0; d < dim_; ++d) {
+                    x[d] += proj[d];
+                }
             } else {
-                backends::cpu_swiglu(gate.data(), up.data(), act.data(), ffn_dim_);
-            }
-            matvec(lw.ffn_down, act.data(), proj.data());
-            for (uint32_t d = 0; d < dim_; ++d) {
-                x[d] += proj[d];
+                matvec(lw.ffn_gate_inp, xn.data(), router_logits.data());
+                backends::cpu_softmax_f32(router_logits.data(), router_probs.data(), expert_count_);
+                top_exps.clear();
+                for (uint32_t e = 0; e < expert_count_; ++e) {
+                    top_exps.emplace_back(router_probs[e], e);
+                }
+                std::partial_sort(
+                    top_exps.begin(),
+                    top_exps.begin() + expert_used_count_,
+                    top_exps.end(),
+                    [](const auto& a, const auto& b) { return a.first > b.first; }
+                );
+                float w_sum = 0.0f;
+                for (uint32_t i = 0; i < expert_used_count_; ++i) w_sum += top_exps[i].first;
+                const float inv_w = w_sum > 0.0f ? (1.0f / w_sum) : 1.0f;
+
+                std::fill(proj.begin(), proj.end(), 0.0f);
+                for (uint32_t i = 0; i < expert_used_count_; ++i) {
+                    const uint32_t e = top_exps[i].second;
+                    const float wt = top_exps[i].first * inv_w;
+                    matvec(lw.ffn_gate_exps.slice_expert(e), xn.data(), gate.data());
+                    matvec(lw.ffn_up_exps.slice_expert(e), xn.data(), up.data());
+                    if (use_geglu_) {
+                        backends::cpu_geglu(gate.data(), up.data(), act.data(), lw.ffn_dim);
+                    } else {
+                        backends::cpu_swiglu(gate.data(), up.data(), act.data(), lw.ffn_dim);
+                    }
+                    matvec(lw.ffn_down_exps.slice_expert(e), act.data(), exp_out.data());
+                    for (uint32_t d = 0; d < dim_; ++d) {
+                        proj[d] += wt * exp_out[d];
+                    }
+                }
+                if (lw.has_shared_exp) {
+                    float sh_scale = 1.0f;
+                    if (lw.has_shared_gate_inp) {
+                        const float g = dot_row(lw.ffn_gate_inp_shexp, 0, xn.data());
+                        sh_scale = 1.0f / (1.0f + std::exp(-g));
+                    }
+                    matvec(lw.ffn_gate_shexp, xn.data(), gate.data());
+                    matvec(lw.ffn_up_shexp, xn.data(), up.data());
+                    if (use_geglu_) {
+                        backends::cpu_geglu(gate.data(), up.data(), act.data(), lw.shexp_dim);
+                    } else {
+                        backends::cpu_swiglu(gate.data(), up.data(), act.data(), lw.shexp_dim);
+                    }
+                    matvec(lw.ffn_down_shexp, act.data(), exp_out.data());
+                    for (uint32_t d = 0; d < dim_; ++d) {
+                        proj[d] += sh_scale * exp_out[d];
+                    }
+                }
+                for (uint32_t d = 0; d < dim_; ++d) {
+                    x[d] += proj[d];
+                }
             }
             local_t.ffn_ns += core::now_ns() - t_ffn;
         }

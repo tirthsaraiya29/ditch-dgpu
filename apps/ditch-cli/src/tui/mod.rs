@@ -481,6 +481,23 @@ async fn handle_server_event(client: &DaemonClient, state: &mut AppState, ev: Se
                 }
             }
         }
+        ServerEvent::SessionDeleted { session_id } => {
+            state.sessions.retain(|s| s.id != session_id);
+            state.closed_tabs.retain(|s| s.id != session_id);
+            if active_id == Some(session_id) {
+                state.is_busy = false;
+                state.streaming_text.clear();
+                state.streaming_reasoning.clear();
+                state.live_tools.clear();
+                state.active_session = state.sessions.first().cloned();
+                state.active_tab_is_new = state.active_session.is_none();
+                state.selected_session = 0;
+            } else {
+                state.selected_session = state
+                    .selected_session
+                    .min(state.sessions.len().saturating_sub(1));
+            }
+        }
         ServerEvent::MessageDelta {
             session_id, delta, ..
         } if active_id == Some(session_id) => {
@@ -1375,12 +1392,25 @@ async fn run_action(client: &DaemonClient, state: &mut AppState, id: &str) -> Re
         },
         "delete" => {
             if let Some(sid) = state.active_session_id() {
-                let _ = client.delete_session(sid).await;
-                state.sessions.retain(|s| s.id != sid);
-                state.active_session = state.sessions.first().cloned();
-                state.active_tab_is_new = state.active_session.is_none();
-                state.selected_session = 0;
-                state.status_msg = "Session closed".into();
+                match client.delete_session(sid).await {
+                    Ok(()) => {
+                        state.is_busy = false;
+                        state.streaming_text.clear();
+                        state.streaming_reasoning.clear();
+                        state.live_tools.clear();
+                        state.sessions.retain(|s| s.id != sid);
+                        state.closed_tabs.retain(|s| s.id != sid);
+                        state.active_session = state.sessions.first().cloned();
+                        state.active_tab_is_new = state.active_session.is_none();
+                        state.selected_session = 0;
+                        state.status_msg = "Session deleted".into();
+                    }
+                    Err(e) => {
+                        state.status_msg = format!("Failed to delete session: {e}");
+                    }
+                }
+            } else {
+                state.status_msg = "No active session to delete".into();
             }
         }
         "cd" => state.status_msg = format!("cwd: {}", state.short_project_path()),

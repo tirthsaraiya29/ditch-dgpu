@@ -331,11 +331,106 @@ void test_runner_pipeline(bool use_q8_proj) {
     std::filesystem::remove(tmp_path);
 }
 
+void test_moe_qk_norm_pipeline() {
+    constexpr uint32_t kDim = 32;
+    constexpr uint32_t kHeads = 4;
+    constexpr uint32_t kKvHeads = 2;
+    constexpr uint32_t kKeyDim = 16; // q_dim = 64 != kDim (32)
+    constexpr uint32_t kQDim = kHeads * kKeyDim;
+    constexpr uint32_t kKvDim = kKvHeads * kKeyDim;
+    constexpr uint32_t kExpFfn = 32;
+    constexpr uint32_t kExperts = 4;
+    constexpr uint32_t kUsed = 2;
+    constexpr uint32_t kVocab = 16;
+
+    std::vector<SynthTensor> tensors;
+    auto add_1d = [&](const std::string& name, uint64_t len, uint32_t seed) {
+        std::vector<float> w(len, 1.0f);
+        for (size_t i = 0; i < len; ++i) {
+            w[i] = 0.85f + 0.3f * static_cast<float>((i + seed) % 5u) / 4.0f;
+        }
+        tensors.push_back({name, {len}, 0, make_f32_bytes(w)});
+    };
+    auto add_nd = [&](const std::string& name, std::vector<uint64_t> dims, uint32_t seed) {
+        size_t total = 1;
+        for (uint64_t d : dims) total *= static_cast<size_t>(d);
+        tensors.push_back({name, std::move(dims), 0, make_f32_bytes(deterministic_vals(total, seed, 0.2f))});
+    };
+
+    add_nd("token_embd.weight", {kDim, kVocab}, 1);
+    add_1d("blk.0.attn_norm.weight", kDim, 2);
+    add_nd("blk.0.attn_q.weight", {kDim, kQDim}, 3);
+    add_nd("blk.0.attn_k.weight", {kDim, kKvDim}, 4);
+    add_nd("blk.0.attn_v.weight", {kDim, kKvDim}, 5);
+    add_1d("blk.0.attn_q_norm.weight", kKeyDim, 6);
+    add_1d("blk.0.attn_k_norm.weight", kKeyDim, 7);
+    add_nd("blk.0.attn_output.weight", {kQDim, kDim}, 8);
+    add_1d("blk.0.ffn_norm.weight", kDim, 9);
+    add_nd("blk.0.ffn_gate_inp.weight", {kDim, kExperts}, 10);
+    add_nd("blk.0.ffn_gate_exps.weight", {kDim, kExpFfn, kExperts}, 11);
+    add_nd("blk.0.ffn_up_exps.weight", {kDim, kExpFfn, kExperts}, 12);
+    add_nd("blk.0.ffn_down_exps.weight", {kExpFfn, kDim, kExperts}, 13);
+    add_1d("output_norm.weight", kDim, 14);
+    add_nd("output.weight", {kDim, kVocab}, 15);
+
+    std::vector<uint8_t> buf;
+    push_val<uint32_t>(buf, 0x46554747u);
+    push_val<uint32_t>(buf, 3);
+    push_val<uint64_t>(buf, tensors.size());
+    push_val<uint64_t>(buf, 11);
+
+    auto kv_str = [&](const std::string& k, const std::string& v) {
+        push_str(buf, k); push_val<uint32_t>(buf, 8); push_str(buf, v);
+    };
+    auto kv_u32 = [&](const std::string& k, uint32_t v) {
+        push_str(buf, k); push_val<uint32_t>(buf, 4); push_val<uint32_t>(buf, v);
+    };
+    kv_str("general.architecture", "mellum");
+    kv_u32("mellum.context_length", 64);
+    kv_u32("mellum.block_count", 2); // 1 backbone + 1 MTP skipped
+    kv_u32("mellum.nextn_predict_layers", 1);
+    kv_u32("mellum.embedding_length", kDim);
+    kv_u32("mellum.attention.head_count", kHeads);
+    kv_u32("mellum.attention.head_count_kv", kKvHeads);
+    kv_u32("mellum.attention.key_length", kKeyDim);
+    kv_u32("mellum.attention.value_length", kKeyDim);
+    kv_u32("mellum.expert_count", kExperts);
+    kv_u32("mellum.expert_used_count", kUsed);
+
+    uint64_t offset = 0;
+    for (const auto& t : tensors) {
+        push_str(buf, t.name);
+        push_val<uint32_t>(buf, static_cast<uint32_t>(t.dims.size()));
+        for (uint64_t d : t.dims) push_val<uint64_t>(buf, d);
+        push_val<uint32_t>(buf, t.ggml_type);
+        push_val<uint64_t>(buf, offset);
+        offset += t.bytes.size();
+    }
+    buf.resize(((buf.size() + 31u) / 32u) * 32u, 0);
+    for (const auto& t : tensors) buf.insert(buf.end(), t.bytes.begin(), t.bytes.end());
+
+    ditch::model::ModelManifest mf;
+    std::string err;
+    assert(ditch::model::parse_gguf_bytes(buf.data(), buf.size(), mf, err) == DITCH_OK);
+    ditch::runtime::ModelRunner runner;
+    assert(runner.bind(mf, buf.data(), buf.size(), {64, false}, err) == DITCH_OK);
+    assert(runner.layer_count() == 1);
+    assert(runner.kv_dim() == kKvDim);
+
+    ditch::runtime::KvSession s1, s2;
+    std::vector<float> l1, l2;
+    assert(runner.eval_prompt({1, 2, 3}, s1, l1) == DITCH_OK);
+    assert(runner.eval_prompt({1, 2, 3}, s2, l2) == DITCH_OK);
+    assert_all_finite(l1);
+    assert(max_abs_diff(l1, l2) == 0.0f);
+}
+
 } // namespace
 
 int main() {
     test_mmap_bounds();
     test_runner_pipeline(false);
     test_runner_pipeline(true);
+    test_moe_qk_norm_pipeline();
     return 0;
 }

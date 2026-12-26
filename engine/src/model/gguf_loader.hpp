@@ -39,6 +39,16 @@ struct ModelManifest {
     uint32_t embedding_dim = 0;
     uint32_t head_count = 0;
     uint32_t kv_head_count = 0;
+    uint32_t key_length = 0;
+    uint32_t value_length = 0;
+    uint32_t feed_forward_length = 0;
+    uint32_t expert_feed_forward_length = 0;
+    uint32_t expert_shared_feed_forward_length = 0;
+    uint32_t full_attention_interval = 0;
+    uint32_t nextn_predict_layers = 0;
+    uint32_t rope_dim = 0;
+    uint32_t split_no = 0;
+    uint32_t split_count = 0;
     uint32_t sliding_window = 0;
     uint32_t expert_count = 0;
     uint32_t expert_used_count = 0;

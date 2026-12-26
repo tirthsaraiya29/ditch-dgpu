@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ditchdgpu.mobile.data.DitchSession
 import com.ditchdgpu.mobile.data.ModelFilterMode
 import com.ditchdgpu.mobile.data.SampleData
 import com.ditchdgpu.mobile.data.ServerConnectionState
@@ -53,10 +54,12 @@ fun HomeScreen(
     onRecordCallEvent: (String) -> Unit,
     onSend: (String) -> Unit,
     onStop: () -> Unit,
+    onDeleteSession: (DitchSession) -> Unit,
     onOpenConnections: () -> Unit,
 ) {
     val c = LocalDitchColors.current
     var draft by remember { mutableStateOf("") }
+    var confirmDeleteActive by remember { mutableStateOf(false) }
     var showModelSheet by remember { mutableStateOf(false) }
     var showProjectsSheet by remember { mutableStateOf(false) }
     var showFilesSheet by remember { mutableStateOf(false) }
@@ -92,6 +95,21 @@ fun HomeScreen(
             subtitle = state.selectedProject,
             navigationIcon = "menu",
             onNavigationClick = onOpenDrawer,
+            trailing = if (state.activeSession != null) {
+                {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .clickable { confirmDeleteActive = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        UiIcon(name = "trash", tint = c.textMuted, size = 18.dp)
+                    }
+                }
+            } else {
+                null
+            },
         )
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -450,6 +468,44 @@ fun HomeScreen(
                     )
                 }
             }
+        }
+    }
+
+    if (confirmDeleteActive) {
+        val target = state.activeSession
+        if (target != null) {
+            AlertDialog(
+                onDismissRequest = { confirmDeleteActive = false },
+                containerColor = c.elevated,
+                title = { Text("Delete session?", color = c.textPrimary) },
+                text = {
+                    Text(
+                        "\"${target.title}\" will be permanently removed from the host.",
+                        color = c.textSecondary,
+                        fontSize = 14.sp,
+                    )
+                },
+                dismissButton = {
+                    OutlinedButton(
+                        onClick = { confirmDeleteActive = false },
+                        modifier = Modifier.heightIn(min = 44.dp),
+                    ) {
+                        Text("Cancel", color = c.textPrimary)
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            confirmDeleteActive = false
+                            onDeleteSession(target)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = c.error),
+                        modifier = Modifier.heightIn(min = 44.dp),
+                    ) {
+                        Text("Delete")
+                    }
+                },
+            )
         }
     }
 
