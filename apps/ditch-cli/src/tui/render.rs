@@ -60,8 +60,8 @@ pub fn draw(frame: &mut Frame, state: &AppState) {
     let is_home = !has_messages && state.streaming_text.is_empty() && state.live_tools.is_empty();
 
     let sidebar_mode = state.settings.value(SettingKey::Sidebar);
-    let show_sidebar = !is_home
-        && (sidebar_mode == "on" || (sidebar_mode == "auto" && workspace.width >= 110));
+    let show_sidebar =
+        !is_home && (sidebar_mode == "on" || (sidebar_mode == "auto" && workspace.width >= 110));
 
     let main_area = if show_sidebar {
         let split = Layout::default()
@@ -111,19 +111,47 @@ fn draw_tab_bar(frame: &mut Frame, state: &AppState, area: Rect) {
     let t = state.theme;
     let active_id = state.active_session_id();
     let show_icons = state.settings.value(SettingKey::TabsIndicators) == "status icons";
+    let compact = state.settings.value(SettingKey::TabsLayout) == "compact";
+    let current_only = state.settings.value(SettingKey::TabsScope) == "current directory";
+    let animate = state.settings.is_on(SettingKey::Animations);
+    let spinner = if animate {
+        ["◐", "◓", "◑", "◒"][((state.frame_tick / 4) % 4) as usize]
+    } else {
+        "◌"
+    };
     let mut spans: Vec<Span<'static>> = vec![Span::styled(" ", Style::default().bg(t.surface))];
 
-    let max_tabs = ((area.width.saturating_sub(18)) / 22).max(1) as usize;
-    for s in state.sessions.iter().take(max_tabs) {
+    let filtered: Vec<_> = state
+        .sessions
+        .iter()
+        .filter(|s| {
+            !current_only
+                || s.project_path
+                    .as_deref()
+                    .map(|p| p == state.project_root)
+                    .unwrap_or(true)
+        })
+        .collect();
+    let title_cap = if compact { 10 } else { 16 };
+    let slot_w = if compact { 14 } else { 22 };
+    let max_tabs = ((area.width.saturating_sub(18)) / slot_w).max(1) as usize;
+    for s in filtered.into_iter().take(max_tabs) {
         let is_active = Some(s.id) == active_id && !state.active_tab_is_new;
-        let title = truncate(&s.title, 16);
+        let title = truncate(&s.title, title_cap);
         let icon = if show_icons {
-            if state.is_busy && is_active { "◌ " } else { "· " }
+            if state.is_busy && is_active {
+                format!("{spinner} ")
+            } else {
+                "· ".to_owned()
+            }
         } else {
-            ""
+            String::new()
         };
         let style = if is_active {
-            Style::default().fg(t.text).bg(t.panel).add_modifier(Modifier::BOLD)
+            Style::default()
+                .fg(t.text)
+                .bg(t.panel)
+                .add_modifier(Modifier::BOLD)
         } else {
             Style::default().fg(t.text_muted).bg(t.surface)
         };
@@ -132,7 +160,10 @@ fn draw_tab_bar(frame: &mut Frame, state: &AppState, area: Rect) {
     }
 
     let new_style = if state.active_tab_is_new {
-        Style::default().fg(t.text).bg(t.panel).add_modifier(Modifier::BOLD)
+        Style::default()
+            .fg(t.text)
+            .bg(t.panel)
+            .add_modifier(Modifier::BOLD)
     } else {
         Style::default().fg(t.text_muted).bg(t.surface)
     };
@@ -150,7 +181,9 @@ fn draw_sidebar(frame: &mut Frame, state: &AppState, area: Rect) {
     let mut lines: Vec<Line<'static>> = vec![
         Line::from(Span::styled(
             "  SESSIONS",
-            Style::default().fg(t.text_muted).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(t.text_muted)
+                .add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
     ];
@@ -165,7 +198,10 @@ fn draw_sidebar(frame: &mut Frame, state: &AppState, area: Rect) {
             let bar = if is_active { "▎" } else { " " };
             let bar_color = if is_active { t.agent_build } else { t.surface };
             let txt_style = if is_active {
-                Style::default().fg(t.text).bg(t.panel).add_modifier(Modifier::BOLD)
+                Style::default()
+                    .fg(t.text)
+                    .bg(t.panel)
+                    .add_modifier(Modifier::BOLD)
             } else if i == state.selected_session {
                 Style::default().fg(t.text_secondary).bg(t.surface)
             } else {
@@ -173,9 +209,32 @@ fn draw_sidebar(frame: &mut Frame, state: &AppState, area: Rect) {
             };
             let title = pad_right(&truncate(&s.title, 22), 24);
             lines.push(Line::from(vec![
-                Span::styled(format!(" {bar} "), Style::default().fg(bar_color).bg(if is_active { t.panel } else { t.surface })),
+                Span::styled(
+                    format!(" {bar} "),
+                    Style::default()
+                        .fg(bar_color)
+                        .bg(if is_active { t.panel } else { t.surface }),
+                ),
                 Span::styled(title, txt_style),
             ]));
+        }
+    }
+    let tree_mode = state.settings.value(SettingKey::FileTree);
+    let show_tree = tree_mode == "on" || (tree_mode == "auto" && area.height >= 18);
+    if show_tree && !state.files.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "  FILES",
+            Style::default()
+                .fg(t.text_muted)
+                .add_modifier(Modifier::BOLD),
+        )));
+        let max_files = (area.height.saturating_sub(lines.len() as u16 + 2)).min(12) as usize;
+        for f in state.files.iter().take(max_files) {
+            lines.push(Line::from(Span::styled(
+                format!("  {}", truncate(f, 23)),
+                Style::default().fg(t.text_muted),
+            )));
         }
     }
     let block = Block::default()
@@ -188,8 +247,7 @@ fn draw_sidebar(frame: &mut Frame, state: &AppState, area: Rect) {
 fn draw_home_canvas(frame: &mut Frame, state: &AppState, area: Rect) -> Rect {
     let t = state.theme;
     let card_w = (area.width.saturating_mul(62) / 100)
-        .max(52)
-        .min(82)
+        .clamp(52, 82)
         .min(area.width.saturating_sub(4));
     let card_h: u16 = 4;
     let logo_h: u16 = LOGO_LEFT.len() as u16;
@@ -200,24 +258,40 @@ fn draw_home_canvas(frame: &mut Frame, state: &AppState, area: Rect) -> Rect {
     let logo_w = (LOGO_LEFT[0].chars().count() + LOGO_RIGHT[0].chars().count()) as u16;
     if area.width >= logo_w + 2 && area.height > logo_h + 8 {
         let logo_x = area.x + (area.width.saturating_sub(logo_w)) / 2;
-        let logo_area = Rect { x: logo_x, y: start_y, width: logo_w, height: logo_h };
+        let logo_area = Rect {
+            x: logo_x,
+            y: start_y,
+            width: logo_w,
+            height: logo_h,
+        };
         let logo_lines: Vec<Line<'static>> = LOGO_LEFT
             .iter()
             .zip(LOGO_RIGHT.iter())
             .map(|(l, r)| {
                 Line::from(vec![
                     Span::styled((*l).to_owned(), Style::default().fg(t.text_muted)),
-                    Span::styled((*r).to_owned(), Style::default().fg(t.text).add_modifier(Modifier::BOLD)),
+                    Span::styled(
+                        (*r).to_owned(),
+                        Style::default().fg(t.text).add_modifier(Modifier::BOLD),
+                    ),
                 ])
             })
             .collect();
         frame.render_widget(Paragraph::new(logo_lines), logo_area);
     } else {
-        let fallback = Rect { x: area.x, y: start_y + 1, width: area.width, height: 1 };
+        let fallback = Rect {
+            x: area.x,
+            y: start_y + 1,
+            width: area.width,
+            height: 1,
+        };
         frame.render_widget(
             Paragraph::new(Line::from(vec![
                 Span::styled("ditch", Style::default().fg(t.text_muted)),
-                Span::styled("dgpu", Style::default().fg(t.text).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    "dgpu",
+                    Style::default().fg(t.text).add_modifier(Modifier::BOLD),
+                ),
             ]))
             .alignment(Alignment::Center),
             fallback,
@@ -226,7 +300,12 @@ fn draw_home_canvas(frame: &mut Frame, state: &AppState, area: Rect) -> Rect {
 
     let card_x = area.x + (area.width.saturating_sub(card_w)) / 2;
     let card_y = (start_y + logo_h + 2).min(area.y + area.height.saturating_sub(card_h + 3));
-    let composer_rect = Rect { x: card_x, y: card_y, width: card_w, height: card_h };
+    let composer_rect = Rect {
+        x: card_x,
+        y: card_y,
+        width: card_w,
+        height: card_h,
+    };
     draw_composer_card(frame, state, composer_rect);
 
     let hint_rect = Rect {
@@ -287,9 +366,17 @@ fn draw_composer_card(frame: &mut Frame, state: &AppState, area: Rect) {
 
     // Left vertical accent bar (full height of composer card)
     for row in 0..area.height {
-        let bar_rect = Rect { x: area.x, y: area.y + row, width: 1, height: 1 };
+        let bar_rect = Rect {
+            x: area.x,
+            y: area.y + row,
+            width: 1,
+            height: 1,
+        };
         frame.render_widget(
-            Paragraph::new(Span::styled("▎", Style::default().fg(accent_color).bg(t.panel))),
+            Paragraph::new(Span::styled(
+                "▎",
+                Style::default().fg(accent_color).bg(t.panel),
+            )),
             bar_rect,
         );
     }
@@ -298,12 +385,20 @@ fn draw_composer_card(frame: &mut Frame, state: &AppState, area: Rect) {
     let text_x = area.x + 2;
 
     // Input line with muted placeholder and block cursor
-    let input_rect = Rect { x: text_x, y: area.y + 1, width: area.width.saturating_sub(3), height: 1 };
+    let input_rect = Rect {
+        x: text_x,
+        y: area.y + 1,
+        width: area.width.saturating_sub(3),
+        height: 1,
+    };
     let input_line = if state.input.is_empty() {
         let placeholder = "Ask anything... \"What is the tech stack of this project?\"";
         Line::from(vec![
             Span::styled(" ", Style::default().fg(t.bg).bg(t.text)),
-            Span::styled(truncate(placeholder, inner_w.saturating_sub(1)), Style::default().fg(t.text_muted).bg(t.panel)),
+            Span::styled(
+                truncate(placeholder, inner_w.saturating_sub(1)),
+                Style::default().fg(t.text_muted).bg(t.panel),
+            ),
         ])
     } else {
         let before = state.input_before_cursor().to_owned();
@@ -322,24 +417,69 @@ fn draw_composer_card(frame: &mut Frame, state: &AppState, area: Rect) {
     frame.render_widget(Paragraph::new(input_line), input_rect);
 
     // Metadata row inside card: <Agent> <mode> · <Model> <Provider> · <variant>
-    let meta_rect = Rect { x: text_x, y: area.y + 2, width: area.width.saturating_sub(3), height: 1 };
+    let meta_rect = Rect {
+        x: text_x,
+        y: area.y + 2,
+        width: area.width.saturating_sub(3),
+        height: 1,
+    };
     let agent_name = match state.mode {
         AgentMode::Build => "Build",
         AgentMode::Plan => "Plan",
     };
     let mode_tag = if state.is_busy { "running" } else { "auto" };
     let mut meta_spans = vec![
-        Span::styled(agent_name, Style::default().fg(accent_color).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            agent_name,
+            Style::default()
+                .fg(accent_color)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::styled(format!(" {mode_tag}"), Style::default().fg(t.text_muted)),
         Span::styled(" · ", Style::default().fg(t.border_focus)),
-        Span::styled(truncate(&state.model, 28), Style::default().fg(t.text_secondary)),
-        Span::styled(format!(" {}", state.provider), Style::default().fg(t.text_muted)),
+        Span::styled(
+            truncate(&state.model, 28),
+            Style::default().fg(t.text_secondary),
+        ),
+        Span::styled(
+            format!(" {}", state.provider),
+            Style::default().fg(t.text_muted),
+        ),
         Span::styled(" · ", Style::default().fg(t.border_focus)),
         Span::styled(state.variant(), Style::default().fg(t.text_muted)),
     ];
     if !state.attachments.is_empty() {
+        let img_preview = state.settings.is_on(SettingKey::ImagePreviews);
+        let img_count = if img_preview {
+            state
+                .attachments
+                .iter()
+                .filter(|f| {
+                    let lower = f.to_ascii_lowercase();
+                    lower.ends_with(".png")
+                        || lower.ends_with(".jpg")
+                        || lower.ends_with(".jpeg")
+                        || lower.ends_with(".webp")
+                })
+                .count()
+        } else {
+            0
+        };
+        let suffix = if img_count > 0 {
+            format!(" ({img_count} img)")
+        } else {
+            String::new()
+        };
         meta_spans.push(Span::styled(
-            format!(" · {} file{}", state.attachments.len(), if state.attachments.len() == 1 { "" } else { "s" }),
+            format!(
+                " · {} file{}{suffix}",
+                state.attachments.len(),
+                if state.attachments.len() == 1 {
+                    ""
+                } else {
+                    "s"
+                }
+            ),
             Style::default().fg(t.success),
         ));
     }
@@ -377,7 +517,10 @@ fn draw_context_hint_row(frame: &mut Frame, state: &AppState, area: Rect) {
         Line::from(vec![
             Span::styled(left_disp, Style::default().fg(t.text_muted)),
             Span::raw(" ".repeat(gap)),
-            Span::styled(right_text, Style::default().fg(t.accent).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                right_text,
+                Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
+            ),
         ])
     } else {
         Line::from(vec![
@@ -398,15 +541,23 @@ fn draw_slash_popup(frame: &mut Frame, state: &AppState, composer_rect: Rect) {
     if items.is_empty() {
         return;
     }
-    let max_h = (composer_rect.y as usize).min(18).max(1);
+    let max_h = (composer_rect.y as usize).clamp(1, 18);
     let visible = items.len().min(max_h) as u16;
     let h = visible;
     let w = composer_rect.width;
     let y = composer_rect.y.saturating_sub(h);
-    let popup = Rect { x: composer_rect.x, y, width: w, height: h };
+    let popup = Rect {
+        x: composer_rect.x,
+        y,
+        width: w,
+        height: h,
+    };
 
     frame.render_widget(Clear, popup);
-    frame.render_widget(Block::default().style(Style::default().bg(t.elevated)), popup);
+    frame.render_widget(
+        Block::default().style(Style::default().bg(t.elevated)),
+        popup,
+    );
 
     let selected = state.slash_selected.min(items.len().saturating_sub(1));
     let scroll = selected.saturating_sub((h as usize).saturating_sub(1));
@@ -428,7 +579,14 @@ fn draw_slash_popup(frame: &mut Frame, state: &AppState, composer_rect: Rect) {
             let pad = inner_w.saturating_sub(name_col.chars().count() + desc.chars().count());
             Line::from(vec![
                 Span::styled(" ", Style::default().bg(bg)),
-                Span::styled(name_col, Style::default().fg(name_fg).bg(bg).add_modifier(if is_sel { Modifier::BOLD } else { Modifier::empty() })),
+                Span::styled(
+                    name_col,
+                    Style::default().fg(name_fg).bg(bg).add_modifier(if is_sel {
+                        Modifier::BOLD
+                    } else {
+                        Modifier::empty()
+                    }),
+                ),
                 Span::styled(" ".repeat(pad), Style::default().bg(bg)),
                 Span::styled(desc, Style::default().fg(desc_fg).bg(bg)),
                 Span::styled(" ", Style::default().bg(bg)),
@@ -452,11 +610,17 @@ fn draw_transcript(frame: &mut Frame, state: &AppState, area: Rect) {
                     lines.push(Line::from(""));
                     lines.push(Line::from(vec![
                         Span::styled("▎ ", Style::default().fg(t.accent)),
-                        Span::styled("You", Style::default().fg(t.text).add_modifier(Modifier::BOLD)),
+                        Span::styled(
+                            "You",
+                            Style::default().fg(t.text).add_modifier(Modifier::BOLD),
+                        ),
                     ]));
                     if raw_md {
                         for l in msg.content.lines() {
-                            lines.push(Line::from(Span::styled(format!("  {l}"), Style::default().fg(t.text))));
+                            lines.push(Line::from(Span::styled(
+                                format!("  {l}"),
+                                Style::default().fg(t.text),
+                            )));
                         }
                     } else {
                         for l in render_markdown(&msg.content, &t) {
@@ -470,26 +634,52 @@ fn draw_transcript(frame: &mut Frame, state: &AppState, area: Rect) {
                     lines.push(Line::from(""));
                     let model_tag = msg.meta.model.as_deref().unwrap_or(&state.model);
                     let speed = if show_tps {
-                        msg.meta.tokens_per_sec.map(|s| format!(" · {s:.1} tok/s")).unwrap_or_default()
+                        msg.meta
+                            .tokens_per_sec
+                            .map(|s| format!(" · {s:.1} tok/s"))
+                            .unwrap_or_default()
                     } else {
                         String::new()
                     };
                     lines.push(Line::from(Span::styled(
                         format!("  {model_tag}{speed}"),
-                        Style::default().fg(t.text_muted).add_modifier(Modifier::BOLD),
+                        Style::default()
+                            .fg(t.text_muted)
+                            .add_modifier(Modifier::BOLD),
                     )));
+                    let tool_grouping = state.settings.value(SettingKey::ToolGrouping);
+                    let show_images = state.settings.is_on(SettingKey::TranscriptImages);
+                    let mut grouped_ok: Vec<String> = Vec::new();
+                    let flush_grouped = |out: &mut Vec<Line<'static>>, buf: &mut Vec<String>| {
+                        if !buf.is_empty() {
+                            out.push(Line::from(Span::styled(
+                                format!(
+                                    "  • {} tool call(s) succeeded ({})",
+                                    buf.len(),
+                                    buf.join(", ")
+                                ),
+                                Style::default().fg(t.text_muted),
+                            )));
+                            buf.clear();
+                        }
+                    };
                     for part in &msg.parts {
                         match part {
                             MessagePart::Reasoning { text } if show_thinking => {
+                                flush_grouped(&mut lines, &mut grouped_ok);
                                 lines.push(Line::from(Span::styled(
                                     format!("  [thinking] {}", text.lines().next().unwrap_or("")),
                                     Style::default().fg(t.text_muted),
                                 )));
                             }
                             MessagePart::Text { text } => {
+                                flush_grouped(&mut lines, &mut grouped_ok);
                                 if raw_md {
                                     for l in text.lines() {
-                                        lines.push(Line::from(Span::styled(format!("  {l}"), Style::default().fg(t.text))));
+                                        lines.push(Line::from(Span::styled(
+                                            format!("  {l}"),
+                                            Style::default().fg(t.text),
+                                        )));
                                     }
                                 } else {
                                     for l in render_markdown(text, &t) {
@@ -498,21 +688,64 @@ fn draw_transcript(frame: &mut Frame, state: &AppState, area: Rect) {
                                         lines.push(Line::from(spans));
                                     }
                                 }
+                                if show_images {
+                                    for tok in text.split_whitespace() {
+                                        let clean =
+                                            tok.trim_matches(|c: char| "()[]{}'\".,;".contains(c));
+                                        let low = clean.to_ascii_lowercase();
+                                        if low.ends_with(".png")
+                                            || low.ends_with(".jpg")
+                                            || low.ends_with(".jpeg")
+                                            || low.ends_with(".webp")
+                                        {
+                                            lines.push(Line::from(Span::styled(
+                                                format!("    [image: {clean}]"),
+                                                Style::default().fg(t.text_muted),
+                                            )));
+                                        }
+                                    }
+                                }
                             }
-                            MessagePart::ToolCall { name, status, output, diff, duration_ms, .. } => {
+                            MessagePart::ToolCall {
+                                name,
+                                status,
+                                output,
+                                diff,
+                                duration_ms,
+                                ..
+                            } => {
+                                if tool_grouping == "auto"
+                                    && *status == ToolCallStatus::Succeeded
+                                    && diff.is_none()
+                                {
+                                    grouped_ok.push(name.clone());
+                                    continue;
+                                }
+                                flush_grouped(&mut lines, &mut grouped_ok);
                                 let label = status_text(*status);
-                                let dur = duration_ms.map(|d| format!(" {d}ms")).unwrap_or_default();
+                                let dur =
+                                    duration_ms.map(|d| format!(" {d}ms")).unwrap_or_default();
                                 lines.push(Line::from(vec![
-                                    Span::styled(format!("  • {name} "), Style::default().fg(t.text_secondary)),
-                                    Span::styled(format!("{label}{dur}"), Style::default().fg(status_color(*status, &t))),
+                                    Span::styled(
+                                        format!("  • {name} "),
+                                        Style::default().fg(t.text_secondary),
+                                    ),
+                                    Span::styled(
+                                        format!("{label}{dur}"),
+                                        Style::default().fg(status_color(*status, &t)),
+                                    ),
                                 ]));
                                 if let Some(d) = diff {
                                     lines.extend(render_diff(d, &t));
                                 } else if let Some(o) = output.as_ref().filter(|s| !s.is_empty()) {
-                                    let max_lines = match state.settings.value(SettingKey::Verbosity) {
-                                        "high" => 24,
-                                        "medium" => 12,
-                                        _ => 5,
+                                    let max_lines = if tool_grouping == "expanded" {
+                                        40
+                                    } else {
+                                        match state.settings.value(SettingKey::Verbosity) {
+                                            "high" => 24,
+                                            "medium" => 12,
+                                            _ => 5,
+                                        }
                                     };
                                     for l in o.lines().take(max_lines) {
                                         lines.push(Line::from(Span::styled(
@@ -523,6 +756,7 @@ fn draw_transcript(frame: &mut Frame, state: &AppState, area: Rect) {
                                 }
                             }
                             MessagePart::Error { message } => {
+                                flush_grouped(&mut lines, &mut grouped_ok);
                                 lines.push(Line::from(Span::styled(
                                     format!("  [error] {message}"),
                                     Style::default().fg(t.error),
@@ -531,6 +765,7 @@ fn draw_transcript(frame: &mut Frame, state: &AppState, area: Rect) {
                             _ => {}
                         }
                     }
+                    flush_grouped(&mut lines, &mut grouped_ok);
                 }
                 MessageRole::System | MessageRole::Tool => {}
             }
@@ -538,14 +773,22 @@ fn draw_transcript(frame: &mut Frame, state: &AppState, area: Rect) {
     }
 
     if state.is_busy || !state.streaming_text.is_empty() || !state.live_tools.is_empty() {
+        let spin = if state.settings.is_on(SettingKey::Animations) {
+            ["◐", "◓", "◑", "◒"][((state.frame_tick / 4) % 4) as usize]
+        } else {
+            "•"
+        };
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
-            "  streaming…",
+            format!("  {spin} streaming…"),
             Style::default().fg(t.warn).add_modifier(Modifier::BOLD),
         )));
         if show_thinking && !state.streaming_reasoning.is_empty() {
             lines.push(Line::from(Span::styled(
-                format!("  [thinking] {}", state.streaming_reasoning.lines().last().unwrap_or("")),
+                format!(
+                    "  [thinking] {}",
+                    state.streaming_reasoning.lines().last().unwrap_or("")
+                ),
                 Style::default().fg(t.text_muted),
             )));
         }
@@ -558,8 +801,14 @@ fn draw_transcript(frame: &mut Frame, state: &AppState, area: Rect) {
         }
         for tool in &state.live_tools {
             lines.push(Line::from(vec![
-                Span::styled(format!("  • {} ", tool.name), Style::default().fg(t.text_secondary)),
-                Span::styled(status_text(tool.status), Style::default().fg(status_color(tool.status, &t))),
+                Span::styled(
+                    format!("  • {} ", tool.name),
+                    Style::default().fg(t.text_secondary),
+                ),
+                Span::styled(
+                    status_text(tool.status),
+                    Style::default().fg(status_color(tool.status, &t)),
+                ),
             ]));
             if let Some(d) = &tool.diff {
                 lines.extend(render_diff(d, &t));
@@ -583,9 +832,19 @@ fn draw_transcript(frame: &mut Frame, state: &AppState, area: Rect) {
     frame.render_widget(para, area);
 
     if state.settings.is_on(SettingKey::Scrollbar) && total > inner_height && area.width > 2 {
-        let thumb_y = area.y + ((scroll as u32 * area.height.saturating_sub(1) as u32) / max_scroll.max(1) as u32) as u16;
-        let sb_rect = Rect { x: area.x + area.width - 1, y: thumb_y, width: 1, height: 1 };
-        frame.render_widget(Paragraph::new(Span::styled("▐", Style::default().fg(t.border_focus))), sb_rect);
+        let thumb_y = area.y
+            + ((scroll as u32 * area.height.saturating_sub(1) as u32) / max_scroll.max(1) as u32)
+                as u16;
+        let sb_rect = Rect {
+            x: area.x + area.width - 1,
+            y: thumb_y,
+            width: 1,
+            height: 1,
+        };
+        frame.render_widget(
+            Paragraph::new(Span::styled("▐", Style::default().fg(t.border_focus))),
+            sb_rect,
+        );
     }
 }
 
@@ -601,37 +860,79 @@ fn draw_devtools_bar(frame: &mut Frame, state: &AppState, area: Rect) {
     let count = format!("{:02}", state.sessions.len().max(1));
     let left = vec![
         Span::styled(" • ", Style::default().fg(dot_color).bg(t.surface)),
-        Span::styled("Server", Style::default().fg(t.text_secondary).bg(t.surface)),
+        Span::styled(
+            "Server",
+            Style::default().fg(t.text_secondary).bg(t.surface),
+        ),
         Span::styled("   • ", Style::default().fg(t.text_muted).bg(t.surface)),
         Span::styled(count, Style::default().fg(t.text_secondary).bg(t.surface)),
         Span::styled("   Theme", Style::default().fg(t.text_muted).bg(t.surface)),
         Span::styled("   Tools", Style::default().fg(t.text_muted).bg(t.surface)),
-        Span::styled("   Experiments", Style::default().fg(t.text_muted).bg(t.surface)),
+        Span::styled(
+            "   Experiments",
+            Style::default().fg(t.text_muted).bg(t.surface),
+        ),
     ];
     let right_msg = truncate(&state.status_msg, area.width.saturating_sub(48) as usize);
     let left_len: usize = left.iter().map(|s| s.content.chars().count()).sum();
     let pad = (area.width as usize).saturating_sub(left_len + right_msg.chars().count() + 1);
     let mut spans = left;
-    spans.push(Span::styled(" ".repeat(pad), Style::default().bg(t.surface)));
-    spans.push(Span::styled(format!("{right_msg} "), Style::default().fg(t.text_muted).bg(t.surface)));
-    frame.render_widget(Paragraph::new(Line::from(spans)).style(Style::default().bg(t.surface)), area);
+    spans.push(Span::styled(
+        " ".repeat(pad),
+        Style::default().bg(t.surface),
+    ));
+    spans.push(Span::styled(
+        format!("{right_msg} "),
+        Style::default().fg(t.text_muted).bg(t.surface),
+    ));
+    frame.render_widget(
+        Paragraph::new(Line::from(spans)).style(Style::default().bg(t.surface)),
+        area,
+    );
 }
 
 fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
     let t = state.theme;
     match &state.modal {
         Modal::None => {}
-        Modal::Palette { query, selected, scroll } => {
+        Modal::Palette {
+            query,
+            selected,
+            scroll,
+        } => {
             let popup = modal_rect(area, 56, 72);
             frame.render_widget(Clear, popup);
-            frame.render_widget(Block::default().style(Style::default().bg(t.elevated)), popup);
+            frame.render_widget(
+                Block::default().style(Style::default().bg(t.elevated)),
+                popup,
+            );
 
-            let inner = Rect { x: popup.x + 2, y: popup.y + 1, width: popup.width.saturating_sub(4), height: popup.height.saturating_sub(2) };
-            draw_modal_header(frame, &t, Rect { height: 1, ..inner }, "Search commands", query, "esc");
+            let inner = Rect {
+                x: popup.x + 2,
+                y: popup.y + 1,
+                width: popup.width.saturating_sub(4),
+                height: popup.height.saturating_sub(2),
+            };
+            draw_modal_header(
+                frame,
+                &t,
+                Rect { height: 1, ..inner },
+                "Search commands",
+                query,
+                "esc",
+            );
 
-            let list_area = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
+            let list_area = Rect {
+                y: inner.y + 2,
+                height: inner.height.saturating_sub(2),
+                ..inner
+            };
             let items = AppState::filtered_palette(query);
-            let mut rows: Vec<(Option<&'static str>, Option<(usize, &crate::tui::state::CommandItem)>)> = Vec::new();
+            #[allow(clippy::type_complexity)]
+            let mut rows: Vec<(
+                Option<&'static str>,
+                Option<(usize, &crate::tui::state::CommandItem)>,
+            )> = Vec::new();
             let mut last_section = "";
             for (idx, cmd) in items.iter().enumerate() {
                 if cmd.section != last_section {
@@ -642,8 +943,13 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
             }
 
             let h = list_area.height as usize;
-            let sel_row = rows.iter().position(|r| matches!(r.1, Some((i, _)) if i == *selected)).unwrap_or(0);
-            let start = (*scroll).min(sel_row).max(sel_row.saturating_sub(h.saturating_sub(1)));
+            let sel_row = rows
+                .iter()
+                .position(|r| matches!(r.1, Some((i, _)) if i == *selected))
+                .unwrap_or(0);
+            let start = (*scroll)
+                .min(sel_row)
+                .max(sel_row.saturating_sub(h.saturating_sub(1)));
             let w = list_area.width as usize;
 
             let lines: Vec<Line<'static>> = rows
@@ -654,7 +960,9 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
                     if let Some(title) = sec {
                         Line::from(Span::styled(
                             (*title).to_owned(),
-                            Style::default().fg(t.text_muted).add_modifier(Modifier::BOLD),
+                            Style::default()
+                                .fg(t.text_muted)
+                                .add_modifier(Modifier::BOLD),
                         ))
                     } else if let Some((idx, cmd)) = item {
                         let is_sel = *idx == *selected;
@@ -663,10 +971,18 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
                         let hint_fg = if is_sel { t.selection_fg } else { t.text_muted };
                         let hint = truncate(cmd.hint, w / 2);
                         let label = truncate(cmd.label, w.saturating_sub(hint.chars().count() + 3));
-                        let pad = w.saturating_sub(label.chars().count() + hint.chars().count() + 2);
+                        let pad =
+                            w.saturating_sub(label.chars().count() + hint.chars().count() + 2);
                         Line::from(vec![
                             Span::styled(" ", Style::default().bg(bg)),
-                            Span::styled(label, Style::default().fg(fg).bg(bg).add_modifier(if is_sel { Modifier::BOLD } else { Modifier::empty() })),
+                            Span::styled(
+                                label,
+                                Style::default().fg(fg).bg(bg).add_modifier(if is_sel {
+                                    Modifier::BOLD
+                                } else {
+                                    Modifier::empty()
+                                }),
+                            ),
                             Span::styled(" ".repeat(pad), Style::default().bg(bg)),
                             Span::styled(hint, Style::default().fg(hint_fg).bg(bg)),
                             Span::styled(" ", Style::default().bg(bg)),
@@ -678,17 +994,44 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
                 .collect();
             frame.render_widget(Paragraph::new(lines), list_area);
         }
-        Modal::ConnectIntegration { query, selected, scroll } => {
+        Modal::ConnectIntegration {
+            query,
+            selected,
+            scroll,
+        } => {
             let popup = modal_rect(area, 56, 70);
             frame.render_widget(Clear, popup);
-            frame.render_widget(Block::default().style(Style::default().bg(t.elevated)), popup);
+            frame.render_widget(
+                Block::default().style(Style::default().bg(t.elevated)),
+                popup,
+            );
 
-            let inner = Rect { x: popup.x + 2, y: popup.y + 1, width: popup.width.saturating_sub(4), height: popup.height.saturating_sub(2) };
-            draw_modal_header(frame, &t, Rect { height: 1, ..inner }, "Connect an integration", query, "esc");
+            let inner = Rect {
+                x: popup.x + 2,
+                y: popup.y + 1,
+                width: popup.width.saturating_sub(4),
+                height: popup.height.saturating_sub(2),
+            };
+            draw_modal_header(
+                frame,
+                &t,
+                Rect { height: 1, ..inner },
+                "Connect an integration",
+                query,
+                "esc",
+            );
 
-            let list_area = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
+            let list_area = Rect {
+                y: inner.y + 2,
+                height: inner.height.saturating_sub(2),
+                ..inner
+            };
             let items = AppState::filtered_integrations(query);
-            let mut rows: Vec<(Option<&'static str>, Option<(usize, &crate::tui::state::IntegrationItem)>)> = Vec::new();
+            #[allow(clippy::type_complexity)]
+            let mut rows: Vec<(
+                Option<&'static str>,
+                Option<(usize, &crate::tui::state::IntegrationItem)>,
+            )> = Vec::new();
             let mut last_section = "";
             for (idx, item) in items.iter().enumerate() {
                 if item.section != last_section {
@@ -699,8 +1042,13 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
             }
 
             let h = list_area.height as usize;
-            let sel_row = rows.iter().position(|r| matches!(r.1, Some((i, _)) if i == *selected)).unwrap_or(0);
-            let start = (*scroll).min(sel_row).max(sel_row.saturating_sub(h.saturating_sub(1)));
+            let sel_row = rows
+                .iter()
+                .position(|r| matches!(r.1, Some((i, _)) if i == *selected))
+                .unwrap_or(0);
+            let start = (*scroll)
+                .min(sel_row)
+                .max(sel_row.saturating_sub(h.saturating_sub(1)));
             let w = list_area.width as usize;
 
             let lines: Vec<Line<'static>> = rows
@@ -711,7 +1059,9 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
                     if let Some(title) = sec {
                         Line::from(Span::styled(
                             (*title).to_owned(),
-                            Style::default().fg(t.text_muted).add_modifier(Modifier::BOLD),
+                            Style::default()
+                                .fg(t.text_muted)
+                                .add_modifier(Modifier::BOLD),
                         ))
                     } else if let Some((idx, it)) = item {
                         let is_sel = *idx == *selected;
@@ -723,7 +1073,14 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
                         let pad = w.saturating_sub(name.chars().count() + sub.chars().count() + 2);
                         Line::from(vec![
                             Span::styled(" ", Style::default().bg(bg)),
-                            Span::styled(name, Style::default().fg(fg).bg(bg).add_modifier(if is_sel { Modifier::BOLD } else { Modifier::empty() })),
+                            Span::styled(
+                                name,
+                                Style::default().fg(fg).bg(bg).add_modifier(if is_sel {
+                                    Modifier::BOLD
+                                } else {
+                                    Modifier::empty()
+                                }),
+                            ),
                             Span::styled(" ".repeat(pad), Style::default().bg(bg)),
                             Span::styled(sub, Style::default().fg(sub_fg).bg(bg)),
                             Span::styled(" ", Style::default().bg(bg)),
@@ -735,17 +1092,44 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
                 .collect();
             frame.render_widget(Paragraph::new(lines), list_area);
         }
-        Modal::Settings { query, selected, scroll } => {
+        Modal::Settings {
+            query,
+            selected,
+            scroll,
+        } => {
             let popup = modal_rect(area, 60, 76);
             frame.render_widget(Clear, popup);
-            frame.render_widget(Block::default().style(Style::default().bg(t.elevated)), popup);
+            frame.render_widget(
+                Block::default().style(Style::default().bg(t.elevated)),
+                popup,
+            );
 
-            let inner = Rect { x: popup.x + 2, y: popup.y + 1, width: popup.width.saturating_sub(4), height: popup.height.saturating_sub(2) };
-            draw_modal_header(frame, &t, Rect { height: 1, ..inner }, "Search settings", query, "esc");
+            let inner = Rect {
+                x: popup.x + 2,
+                y: popup.y + 1,
+                width: popup.width.saturating_sub(4),
+                height: popup.height.saturating_sub(2),
+            };
+            draw_modal_header(
+                frame,
+                &t,
+                Rect { height: 1, ..inner },
+                "Search settings",
+                query,
+                "esc",
+            );
 
-            let list_area = Rect { y: inner.y + 2, height: inner.height.saturating_sub(4), ..inner };
+            let list_area = Rect {
+                y: inner.y + 2,
+                height: inner.height.saturating_sub(4),
+                ..inner
+            };
             let items = AppState::filtered_settings(query);
-            let mut rows: Vec<(Option<&'static str>, Option<(usize, usize, &crate::tui::state::SettingDef)>)> = Vec::new();
+            #[allow(clippy::type_complexity)]
+            let mut rows: Vec<(
+                Option<&'static str>,
+                Option<(usize, usize, &crate::tui::state::SettingDef)>,
+            )> = Vec::new();
             let mut last_section = "";
             for (idx, (def_idx, def)) in items.iter().enumerate() {
                 if def.section != last_section {
@@ -756,8 +1140,13 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
             }
 
             let h = list_area.height as usize;
-            let sel_row = rows.iter().position(|r| matches!(r.1, Some((i, _, _)) if i == *selected)).unwrap_or(0);
-            let start = (*scroll).min(sel_row).max(sel_row.saturating_sub(h.saturating_sub(1)));
+            let sel_row = rows
+                .iter()
+                .position(|r| matches!(r.1, Some((i, _, _)) if i == *selected))
+                .unwrap_or(0);
+            let start = (*scroll)
+                .min(sel_row)
+                .max(sel_row.saturating_sub(h.saturating_sub(1)));
             let w = list_area.width as usize;
 
             let lines: Vec<Line<'static>> = rows
@@ -768,7 +1157,9 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
                     if let Some(title) = sec {
                         Line::from(Span::styled(
                             (*title).to_owned(),
-                            Style::default().fg(t.text_muted).add_modifier(Modifier::BOLD),
+                            Style::default()
+                                .fg(t.text_muted)
+                                .add_modifier(Modifier::BOLD),
                         ))
                     } else if let Some((idx, def_idx, def)) = item {
                         let is_sel = *idx == *selected;
@@ -780,12 +1171,25 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
                         };
                         let bg = if is_sel { t.selection_bg } else { t.elevated };
                         let fg = if is_sel { t.selection_fg } else { t.text };
-                        let val_fg = if is_sel { t.selection_fg } else { t.text_secondary };
-                        let label = truncate(def.label, w.saturating_sub(val_str.chars().count() + 3));
-                        let pad = w.saturating_sub(label.chars().count() + val_str.chars().count() + 2);
+                        let val_fg = if is_sel {
+                            t.selection_fg
+                        } else {
+                            t.text_secondary
+                        };
+                        let label =
+                            truncate(def.label, w.saturating_sub(val_str.chars().count() + 3));
+                        let pad =
+                            w.saturating_sub(label.chars().count() + val_str.chars().count() + 2);
                         Line::from(vec![
                             Span::styled(" ", Style::default().bg(bg)),
-                            Span::styled(label, Style::default().fg(fg).bg(bg).add_modifier(if is_sel { Modifier::BOLD } else { Modifier::empty() })),
+                            Span::styled(
+                                label,
+                                Style::default().fg(fg).bg(bg).add_modifier(if is_sel {
+                                    Modifier::BOLD
+                                } else {
+                                    Modifier::empty()
+                                }),
+                            ),
                             Span::styled(" ".repeat(pad), Style::default().bg(bg)),
                             Span::styled(val_str, Style::default().fg(val_fg).bg(bg)),
                             Span::styled(" ", Style::default().bg(bg)),
@@ -798,23 +1202,49 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
             frame.render_widget(Paragraph::new(lines), list_area);
 
             // Bottom description line explaining the currently highlighted setting
-            let desc_area = Rect { y: inner.y + inner.height.saturating_sub(1), height: 1, ..inner };
+            let desc_area = Rect {
+                y: inner.y + inner.height.saturating_sub(1),
+                height: 1,
+                ..inner
+            };
             let desc = items
                 .get(*selected)
                 .map(|(_, d)| d.description)
                 .unwrap_or("No matching settings");
             frame.render_widget(
-                Paragraph::new(Span::styled(truncate(desc, w), Style::default().fg(t.text_muted))),
+                Paragraph::new(Span::styled(
+                    truncate(desc, w),
+                    Style::default().fg(t.text_muted),
+                )),
                 desc_area,
             );
         }
         Modal::Models { query, selected } => {
             let popup = modal_rect(area, 56, 55);
             frame.render_widget(Clear, popup);
-            frame.render_widget(Block::default().style(Style::default().bg(t.elevated)), popup);
-            let inner = Rect { x: popup.x + 2, y: popup.y + 1, width: popup.width.saturating_sub(4), height: popup.height.saturating_sub(2) };
-            draw_modal_header(frame, &t, Rect { height: 1, ..inner }, "Select model", query, "esc");
-            let list_area = Rect { y: inner.y + 2, height: inner.height.saturating_sub(4), ..inner };
+            frame.render_widget(
+                Block::default().style(Style::default().bg(t.elevated)),
+                popup,
+            );
+            let inner = Rect {
+                x: popup.x + 2,
+                y: popup.y + 1,
+                width: popup.width.saturating_sub(4),
+                height: popup.height.saturating_sub(2),
+            };
+            draw_modal_header(
+                frame,
+                &t,
+                Rect { height: 1, ..inner },
+                "Select model",
+                query,
+                "esc",
+            );
+            let list_area = Rect {
+                y: inner.y + 2,
+                height: inner.height.saturating_sub(4),
+                ..inner
+            };
             let models = state.filtered_models(query);
             let lines: Vec<Line<'static>> = if models.is_empty() {
                 let msg = if state.models_dir.is_none() {
@@ -824,7 +1254,10 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
                 } else {
                     "No GGUF models found in folder. Press ctrl+f to change."
                 };
-                vec![Line::from(Span::styled(msg, Style::default().fg(t.text_muted)))]
+                vec![Line::from(Span::styled(
+                    msg,
+                    Style::default().fg(t.text_muted),
+                ))]
             } else {
                 let w = list_area.width as usize;
                 models
@@ -842,7 +1275,14 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
                         let pad = w.saturating_sub(name.chars().count() + meta.chars().count() + 2);
                         Line::from(vec![
                             Span::styled(" ", Style::default().bg(bg)),
-                            Span::styled(name, Style::default().fg(fg).bg(bg).add_modifier(if is_sel { Modifier::BOLD } else { Modifier::empty() })),
+                            Span::styled(
+                                name,
+                                Style::default().fg(fg).bg(bg).add_modifier(if is_sel {
+                                    Modifier::BOLD
+                                } else {
+                                    Modifier::empty()
+                                }),
+                            ),
                             Span::styled(" ".repeat(pad), Style::default().bg(bg)),
                             Span::styled(meta, Style::default().fg(meta_fg).bg(bg)),
                             Span::styled(" ", Style::default().bg(bg)),
@@ -851,9 +1291,16 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
                     .collect()
             };
             frame.render_widget(Paragraph::new(lines), list_area);
-            let foot_area = Rect { y: inner.y + inner.height.saturating_sub(1), height: 1, ..inner };
+            let foot_area = Rect {
+                y: inner.y + inner.height.saturating_sub(1),
+                height: 1,
+                ..inner
+            };
             let dir_label = state.models_dir.as_deref().unwrap_or("not set");
-            let foot = truncate(&format!("Folder: {dir_label}  (ctrl+f: change)"), foot_area.width as usize);
+            let foot = truncate(
+                &format!("Folder: {dir_label}  (ctrl+f: change)"),
+                foot_area.width as usize,
+            );
             frame.render_widget(
                 Paragraph::new(Span::styled(foot, Style::default().fg(t.text_muted))),
                 foot_area,
@@ -862,9 +1309,24 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
         Modal::ModelsDir { input, error } => {
             let popup = modal_rect(area, 64, 34);
             frame.render_widget(Clear, popup);
-            frame.render_widget(Block::default().style(Style::default().bg(t.elevated)), popup);
-            let inner = Rect { x: popup.x + 2, y: popup.y + 1, width: popup.width.saturating_sub(4), height: popup.height.saturating_sub(2) };
-            draw_modal_header(frame, &t, Rect { height: 1, ..inner }, "Select model folder", "", "esc");
+            frame.render_widget(
+                Block::default().style(Style::default().bg(t.elevated)),
+                popup,
+            );
+            let inner = Rect {
+                x: popup.x + 2,
+                y: popup.y + 1,
+                width: popup.width.saturating_sub(4),
+                height: popup.height.saturating_sub(2),
+            };
+            draw_modal_header(
+                frame,
+                &t,
+                Rect { height: 1, ..inner },
+                "Select model folder",
+                "",
+                "esc",
+            );
             let mut body: Vec<Line<'static>> = vec![
                 Line::from(Span::styled(
                     "Enter path to a local folder containing GGUF models:",
@@ -889,24 +1351,57 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
                     Style::default().fg(t.text_muted),
                 )));
             }
-            let body_area = Rect { y: inner.y + 2, height: inner.height.saturating_sub(3), ..inner };
+            let body_area = Rect {
+                y: inner.y + 2,
+                height: inner.height.saturating_sub(3),
+                ..inner
+            };
             frame.render_widget(Paragraph::new(body), body_area);
-            let foot_area = Rect { y: inner.y + inner.height.saturating_sub(1), height: 1, ..inner };
+            let foot_area = Rect {
+                y: inner.y + inner.height.saturating_sub(1),
+                height: 1,
+                ..inner
+            };
             frame.render_widget(
-                Paragraph::new(Span::styled("enter: scan and save   esc: cancel", Style::default().fg(t.text_muted))),
+                Paragraph::new(Span::styled(
+                    "enter: scan and save   esc: cancel",
+                    Style::default().fg(t.text_muted),
+                )),
                 foot_area,
             );
         }
         Modal::Files { query, selected } => {
             let popup = modal_rect(area, 58, 55);
             frame.render_widget(Clear, popup);
-            frame.render_widget(Block::default().style(Style::default().bg(t.elevated)), popup);
-            let inner = Rect { x: popup.x + 2, y: popup.y + 1, width: popup.width.saturating_sub(4), height: popup.height.saturating_sub(2) };
-            draw_modal_header(frame, &t, Rect { height: 1, ..inner }, "Attach file", query, "esc");
-            let list_area = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
+            frame.render_widget(
+                Block::default().style(Style::default().bg(t.elevated)),
+                popup,
+            );
+            let inner = Rect {
+                x: popup.x + 2,
+                y: popup.y + 1,
+                width: popup.width.saturating_sub(4),
+                height: popup.height.saturating_sub(2),
+            };
+            draw_modal_header(
+                frame,
+                &t,
+                Rect { height: 1, ..inner },
+                "Attach file",
+                query,
+                "esc",
+            );
+            let list_area = Rect {
+                y: inner.y + 2,
+                height: inner.height.saturating_sub(2),
+                ..inner
+            };
             let files = state.filtered_files(query);
             let lines: Vec<Line<'static>> = if files.is_empty() {
-                vec![Line::from(Span::styled("No matching files", Style::default().fg(t.text_muted)))]
+                vec![Line::from(Span::styled(
+                    "No matching files",
+                    Style::default().fg(t.text_muted),
+                ))]
             } else {
                 files
                     .iter()
@@ -916,7 +1411,10 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
                         let is_sel = i == *selected;
                         let bg = if is_sel { t.selection_bg } else { t.elevated };
                         let fg = if is_sel { t.selection_fg } else { t.text };
-                        Line::from(Span::styled(pad_right(&format!(" {f}"), list_area.width as usize), Style::default().fg(fg).bg(bg)))
+                        Line::from(Span::styled(
+                            pad_right(&format!(" {f}"), list_area.width as usize),
+                            Style::default().fg(fg).bg(bg),
+                        ))
                     })
                     .collect()
             };
@@ -925,12 +1423,34 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
         Modal::DiffViewer { scroll } => {
             let popup = modal_rect(area, 78, 76);
             frame.render_widget(Clear, popup);
-            frame.render_widget(Block::default().style(Style::default().bg(t.elevated)), popup);
-            let inner = Rect { x: popup.x + 2, y: popup.y + 1, width: popup.width.saturating_sub(4), height: popup.height.saturating_sub(2) };
-            draw_modal_header(frame, &t, Rect { height: 1, ..inner }, "Diff viewer", "", "esc");
-            let body_area = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
+            frame.render_widget(
+                Block::default().style(Style::default().bg(t.elevated)),
+                popup,
+            );
+            let inner = Rect {
+                x: popup.x + 2,
+                y: popup.y + 1,
+                width: popup.width.saturating_sub(4),
+                height: popup.height.saturating_sub(2),
+            };
+            draw_modal_header(
+                frame,
+                &t,
+                Rect { height: 1, ..inner },
+                "Diff viewer",
+                "",
+                "esc",
+            );
+            let body_area = Rect {
+                y: inner.y + 2,
+                height: inner.height.saturating_sub(2),
+                ..inner
+            };
             let lines = if state.diff_cache.trim().is_empty() {
-                vec![Line::from(Span::styled("Working tree clean — no uncommitted changes.", Style::default().fg(t.text_muted)))]
+                vec![Line::from(Span::styled(
+                    "Working tree clean - no uncommitted changes.",
+                    Style::default().fg(t.text_muted),
+                ))]
             } else {
                 render_diff(&state.diff_cache, &t)
             };
@@ -939,17 +1459,60 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
         Modal::StatusInfo => {
             let popup = modal_rect(area, 54, 42);
             frame.render_widget(Clear, popup);
-            frame.render_widget(Block::default().style(Style::default().bg(t.elevated)), popup);
-            let inner = Rect { x: popup.x + 2, y: popup.y + 1, width: popup.width.saturating_sub(4), height: popup.height.saturating_sub(2) };
-            draw_modal_header(frame, &t, Rect { height: 1, ..inner }, "System status", "", "esc");
-            let body_area = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
+            frame.render_widget(
+                Block::default().style(Style::default().bg(t.elevated)),
+                popup,
+            );
+            let inner = Rect {
+                x: popup.x + 2,
+                y: popup.y + 1,
+                width: popup.width.saturating_sub(4),
+                height: popup.height.saturating_sub(2),
+            };
+            draw_modal_header(
+                frame,
+                &t,
+                Rect { height: 1, ..inner },
+                "System status",
+                "",
+                "esc",
+            );
+            let body_area = Rect {
+                y: inner.y + 2,
+                height: inner.height.saturating_sub(2),
+                ..inner
+            };
             let lines = vec![
-                kv_line(&t, "Daemon", if state.daemon_ok { "online" } else { "offline" }, if state.daemon_ok { t.success } else { t.error }),
-                kv_line(&t, "Inference", &state.endpoint, if state.endpoint_ok { t.success } else { t.warn }),
+                kv_line(
+                    &t,
+                    "Daemon",
+                    if state.daemon_ok { "online" } else { "offline" },
+                    if state.daemon_ok { t.success } else { t.error },
+                ),
+                kv_line(
+                    &t,
+                    "Inference",
+                    &state.endpoint,
+                    if state.endpoint_ok { t.success } else { t.warn },
+                ),
                 kv_line(&t, "Model", &state.model, t.text),
-                kv_line(&t, "Models folder", state.models_dir.as_deref().unwrap_or("not set"), t.text_secondary),
+                kv_line(
+                    &t,
+                    "Models folder",
+                    state.models_dir.as_deref().unwrap_or("not set"),
+                    t.text_secondary,
+                ),
                 kv_line(&t, "Provider", &state.provider, t.text_secondary),
-                kv_line(&t, "Agent", if state.mode == AgentMode::Build { "Build" } else { "Plan" }, t.accent),
+                kv_line(
+                    &t,
+                    "Agent",
+                    if state.mode == AgentMode::Build {
+                        "Build"
+                    } else {
+                        "Plan"
+                    },
+                    t.accent,
+                ),
                 kv_line(&t, "Variant", state.variant(), t.text_secondary),
                 kv_line(&t, "Sessions", &state.sessions.len().to_string(), t.text),
                 kv_line(&t, "Version", APP_VERSION, t.text_muted),
@@ -959,19 +1522,77 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
         Modal::DebugInfo => {
             let popup = modal_rect(area, 60, 48);
             frame.render_widget(Clear, popup);
-            frame.render_widget(Block::default().style(Style::default().bg(t.elevated)), popup);
-            let inner = Rect { x: popup.x + 2, y: popup.y + 1, width: popup.width.saturating_sub(4), height: popup.height.saturating_sub(2) };
-            draw_modal_header(frame, &t, Rect { height: 1, ..inner }, "Debug info", "", "esc");
-            let body_area = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
+            frame.render_widget(
+                Block::default().style(Style::default().bg(t.elevated)),
+                popup,
+            );
+            let inner = Rect {
+                x: popup.x + 2,
+                y: popup.y + 1,
+                width: popup.width.saturating_sub(4),
+                height: popup.height.saturating_sub(2),
+            };
+            draw_modal_header(
+                frame,
+                &t,
+                Rect { height: 1, ..inner },
+                "Debug info",
+                "",
+                "esc",
+            );
+            let body_area = Rect {
+                y: inner.y + 2,
+                height: inner.height.saturating_sub(2),
+                ..inner
+            };
             let lines = vec![
                 kv_line(&t, "Project", &state.short_project_path(), t.text),
-                kv_line(&t, "Theme", &format!("{} ({})", state.theme.name.label(), state.theme.kind.label()), t.text),
-                kv_line(&t, "Mouse", state.settings.value(SettingKey::Mouse), t.text_secondary),
-                kv_line(&t, "Leader timeout", state.settings.value(SettingKey::LeaderTimeout), t.text_secondary),
-                kv_line(&t, "Developer tools", state.settings.value(SettingKey::DeveloperTools), t.text_secondary),
-                kv_line(&t, "Shortcut hints", state.settings.value(SettingKey::ShortcutHints), t.text_secondary),
-                kv_line(&t, "Queued prompts", &state.queued_prompts.len().to_string(), t.text_secondary),
-                kv_line(&t, "Closed tabs", &state.closed_tabs.len().to_string(), t.text_secondary),
+                kv_line(
+                    &t,
+                    "Theme",
+                    &format!(
+                        "{} ({})",
+                        state.theme.name.label(),
+                        state.theme.kind.label()
+                    ),
+                    t.text,
+                ),
+                kv_line(
+                    &t,
+                    "Mouse",
+                    state.settings.value(SettingKey::Mouse),
+                    t.text_secondary,
+                ),
+                kv_line(
+                    &t,
+                    "Leader timeout",
+                    state.settings.value(SettingKey::LeaderTimeout),
+                    t.text_secondary,
+                ),
+                kv_line(
+                    &t,
+                    "Developer tools",
+                    state.settings.value(SettingKey::DeveloperTools),
+                    t.text_secondary,
+                ),
+                kv_line(
+                    &t,
+                    "Shortcut hints",
+                    state.settings.value(SettingKey::ShortcutHints),
+                    t.text_secondary,
+                ),
+                kv_line(
+                    &t,
+                    "Queued prompts",
+                    &state.queued_prompts.len().to_string(),
+                    t.text_secondary,
+                ),
+                kv_line(
+                    &t,
+                    "Closed tabs",
+                    &state.closed_tabs.len().to_string(),
+                    t.text_secondary,
+                ),
                 kv_line(&t, "Status", &state.status_msg, t.text_muted),
             ];
             frame.render_widget(Paragraph::new(lines), body_area);
@@ -979,15 +1600,39 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
         Modal::Help => {
             let popup = modal_rect(area, 58, 56);
             frame.render_widget(Clear, popup);
-            frame.render_widget(Block::default().style(Style::default().bg(t.elevated)), popup);
-            let inner = Rect { x: popup.x + 2, y: popup.y + 1, width: popup.width.saturating_sub(4), height: popup.height.saturating_sub(2) };
-            draw_modal_header(frame, &t, Rect { height: 1, ..inner }, "Keyboard shortcuts", "", "esc");
-            let body_area = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
+            frame.render_widget(
+                Block::default().style(Style::default().bg(t.elevated)),
+                popup,
+            );
+            let inner = Rect {
+                x: popup.x + 2,
+                y: popup.y + 1,
+                width: popup.width.saturating_sub(4),
+                height: popup.height.saturating_sub(2),
+            };
+            draw_modal_header(
+                frame,
+                &t,
+                Rect { height: 1, ..inner },
+                "Keyboard shortcuts",
+                "",
+                "esc",
+            );
+            let body_area = Rect {
+                y: inner.y + 2,
+                height: inner.height.saturating_sub(2),
+                ..inner
+            };
             let lines = vec![
                 kv_line(&t, "ctrl+p", "Command palette", t.text_secondary),
                 kv_line(&t, "/", "Slash command autocomplete", t.text_secondary),
                 kv_line(&t, "@", "Attach workspace file", t.text_secondary),
-                kv_line(&t, "shift+tab", "Switch Build / Plan agent", t.text_secondary),
+                kv_line(
+                    &t,
+                    "shift+tab",
+                    "Switch Build / Plan agent",
+                    t.text_secondary,
+                ),
                 kv_line(&t, "ctrl+t", "Cycle model variant", t.text_secondary),
                 kv_line(&t, "ctrl+x l", "New / switch session", t.text_secondary),
                 kv_line(&t, "ctrl+x m", "Switch model", t.text_secondary),
@@ -1007,7 +1652,10 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
                     Style::default().fg(t.text).add_modifier(Modifier::BOLD),
                 )),
                 Line::from(Span::styled(
-                    format!("Args SHA-256: {}", &req.args_sha256[..16.min(req.args_sha256.len())]),
+                    format!(
+                        "Args SHA-256: {}",
+                        &req.args_sha256[..16.min(req.args_sha256.len())]
+                    ),
                     Style::default().fg(t.text_muted),
                 )),
                 Line::from(""),
@@ -1036,7 +1684,9 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
         }
         Modal::PairInfo { code, url, qr } => {
             let qr_lines: Vec<&str> = qr.lines().collect();
-            let height = (qr_lines.len() as u16 + 7).min(area.height.saturating_sub(2)).max(10);
+            let height = (qr_lines.len() as u16 + 7)
+                .min(area.height.saturating_sub(2))
+                .max(10);
             let width = qr_lines
                 .first()
                 .map(|l| l.chars().count() as u16 + 6)
@@ -1047,7 +1697,10 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
             frame.render_widget(Clear, popup);
             let mut body: Vec<Line<'static>> = Vec::new();
             for line in qr_lines {
-                body.push(Line::from(Span::styled(format!("  {line}"), Style::default().fg(t.text))));
+                body.push(Line::from(Span::styled(
+                    format!("  {line}"),
+                    Style::default().fg(t.text),
+                )));
             }
             body.push(Line::from(""));
             body.push(Line::from(Span::styled(
@@ -1067,17 +1720,61 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
             );
             frame.render_widget(p, popup);
         }
+        Modal::Info { title, lines } => {
+            let popup = modal_rect(area, 64, 54);
+            frame.render_widget(Clear, popup);
+            frame.render_widget(
+                Block::default().style(Style::default().bg(t.elevated)),
+                popup,
+            );
+            let inner = Rect {
+                x: popup.x + 2,
+                y: popup.y + 1,
+                width: popup.width.saturating_sub(4),
+                height: popup.height.saturating_sub(2),
+            };
+            draw_modal_header(frame, &t, Rect { height: 1, ..inner }, title, "", "esc");
+            let body_area = Rect {
+                y: inner.y + 2,
+                height: inner.height.saturating_sub(2),
+                ..inner
+            };
+            let body: Vec<Line<'static>> = lines
+                .iter()
+                .map(|l| {
+                    Line::from(Span::styled(
+                        l.clone(),
+                        Style::default().fg(t.text_secondary),
+                    ))
+                })
+                .collect();
+            frame.render_widget(Paragraph::new(body).wrap(Wrap { trim: false }), body_area);
+        }
     }
 }
 
-fn draw_modal_header(frame: &mut Frame, t: &Theme, area: Rect, placeholder: &str, query: &str, hint: &str) {
+fn draw_modal_header(
+    frame: &mut Frame,
+    t: &Theme,
+    area: Rect,
+    placeholder: &str,
+    query: &str,
+    hint: &str,
+) {
     let w = area.width as usize;
     let left = if query.is_empty() {
         Span::styled(placeholder.to_owned(), Style::default().fg(t.text_muted))
     } else {
-        Span::styled(query.to_owned(), Style::default().fg(t.text).add_modifier(Modifier::BOLD))
+        Span::styled(
+            query.to_owned(),
+            Style::default().fg(t.text).add_modifier(Modifier::BOLD),
+        )
     };
-    let left_len = if query.is_empty() { placeholder.chars().count() } else { query.chars().count() };
+    let left_len = if query.is_empty() {
+        placeholder.chars().count()
+    } else {
+        query.chars().count()
+    };
     let pad = w.saturating_sub(left_len + hint.chars().count());
     frame.render_widget(
         Paragraph::new(Line::from(vec![

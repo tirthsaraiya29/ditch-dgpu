@@ -26,7 +26,7 @@ data class DitchSession(
     val agentMode: String,
     val model: String?,
     val messages: List<DitchMessage>,
-    val project: String = "capstone",
+    val project: String = "",
     val preview: String = "",
     val relativeTime: String = "now",
 )
@@ -142,16 +142,9 @@ object SampleData {
 
     val sessions: List<DitchSession> = emptyList()
 
-    val models = listOf(
-        "qwen3-coder-30b",
-        "deepseek-r1-14b",
-        "llama-3.3-8b-local",
-        "gemma-3-12b-it",
-        "mistral-small-24b",
-        "phi-4-mini",
-    )
+    val models: List<String> = emptyList()
 
-    val agents = listOf("Build", "Plan", "Review")
+    val agents = listOf("Build", "Plan")
 
     val languages = listOf(
         LanguageOption("system", "System Default", "English (United States)"),
@@ -170,39 +163,25 @@ object SampleData {
 
     val changelog = listOf(
         ChangelogEntry(
-            date = "7 November",
-            title = "Live Theme Preview",
-            description = "Switch between Ditch dGPU, Everforest, Flexoki, GitHub, VS Code, Witch Hazel, and Zenburn with instant preview.",
-            badgeColorHex = 0xFF6366F1,
-            iconKey = "palette",
-        ),
-        ChangelogEntry(
-            date = "6 November",
-            title = "Animated Connection Waveform",
-            description = "Monitor online, reconnecting, and offline host states directly from the Settings hub.",
+            date = "v0.1.0",
+            title = "Encrypted Token Storage",
+            description = "Paired bearer tokens are now encrypted with Android Keystore AES-GCM.",
             badgeColorHex = 0xFF22C55E,
             iconKey = "wave",
         ),
         ChangelogEntry(
-            date = "5 November",
-            title = "Model Visibility Filters",
-            description = "Hide unused models or switch to Only Show mode to keep the composer picker focused.",
-            badgeColorHex = 0xFF3B82F6,
-            iconKey = "models",
-        ),
-        ChangelogEntry(
-            date = "4 November",
-            title = "Session Drawer Redesign",
-            description = "Quickly scan project subtitles, message previews, and relative timestamps with a sticky footer.",
-            badgeColorHex = 0xFFF59E0B,
-            iconKey = "inbox",
-        ),
-        ChangelogEntry(
-            date = "3 November",
-            title = "Developer Layout Bounds",
-            description = "Outline UI bounds and highlight interactive touch targets under 48dp in red.",
-            badgeColorHex = 0xFFEF4444,
+            date = "v0.1.0",
+            title = "Live Diagnostics and Reconnect",
+            description = "WebSocket reconnect backoff, real HTTP/app log capture, and local zip export via FileProvider.",
+            badgeColorHex = 0xFF525252,
             iconKey = "dev",
+        ),
+        ChangelogEntry(
+            date = "v0.1.0",
+            title = "On-Device Speech and Attachment Picker",
+            description = "Composer supports workspace file attachments, on-device dictation, and live tool part rendering.",
+            badgeColorHex = 0xFF737373,
+            iconKey = "models",
         ),
     )
 }

@@ -291,7 +291,7 @@ Observe -> Interpret -> Plan -> Act -> Wait -> Observe
     +----------- Verify / Recover <--------+
 ```
 
-The system should avoid blindly replaying coordinates after layout changes. It should re-observe the interface, confirm the target, apply bounded actions, and verify the resulting state. Sensitive actions—such as submitting forms, deleting data, purchasing items, or changing account settings—must follow explicit approval policies.
+The system should avoid blindly replaying coordinates after layout changes. It should re-observe the interface, confirm the target, apply bounded actions, and verify the resulting state. Sensitive actions (such as submitting forms, deleting data, purchasing items, or changing account settings) must follow explicit approval policies.
 
 Browser and desktop interaction will have different adapters and permission scopes, even if they share a common visual-action model.
 
@@ -467,16 +467,16 @@ This repository is an early design and integration effort. Update this checklist
 - [x] Overall product direction documented.
 - [x] Thin-laptop hardware scope defined.
 - [x] Agent, inference, visual interaction, and interface boundaries designed.
-- [ ] Custom CPU inference path implemented and validated.
+- [ ] Custom CPU inference path validated against real checkpoints (synthetic unit tests pass).
 - [ ] Vulkan backend implemented and validated.
 - [ ] Apple Silicon / MLX backend validated (unvalidated on Linux hosts).
 - [ ] Snapdragon/ARM64 and capability-gated NPU support implemented and validated.
 - [ ] SSD streaming validated under real memory pressure.
 - [ ] Dory 2.0 4B (loops 1..4), Dense decoder, and MoE validated against real checkpoints on disk.
-- [x] Agent orchestration and persistent task state implemented (via OpenAI-compatible HTTP/SSE adapter).
+- [x] Agent orchestration and persistent task state implemented (via built-in native engine FFI adapter).
 - [x] Permissioned tool execution and approval-gated edits implemented (`create_file`, `patch_file`, `run_command`).
 - [ ] Visual browser and desktop interaction implemented.
-- [x] Terminal (`ditch`), desktop (`ditch-desktop` + web UI / Tauri v2 scaffold), and daemon (`ditchd`) interfaces implemented.
+- [x] Terminal (`ditch`), desktop (`ditch-desktop` + web UI), and daemon (`ditchd`) interfaces implemented.
 - [x] Mobile companion (`app/`) and OTP-based pairing/bearer auth implemented.
 - [ ] End-to-end workflows benchmarked on supported thin laptops.
 
@@ -492,7 +492,7 @@ No license, right, or permission is granted to copy, modify, publish, distribute
 
 ## Website
 
-The website source is available on the [`website` branch](https://github.com/tirthsaraiya29/ditch-dgpu/tree/website). GitHub Pages publication is pending initial repository Pages activation; the public URL will be `https://tirthsaraiya29.github.io/ditch-dgpu/` once deployment succeeds.
+The website source is available on the [`main` branch](https://github.com/tirthsaraiya29/ditch-dgpu/tree/main). GitHub Pages publication is pending initial repository Pages activation; the public URL will be `https://tirthsaraiya29.github.io/ditch-dgpu/` once deployment succeeds.
 
 
 ## Build from source

@@ -124,7 +124,7 @@ mod tests {
     #[test]
     fn collector_reports_nonzero_system_memory() {
         let mut c = TelemetryCollector::new();
-        let snap = c.snapshot("http://127.0.0.1:8080/v1", false, None);
+        let snap = c.snapshot(crate::BUILTIN_ENGINE_URI, false, None);
         assert!(snap.memory_total_mib > 0);
         assert!(!snap.inference_reachable);
     }

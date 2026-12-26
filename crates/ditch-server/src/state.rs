@@ -4,12 +4,7 @@ use ditch_core::{
     ProviderEntry, RuntimeConfigView, ServerEvent, SessionStore, TelemetryCollector, ToolExecutor,
 };
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::HashMap,
-    path::PathBuf,
-    sync::Arc,
-    time::Instant,
-};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Instant};
 use tokio::sync::{broadcast, oneshot, Mutex, RwLock};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -71,6 +66,7 @@ impl RuntimeConfig {
             selected_model_path: self.selected_model_path.clone(),
             kv_quant: Some(self.kv_quant.clone()),
             ssd_offload: Some(self.ssd_offload),
+            context_limit: Some(self.context_limit),
             ..Default::default()
         }
     }
@@ -79,7 +75,11 @@ impl RuntimeConfig {
         RuntimeConfigView {
             api_base: self.api_base.clone(),
             model: self.model.clone(),
-            has_api_key: self.api_key.as_ref().map(|s| !s.is_empty()).unwrap_or(false),
+            has_api_key: self
+                .api_key
+                .as_ref()
+                .map(|s| !s.is_empty())
+                .unwrap_or(false),
             default_mode: self.default_mode,
             auto_approve_reads: self.auto_approve_reads,
             theme: self.theme.clone(),
@@ -121,7 +121,7 @@ pub struct AppState {
     pub providers: Arc<RwLock<Vec<ProviderEntry>>>,
     pub config: Arc<RwLock<RuntimeConfig>>,
     pub config_path: PathBuf,
-    pub engine: Arc<Mutex<Option<NativeEngine>>>,
+    pub engine: Arc<Mutex<Option<Arc<NativeEngine>>>>,
     pub auth: Arc<Mutex<AuthStore>>,
     pub telemetry: Arc<Mutex<TelemetryCollector>>,
     pub events: broadcast::Sender<ServerEvent>,
@@ -132,8 +132,12 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn inference_client(&self, cfg: &RuntimeConfig) -> anyhow::Result<InferenceClient> {
-        InferenceClient::new(cfg.inference_config())
+    pub fn inference_client(
+        &self,
+        cfg: &RuntimeConfig,
+        engine: Option<Arc<NativeEngine>>,
+    ) -> anyhow::Result<InferenceClient> {
+        InferenceClient::new_with_engine(cfg.inference_config(), engine)
     }
 
     pub async fn active_root(&self) -> PathBuf {
@@ -160,9 +164,18 @@ impl AgentHost for AppState {
         let (tx, rx) = oneshot::channel();
         {
             let mut map = self.approvals.lock().await;
-            map.insert(id, ApprovalEntry { info: approval.clone(), tx: Some(tx), resolved: None });
+            map.insert(
+                id,
+                ApprovalEntry {
+                    info: approval.clone(),
+                    tx: Some(tx),
+                    resolved: None,
+                },
+            );
         }
-        let _ = self.events.send(ServerEvent::ApprovalRequested { approval });
+        let _ = self
+            .events
+            .send(ServerEvent::ApprovalRequested { approval });
 
         let decision = tokio::select! {
             _ = cancel.cancelled() => false,

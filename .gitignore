@@ -7,6 +7,7 @@ app/build/
 .kotlin/
 apps/ditch-desktop/ui/node_modules/
 apps/ditch-desktop/ui/dist/
+/build/
 /build-engine/
 /build-asan/
 /engine/build/

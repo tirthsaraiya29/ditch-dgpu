@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-MODE="${1:-debug}"
+MODE="debug"
 BUILD_ENGINE=1
 for arg in "$@"; do
   case "$arg" in
@@ -52,11 +52,15 @@ if [[ ! -x "$GRADLE_BIN" ]]; then
   trap 'rm -f "$ARCHIVE"' EXIT
   if command -v curl >/dev/null 2>&1; then
     curl -fL --retry 3 "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip" -o "$ARCHIVE"
+    EXPECTED_SHA="$(curl -fsSL --retry 3 "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip.sha256" | tr -d '[:space:]')"
   elif command -v wget >/dev/null 2>&1; then
     wget -O "$ARCHIVE" "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip"
+    EXPECTED_SHA="$(wget -qO- "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip.sha256" | tr -d '[:space:]')"
   else
     fail "curl or wget is required to download Gradle."
   fi
+  ACTUAL_SHA="$( (sha256sum "$ARCHIVE" 2>/dev/null || shasum -a 256 "$ARCHIVE") | awk '{print $1}')"
+  [[ -n "$EXPECTED_SHA" && "$ACTUAL_SHA" == "$EXPECTED_SHA" ]] || fail "Gradle archive SHA-256 verification failed."
   UNPACK_DIR="$(mktemp -d)"
   unzip -q "$ARCHIVE" -d "$UNPACK_DIR"
   mkdir -p "$(dirname "$GRADLE_HOME_DIR")"
@@ -157,6 +161,14 @@ if [[ "$BUILD_ENGINE" -eq 1 && -x "$ROOT/build-engine/ditch-infer" ]]; then
   install -m 755 "$ROOT/build-engine/ditch-infer" "$INSTALL_BIN/ditch-infer.new"
   mv -f "$INSTALL_BIN/ditch-infer.new" "$INSTALL_BIN/ditch-infer"
 fi
+if [[ -d "$ROOT/apps/ditch-desktop/ui" ]]; then
+  info "Building Desktop web UI"
+  if command -v bun >/dev/null 2>&1; then
+    (cd "$ROOT/apps/ditch-desktop/ui" && bun install --frozen-lockfile && bun run build)
+  elif command -v npm >/dev/null 2>&1; then
+    (cd "$ROOT/apps/ditch-desktop/ui" && npm ci && npm run build)
+  fi
+fi
 if [[ -d "$ROOT/apps/ditch-desktop/ui/dist" ]]; then
   rm -rf "$INSTALL_UI"/*
   cp -r "$ROOT/apps/ditch-desktop/ui/dist"/* "$INSTALL_UI/"
@@ -171,7 +183,7 @@ Description=Ditch dGPU local pairing and agent daemon
 After=network-online.target
 
 [Service]
-ExecStart=$INSTALL_BIN/ditchd --listen 0.0.0.0:4190 --static-dir $INSTALL_UI
+ExecStart=$INSTALL_BIN/ditchd --listen 127.0.0.1:4190 --static-dir $INSTALL_UI
 Restart=on-failure
 RestartSec=3
 
@@ -195,7 +207,7 @@ elif [[ "$(uname -s)" == "Darwin" ]]; then
   <key>ProgramArguments</key>
   <array>
     <string>$INSTALL_BIN/ditchd</string>
-    <string>--listen</string><string>0.0.0.0:4190</string>
+    <string>--listen</string><string>127.0.0.1:4190</string>
     <string>--static-dir</string><string>$INSTALL_UI</string>
   </array>
   <key>RunAtLoad</key><true/>

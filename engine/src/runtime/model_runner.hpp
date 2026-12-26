@@ -1,5 +1,6 @@
 #pragma once
 
+#include "backends/cpu/thread_pool.hpp"
 #include "cache/kv_cache.hpp"
 #include "ditch_engine.h"
 #include "model/gguf_loader.hpp"
@@ -7,6 +8,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -37,6 +39,7 @@ struct LayerKvSlot {
 
 struct KvSession {
     cache::KvQuantMode mode = cache::KvQuantMode::F32;
+    cache::KvQuantMode allocated_mode = cache::KvQuantMode::F32;
     std::vector<int32_t> tokens;
     std::vector<std::vector<LayerKvSlot>> layers;
     std::vector<float> last_hidden;
@@ -47,6 +50,7 @@ struct KvSession {
             layer.clear();
         }
         last_hidden.clear();
+        allocated_mode = mode;
     }
 };
 
@@ -101,6 +105,7 @@ private:
 
     bool bound_ = false;
     bool use_geglu_ = false;
+    bool interleaved_rope_ = false;
     uint32_t layer_count_ = 0;
     uint32_t dim_ = 0;
     uint32_t ffn_dim_ = 0;
@@ -118,10 +123,11 @@ private:
     std::vector<LayerWeights> layers_;
     std::vector<float> rope_cos_;
     std::vector<float> rope_sin_;
+    mutable std::unique_ptr<backends::cpu::ThreadPool> pool_;
 
     static bool is_supported_weight_dtype(core::DType dtype) noexcept;
     static float dot_row(const TensorView& w, uint64_t row, const float* x) noexcept;
-    static void matvec(const TensorView& w, const float* x, float* out) noexcept;
+    void matvec(const TensorView& w, const float* x, float* out) const;
     static void decode_row(const TensorView& w, uint64_t row, float* out) noexcept;
 };
 

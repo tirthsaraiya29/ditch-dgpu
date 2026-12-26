@@ -2,17 +2,46 @@
 #include "ditch_engine.hpp"
 #include "core/core.hpp"
 #include "backends/backends.hpp"
+#include <cstdio>
 #include <iostream>
 #include <string>
+
+static std::string escape_json_str(const std::string& input) {
+    std::string out;
+    out.reserve(input.size() + 8);
+    for (unsigned char c : input) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char buf[7];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+                    out += buf;
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
+                break;
+        }
+    }
+    return out;
+}
 
 int main(int argc, char** argv) {
     bool json = false;
     bool bench = false;
+    bool probe = false;
     std::string model_path;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--json") json = true;
         else if (arg == "--bench") bench = true;
+        else if (arg == "--probe") probe = true;
         else if (arg == "--help" || arg == "-h") {
             std::cout << "ditch-infer [--probe] [--bench] [--json] [--model <path>]\n"
                       << "Standalone thin-laptop inference engine (non-NVIDIA, no model loaded by default).\n";
@@ -21,6 +50,7 @@ int main(int argc, char** argv) {
             model_path = argv[++i];
         }
     }
+    (void)probe;
 
     ditch_capabilities_t caps{};
     if (ditch_probe_capabilities(&caps) != DITCH_OK) {
@@ -67,12 +97,7 @@ int main(int argc, char** argv) {
                   << "  \"active_allocations\": " << mem.active_allocations << ",\n"
                   << "  \"model_loaded\": " << (model_loaded ? "true" : "false");
         if (!load_error.empty()) {
-            std::string escaped;
-            for (char c : load_error) {
-                if (c == '"' || c == '\\') escaped.push_back('\\');
-                if (c != '\n' && c != '\r') escaped.push_back(c);
-            }
-            std::cout << ",\n  \"load_error\": \"" << escaped << "\"";
+            std::cout << ",\n  \"load_error\": \"" << escape_json_str(load_error) << "\"";
         }
         std::cout << "\n}\n";
     } else {

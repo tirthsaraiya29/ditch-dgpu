@@ -11,18 +11,49 @@ pub const VARIANTS: &[&str] = &["low", "medium", "high", "auto"];
 #[derive(Clone, Debug)]
 pub enum Modal {
     None,
-    Palette { query: String, selected: usize, scroll: usize },
-    Settings { query: String, selected: usize, scroll: usize },
-    ConnectIntegration { query: String, selected: usize, scroll: usize },
-    Models { query: String, selected: usize },
-    ModelsDir { input: String, error: String },
-    Files { query: String, selected: usize },
-    DiffViewer { scroll: u16 },
+    Palette {
+        query: String,
+        selected: usize,
+        scroll: usize,
+    },
+    Settings {
+        query: String,
+        selected: usize,
+        scroll: usize,
+    },
+    ConnectIntegration {
+        query: String,
+        selected: usize,
+        scroll: usize,
+    },
+    Models {
+        query: String,
+        selected: usize,
+    },
+    ModelsDir {
+        input: String,
+        error: String,
+    },
+    Files {
+        query: String,
+        selected: usize,
+    },
+    DiffViewer {
+        scroll: u16,
+    },
     StatusInfo,
     DebugInfo,
     Help,
     Approval(PendingApproval),
-    PairInfo { code: String, url: String, qr: String },
+    PairInfo {
+        code: String,
+        url: String,
+        qr: String,
+    },
+    Info {
+        title: String,
+        lines: Vec<String>,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -33,22 +64,86 @@ pub struct SlashCommand {
 }
 
 pub const SLASH_COMMANDS: &[SlashCommand] = &[
-    SlashCommand { name: "/agent", desc: "Switch active agent mode", action: "mode" },
-    SlashCommand { name: "/btw", desc: "Ask a side question without cluttering transcript", action: "btw" },
-    SlashCommand { name: "/cd", desc: "Show or switch working directory", action: "cd" },
-    SlashCommand { name: "/clear", desc: "Clear current session view", action: "clear" },
-    SlashCommand { name: "/connect", desc: "Connect an integration or provider", action: "connect" },
-    SlashCommand { name: "/debug", desc: "View debug info and runtime state", action: "debug" },
-    SlashCommand { name: "/diff", desc: "Open git diff viewer", action: "diff" },
-    SlashCommand { name: "/editor", desc: "Open prompt in external editor", action: "editor" },
-    SlashCommand { name: "/exit", desc: "Exit the app", action: "quit" },
-    SlashCommand { name: "/extension", desc: "Manage plugins and extensions", action: "plugins" },
-    SlashCommand { name: "/mcp", desc: "Inspect configured MCP servers", action: "mcp" },
-    SlashCommand { name: "/models", desc: "Switch active model", action: "model" },
-    SlashCommand { name: "/models-dir", desc: "Select local GGUF models folder", action: "models_dir" },
-    SlashCommand { name: "/settings", desc: "Open settings", action: "settings" },
-    SlashCommand { name: "/variants", desc: "Cycle model reasoning variant", action: "variant" },
-    SlashCommand { name: "/workspaces", desc: "Manage workspaces and sessions", action: "new" },
+    SlashCommand {
+        name: "/agent",
+        desc: "Switch active agent mode",
+        action: "mode",
+    },
+    SlashCommand {
+        name: "/btw",
+        desc: "Ask a side question without cluttering transcript",
+        action: "btw",
+    },
+    SlashCommand {
+        name: "/cd",
+        desc: "Show or switch working directory",
+        action: "cd",
+    },
+    SlashCommand {
+        name: "/clear",
+        desc: "Clear current session view",
+        action: "clear",
+    },
+    SlashCommand {
+        name: "/connect",
+        desc: "Connect an integration or provider",
+        action: "connect",
+    },
+    SlashCommand {
+        name: "/debug",
+        desc: "View debug info and runtime state",
+        action: "debug",
+    },
+    SlashCommand {
+        name: "/diff",
+        desc: "Open git diff viewer",
+        action: "diff",
+    },
+    SlashCommand {
+        name: "/editor",
+        desc: "Open prompt in external editor",
+        action: "editor",
+    },
+    SlashCommand {
+        name: "/exit",
+        desc: "Exit the app",
+        action: "quit",
+    },
+    SlashCommand {
+        name: "/extension",
+        desc: "Manage plugins and extensions",
+        action: "plugins",
+    },
+    SlashCommand {
+        name: "/mcp",
+        desc: "Inspect configured MCP servers",
+        action: "mcp",
+    },
+    SlashCommand {
+        name: "/models",
+        desc: "Switch active model",
+        action: "model",
+    },
+    SlashCommand {
+        name: "/models-dir",
+        desc: "Select local GGUF models folder",
+        action: "models_dir",
+    },
+    SlashCommand {
+        name: "/settings",
+        desc: "Open settings",
+        action: "settings",
+    },
+    SlashCommand {
+        name: "/variants",
+        desc: "Cycle model reasoning variant",
+        action: "variant",
+    },
+    SlashCommand {
+        name: "/workspaces",
+        desc: "Manage workspaces and sessions",
+        action: "new",
+    },
 ];
 
 #[derive(Clone, Copy, Debug)]
@@ -61,50 +156,246 @@ pub struct CommandItem {
 
 pub const PALETTE_COMMANDS: &[CommandItem] = &[
     // Suggested
-    CommandItem { id: "new", section: "Suggested", label: "Switch session", hint: "ctrl+x l" },
-    CommandItem { id: "model", section: "Suggested", label: "Switch model", hint: "ctrl+x m" },
-    CommandItem { id: "models_dir", section: "Suggested", label: "Select model folder", hint: "/models-dir" },
-    CommandItem { id: "settings", section: "Suggested", label: "Open settings", hint: "" },
+    CommandItem {
+        id: "new",
+        section: "Suggested",
+        label: "Switch session",
+        hint: "ctrl+x l",
+    },
+    CommandItem {
+        id: "model",
+        section: "Suggested",
+        label: "Switch model",
+        hint: "ctrl+x m",
+    },
+    CommandItem {
+        id: "models_dir",
+        section: "Suggested",
+        label: "Select model folder",
+        hint: "/models-dir",
+    },
+    CommandItem {
+        id: "settings",
+        section: "Suggested",
+        label: "Open settings",
+        hint: "",
+    },
     // VCS
-    CommandItem { id: "diff", section: "VCS", label: "Open diff viewer", hint: "" },
+    CommandItem {
+        id: "diff",
+        section: "VCS",
+        label: "Open diff viewer",
+        hint: "",
+    },
     // System
-    CommandItem { id: "usage", section: "System", label: "Usage statistics", hint: "" },
-    CommandItem { id: "plugins", section: "System", label: "Plugins", hint: "" },
-    CommandItem { id: "highlights", section: "System", label: "Show release highlights", hint: "" },
-    CommandItem { id: "settings", section: "System", label: "Open settings", hint: "" },
-    CommandItem { id: "status", section: "System", label: "View status", hint: "ctrl+x s" },
-    CommandItem { id: "update", section: "System", label: "Update Ditch", hint: "" },
-    CommandItem { id: "pair", section: "System", label: "Pair mobile", hint: "" },
-    CommandItem { id: "restart", section: "System", label: "Restart service", hint: "" },
-    CommandItem { id: "reload", section: "System", label: "Reload configuration", hint: "" },
-    CommandItem { id: "debug", section: "System", label: "View debug info", hint: "" },
-    CommandItem { id: "theme", section: "System", label: "Switch theme", hint: "" },
-    CommandItem { id: "help", section: "System", label: "Help", hint: "" },
-    CommandItem { id: "docs", section: "System", label: "Open docs", hint: "" },
-    CommandItem { id: "quit", section: "System", label: "Exit the app", hint: "ctrl+x d, ctrl+d, ctrl+q" },
-    CommandItem { id: "devtools", section: "System", label: "Toggle console", hint: "" },
+    CommandItem {
+        id: "usage",
+        section: "System",
+        label: "Usage statistics",
+        hint: "",
+    },
+    CommandItem {
+        id: "plugins",
+        section: "System",
+        label: "Plugins",
+        hint: "",
+    },
+    CommandItem {
+        id: "highlights",
+        section: "System",
+        label: "Show release highlights",
+        hint: "",
+    },
+    CommandItem {
+        id: "settings",
+        section: "System",
+        label: "Open settings",
+        hint: "",
+    },
+    CommandItem {
+        id: "status",
+        section: "System",
+        label: "View status",
+        hint: "ctrl+x s",
+    },
+    CommandItem {
+        id: "update",
+        section: "System",
+        label: "Update Ditch",
+        hint: "",
+    },
+    CommandItem {
+        id: "pair",
+        section: "System",
+        label: "Pair mobile",
+        hint: "",
+    },
+    CommandItem {
+        id: "restart",
+        section: "System",
+        label: "Restart service",
+        hint: "",
+    },
+    CommandItem {
+        id: "reload",
+        section: "System",
+        label: "Reload configuration",
+        hint: "",
+    },
+    CommandItem {
+        id: "debug",
+        section: "System",
+        label: "View debug info",
+        hint: "",
+    },
+    CommandItem {
+        id: "theme",
+        section: "System",
+        label: "Switch theme",
+        hint: "",
+    },
+    CommandItem {
+        id: "help",
+        section: "System",
+        label: "Help",
+        hint: "",
+    },
+    CommandItem {
+        id: "docs",
+        section: "System",
+        label: "Open docs",
+        hint: "",
+    },
+    CommandItem {
+        id: "quit",
+        section: "System",
+        label: "Exit the app",
+        hint: "ctrl+x d, ctrl+d, ctrl+q",
+    },
+    CommandItem {
+        id: "devtools",
+        section: "System",
+        label: "Toggle console",
+        hint: "",
+    },
     // Session
-    CommandItem { id: "btw", section: "Session", label: "Ask a side question", hint: "One-shot answer from the session" },
-    CommandItem { id: "editor", section: "Session", label: "Open editor", hint: "ctrl+x e" },
-    CommandItem { id: "workspaces", section: "Session", label: "Manage workspaces", hint: "" },
-    CommandItem { id: "new", section: "Session", label: "Switch session", hint: "ctrl+x l" },
-    CommandItem { id: "new_session", section: "Session", label: "New session", hint: "" },
-    CommandItem { id: "clear", section: "Session", label: "Clear session", hint: "" },
-    CommandItem { id: "delete", section: "Session", label: "Close session or project", hint: "" },
-    CommandItem { id: "close_tab", section: "Session", label: "Close tab", hint: "" },
-    CommandItem { id: "reopen_tab", section: "Session", label: "Reopen closed tab", hint: "ctrl+shift+t" },
+    CommandItem {
+        id: "btw",
+        section: "Session",
+        label: "Ask a side question",
+        hint: "One-shot answer from the session",
+    },
+    CommandItem {
+        id: "editor",
+        section: "Session",
+        label: "Open editor",
+        hint: "ctrl+x e",
+    },
+    CommandItem {
+        id: "workspaces",
+        section: "Session",
+        label: "Manage workspaces",
+        hint: "",
+    },
+    CommandItem {
+        id: "new",
+        section: "Session",
+        label: "Switch session",
+        hint: "ctrl+x l",
+    },
+    CommandItem {
+        id: "new_session",
+        section: "Session",
+        label: "New session",
+        hint: "",
+    },
+    CommandItem {
+        id: "clear",
+        section: "Session",
+        label: "Clear session",
+        hint: "",
+    },
+    CommandItem {
+        id: "copy",
+        section: "Session",
+        label: "Copy last assistant reply",
+        hint: "",
+    },
+    CommandItem {
+        id: "delete",
+        section: "Session",
+        label: "Close session or project",
+        hint: "",
+    },
+    CommandItem {
+        id: "close_tab",
+        section: "Session",
+        label: "Close tab",
+        hint: "",
+    },
+    CommandItem {
+        id: "reopen_tab",
+        section: "Session",
+        label: "Reopen closed tab",
+        hint: "ctrl+shift+t",
+    },
     // Prompt
-    CommandItem { id: "queue", section: "Prompt", label: "Queue prompt", hint: "ctrl+x enter" },
-    CommandItem { id: "skills", section: "Prompt", label: "Skills", hint: "" },
+    CommandItem {
+        id: "queue",
+        section: "Prompt",
+        label: "Queue prompt",
+        hint: "ctrl+x enter",
+    },
+    CommandItem {
+        id: "skills",
+        section: "Prompt",
+        label: "Skills",
+        hint: "",
+    },
     // Agent
-    CommandItem { id: "model", section: "Agent", label: "Switch model", hint: "ctrl+x m" },
-    CommandItem { id: "mode", section: "Agent", label: "Switch agent", hint: "ctrl+x a" },
-    CommandItem { id: "usage", section: "Agent", label: "View usage", hint: "" },
-    CommandItem { id: "mcp", section: "Agent", label: "MCP servers", hint: "" },
-    CommandItem { id: "variant", section: "Agent", label: "Variant cycle", hint: "ctrl+t" },
-    CommandItem { id: "variant", section: "Agent", label: "Switch model variant", hint: "" },
+    CommandItem {
+        id: "model",
+        section: "Agent",
+        label: "Switch model",
+        hint: "ctrl+x m",
+    },
+    CommandItem {
+        id: "mode",
+        section: "Agent",
+        label: "Switch agent",
+        hint: "ctrl+x a",
+    },
+    CommandItem {
+        id: "usage",
+        section: "Agent",
+        label: "View usage",
+        hint: "",
+    },
+    CommandItem {
+        id: "mcp",
+        section: "Agent",
+        label: "MCP servers",
+        hint: "",
+    },
+    CommandItem {
+        id: "variant",
+        section: "Agent",
+        label: "Variant cycle",
+        hint: "ctrl+t",
+    },
+    CommandItem {
+        id: "variant",
+        section: "Agent",
+        label: "Switch model variant",
+        hint: "",
+    },
     // Integration
-    CommandItem { id: "connect", section: "Integration", label: "Connect an integration", hint: "" },
+    CommandItem {
+        id: "connect",
+        section: "Integration",
+        label: "Connect an integration",
+        hint: "",
+    },
 ];
 
 #[derive(Clone, Copy, Debug)]
@@ -114,9 +405,11 @@ pub struct IntegrationItem {
     pub subtitle: &'static str,
 }
 
-pub const INTEGRATIONS: &[IntegrationItem] = &[
-    IntegrationItem { section: "Built-in", name: "Ditch dGPU Engine", subtitle: "In-process native runtime (external APIs disabled)" },
-];
+pub const INTEGRATIONS: &[IntegrationItem] = &[IntegrationItem {
+    section: "Built-in",
+    name: "Ditch dGPU Engine",
+    subtitle: "In-process native runtime (external APIs disabled)",
+}];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingKey {
@@ -177,49 +470,336 @@ pub struct SettingDef {
 
 pub const SETTINGS_DEFS: &[SettingDef] = &[
     // Appearance
-    SettingDef { key: SettingKey::Theme, section: "Appearance", label: "Theme", description: "Color theme used across the interface", options: &["ditch", "minimal", "nord"], default_idx: 0 },
-    SettingDef { key: SettingKey::ColorMode, section: "Appearance", label: "Color mode", description: "Light or dark terminal surface palette", options: &["dark", "light"], default_idx: 0 },
-    SettingDef { key: SettingKey::Animations, section: "Appearance", label: "Animations", description: "Enable subtle transitions and spinner frames", options: &["on", "off"], default_idx: 0 },
+    SettingDef {
+        key: SettingKey::Theme,
+        section: "Appearance",
+        label: "Theme",
+        description: "Color theme used across the interface",
+        options: &["ditch", "minimal", "nord"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::ColorMode,
+        section: "Appearance",
+        label: "Color mode",
+        description: "Light or dark terminal surface palette",
+        options: &["dark", "light"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::Animations,
+        section: "Appearance",
+        label: "Animations",
+        description: "Enable subtle transitions and spinner frames",
+        options: &["on", "off"],
+        default_idx: 0,
+    },
     // Session
-    SettingDef { key: SettingKey::Sidebar, section: "Session", label: "Sidebar", description: "Whether the sidebar shows when there is room", options: &["auto", "on", "off"], default_idx: 0 },
-    SettingDef { key: SettingKey::Scrollbar, section: "Session", label: "Scrollbar", description: "Show a minimal scrollbar indicator in long transcripts", options: &["off", "on"], default_idx: 0 },
-    SettingDef { key: SettingKey::ScrollOnSend, section: "Session", label: "Scroll on send", description: "Scroll behavior after sending a prompt", options: &["jump to latest", "keep position"], default_idx: 0 },
-    SettingDef { key: SettingKey::Thinking, section: "Session", label: "Thinking", description: "Show or hide model reasoning blocks", options: &["hide", "show"], default_idx: 0 },
-    SettingDef { key: SettingKey::Markdown, section: "Session", label: "Markdown", description: "Render formatted markdown or raw source", options: &["rendered", "raw"], default_idx: 0 },
-    SettingDef { key: SettingKey::ToolGrouping, section: "Session", label: "Tool grouping", description: "How consecutive tool calls are grouped", options: &["auto", "flat", "expanded"], default_idx: 0 },
-    SettingDef { key: SettingKey::Verbosity, section: "Session", label: "Verbosity", description: "Level of detail shown for tool output", options: &["low", "medium", "high"], default_idx: 0 },
-    SettingDef { key: SettingKey::TranscriptImages, section: "Session", label: "Transcript images", description: "Render image previews inline in transcripts", options: &["off", "on"], default_idx: 0 },
-    SettingDef { key: SettingKey::Tps, section: "Session", label: "TPS", description: "Show tokens-per-second throughput on responses", options: &["on", "off"], default_idx: 0 },
-    SettingDef { key: SettingKey::NewSessionLocation, section: "Session", label: "New session location", description: "Directory new sessions start in", options: &["launch directory", "project root", "ask"], default_idx: 0 },
-    SettingDef { key: SettingKey::Permissions, section: "Session", label: "Permissions", description: "How tool approval prompts are handled", options: &["auto accept", "prompt", "strict"], default_idx: 0 },
+    SettingDef {
+        key: SettingKey::Sidebar,
+        section: "Session",
+        label: "Sidebar",
+        description: "Whether the sidebar shows when there is room",
+        options: &["auto", "on", "off"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::Scrollbar,
+        section: "Session",
+        label: "Scrollbar",
+        description: "Show a minimal scrollbar indicator in long transcripts",
+        options: &["off", "on"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::ScrollOnSend,
+        section: "Session",
+        label: "Scroll on send",
+        description: "Scroll behavior after sending a prompt",
+        options: &["jump to latest", "keep position"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::Thinking,
+        section: "Session",
+        label: "Thinking",
+        description: "Show or hide model reasoning blocks",
+        options: &["hide", "show"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::Markdown,
+        section: "Session",
+        label: "Markdown",
+        description: "Render formatted markdown or raw source",
+        options: &["rendered", "raw"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::ToolGrouping,
+        section: "Session",
+        label: "Tool grouping",
+        description: "How consecutive tool calls are grouped",
+        options: &["auto", "flat", "expanded"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::Verbosity,
+        section: "Session",
+        label: "Verbosity",
+        description: "Level of detail shown for tool output",
+        options: &["low", "medium", "high"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::TranscriptImages,
+        section: "Session",
+        label: "Transcript images",
+        description: "Render image previews inline in transcripts",
+        options: &["off", "on"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::Tps,
+        section: "Session",
+        label: "TPS",
+        description: "Show tokens-per-second throughput on responses",
+        options: &["on", "off"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::NewSessionLocation,
+        section: "Session",
+        label: "New session location",
+        description: "Directory new sessions start in",
+        options: &["launch directory", "project root", "ask"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::Permissions,
+        section: "Session",
+        label: "Permissions",
+        description: "How tool approval prompts are handled",
+        options: &["auto accept", "prompt", "strict"],
+        default_idx: 0,
+    },
     // Tabs
-    SettingDef { key: SettingKey::TabsMode, section: "Tabs", label: "Mode", description: "Show session tab bar at the top of the workspace", options: &["on", "off"], default_idx: 0 },
-    SettingDef { key: SettingKey::TabsScope, section: "Tabs", label: "Scope", description: "Which sessions appear in the tab bar", options: &["current directory", "all projects"], default_idx: 0 },
-    SettingDef { key: SettingKey::TabsLayout, section: "Tabs", label: "Layout", description: "Orientation of session tabs", options: &["horizontal", "compact"], default_idx: 0 },
-    SettingDef { key: SettingKey::TabsIndicators, section: "Tabs", label: "Indicators", description: "Decorations displayed on each tab", options: &["status icons", "minimal", "off"], default_idx: 0 },
+    SettingDef {
+        key: SettingKey::TabsMode,
+        section: "Tabs",
+        label: "Mode",
+        description: "Show session tab bar at the top of the workspace",
+        options: &["on", "off"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::TabsScope,
+        section: "Tabs",
+        label: "Scope",
+        description: "Which sessions appear in the tab bar",
+        options: &["current directory", "all projects"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::TabsLayout,
+        section: "Tabs",
+        label: "Layout",
+        description: "Orientation of session tabs",
+        options: &["horizontal", "compact"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::TabsIndicators,
+        section: "Tabs",
+        label: "Indicators",
+        description: "Decorations displayed on each tab",
+        options: &["status icons", "minimal", "off"],
+        default_idx: 0,
+    },
     // Explorer
-    SettingDef { key: SettingKey::FileTree, section: "Explorer", label: "File tree", description: "Show project file tree in the explorer pane", options: &["auto", "on", "off"], default_idx: 0 },
-    SettingDef { key: SettingKey::SinglePatch, section: "Explorer", label: "Single patch", description: "Combine multi-file edits into a single unified diff", options: &["on", "off"], default_idx: 0 },
+    SettingDef {
+        key: SettingKey::FileTree,
+        section: "Explorer",
+        label: "File tree",
+        description: "Show project file tree in the explorer pane",
+        options: &["auto", "on", "off"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::SinglePatch,
+        section: "Explorer",
+        label: "Single patch",
+        description: "Combine multi-file edits into a single unified diff",
+        options: &["on", "off"],
+        default_idx: 0,
+    },
     // Input
-    SettingDef { key: SettingKey::ScrollSpeed, section: "Input", label: "Scroll speed", description: "Lines scrolled per mouse wheel tick", options: &["1.50", "2.50", "3.50", "5.00"], default_idx: 2 },
-    SettingDef { key: SettingKey::Acceleration, section: "Input", label: "Acceleration", description: "Accelerate scrolling during rapid wheel input", options: &["off", "on"], default_idx: 0 },
-    SettingDef { key: SettingKey::Mouse, section: "Input", label: "Mouse", description: "Enable mouse wheel scrolling and click support", options: &["on", "off"], default_idx: 0 },
-    SettingDef { key: SettingKey::EditorContext, section: "Input", label: "Editor context", description: "Whether your editor's selection is added to prompts", options: &["on", "off"], default_idx: 0 },
-    SettingDef { key: SettingKey::LargePastes, section: "Input", label: "Large pastes", description: "Collapse large pasted blocks into compact chips", options: &["compact", "expand"], default_idx: 0 },
-    SettingDef { key: SettingKey::ImagePreviews, section: "Input", label: "Image previews", description: "Show thumbnail previews for attached images", options: &["off", "on"], default_idx: 0 },
-    SettingDef { key: SettingKey::ShortcutHints, section: "Input", label: "Shortcut hints", description: "Show inline keybinding hints beneath the composer", options: &["on", "off"], default_idx: 0 },
-    SettingDef { key: SettingKey::LeaderTimeout, section: "Input", label: "Leader timeout", description: "Time window to complete a ctrl+x chord", options: &["1000 ms", "2000 ms", "3000 ms", "5000 ms"], default_idx: 1 },
+    SettingDef {
+        key: SettingKey::ScrollSpeed,
+        section: "Input",
+        label: "Scroll speed",
+        description: "Lines scrolled per mouse wheel tick",
+        options: &["1.50", "2.50", "3.50", "5.00"],
+        default_idx: 2,
+    },
+    SettingDef {
+        key: SettingKey::Acceleration,
+        section: "Input",
+        label: "Acceleration",
+        description: "Accelerate scrolling during rapid wheel input",
+        options: &["off", "on"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::Mouse,
+        section: "Input",
+        label: "Mouse",
+        description: "Enable mouse wheel scrolling and click support",
+        options: &["on", "off"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::EditorContext,
+        section: "Input",
+        label: "Editor context",
+        description: "Whether your editor's selection is added to prompts",
+        options: &["on", "off"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::LargePastes,
+        section: "Input",
+        label: "Large pastes",
+        description: "Collapse large pasted blocks into compact chips",
+        options: &["compact", "expand"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::ImagePreviews,
+        section: "Input",
+        label: "Image previews",
+        description: "Show thumbnail previews for attached images",
+        options: &["off", "on"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::ShortcutHints,
+        section: "Input",
+        label: "Shortcut hints",
+        description: "Show inline keybinding hints beneath the composer",
+        options: &["on", "off"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::LeaderTimeout,
+        section: "Input",
+        label: "Leader timeout",
+        description: "Time window to complete a ctrl+x chord",
+        options: &["1000 ms", "2000 ms", "3000 ms", "5000 ms"],
+        default_idx: 1,
+    },
     // Alerts
-    SettingDef { key: SettingKey::Notifications, section: "Alerts", label: "Notifications", description: "Send terminal bell or desktop notifications", options: &["off", "on"], default_idx: 0 },
-    SettingDef { key: SettingKey::Sounds, section: "Alerts", label: "Sounds", description: "Play subtle audio cues on completion or approval", options: &["off", "on"], default_idx: 0 },
-    SettingDef { key: SettingKey::Volume, section: "Alerts", label: "Volume", description: "Output volume for audio notifications", options: &["0%", "25%", "45%", "75%", "100%"], default_idx: 2 },
-    SettingDef { key: SettingKey::ReleaseHighlights, section: "Alerts", label: "Release highlights", description: "Show new feature notes after updates", options: &["on", "off"], default_idx: 0 },
+    SettingDef {
+        key: SettingKey::Notifications,
+        section: "Alerts",
+        label: "Notifications",
+        description: "Send terminal bell or desktop notifications",
+        options: &["off", "on"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::Sounds,
+        section: "Alerts",
+        label: "Sounds",
+        description: "Play subtle audio cues on completion or approval",
+        options: &["off", "on"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::Volume,
+        section: "Alerts",
+        label: "Volume",
+        description: "Output volume for audio notifications",
+        options: &["0%", "25%", "45%", "75%", "100%"],
+        default_idx: 2,
+    },
+    SettingDef {
+        key: SettingKey::ReleaseHighlights,
+        section: "Alerts",
+        label: "Release highlights",
+        description: "Show new feature notes after updates",
+        options: &["on", "off"],
+        default_idx: 0,
+    },
     // Terminal
-    SettingDef { key: SettingKey::WindowTitle, section: "Terminal", label: "Window title", description: "Update terminal title with active session name", options: &["on", "off"], default_idx: 0 },
-    SettingDef { key: SettingKey::CopyBehavior, section: "Terminal", label: "Copy behavior", description: "Clipboard mechanism used for copy actions", options: &["both", "osc52", "native"], default_idx: 0 },
+    SettingDef {
+        key: SettingKey::WindowTitle,
+        section: "Terminal",
+        label: "Window title",
+        description: "Update terminal title with active session name",
+        options: &["on", "off"],
+        default_idx: 0,
+    },
+    SettingDef {
+        key: SettingKey::CopyBehavior,
+        section: "Terminal",
+        label: "Copy behavior",
+        description: "Clipboard mechanism used for copy actions",
+        options: &["both", "osc52", "native"],
+        default_idx: 0,
+    },
     // Debug / Developer
-    SettingDef { key: SettingKey::DeveloperTools, section: "Debug / Developer", label: "Developer tools", description: "Whether the developer tools bar is shown", options: &["on", "off"], default_idx: 0 },
+    SettingDef {
+        key: SettingKey::DeveloperTools,
+        section: "Debug / Developer",
+        label: "Developer tools",
+        description: "Whether the developer tools bar is shown",
+        options: &["on", "off"],
+        default_idx: 0,
+    },
 ];
+
+impl SettingKey {
+    pub fn config_key(self) -> &'static str {
+        match self {
+            Self::Theme => "theme",
+            Self::ColorMode => "color_mode",
+            Self::Animations => "animations",
+            Self::Sidebar => "sidebar",
+            Self::Scrollbar => "scrollbar",
+            Self::ScrollOnSend => "scroll_on_send",
+            Self::Thinking => "thinking",
+            Self::Markdown => "markdown",
+            Self::ToolGrouping => "tool_grouping",
+            Self::Verbosity => "verbosity",
+            Self::TranscriptImages => "transcript_images",
+            Self::Tps => "tps",
+            Self::NewSessionLocation => "new_session_location",
+            Self::Permissions => "permissions",
+            Self::TabsMode => "tabs_mode",
+            Self::TabsScope => "tabs_scope",
+            Self::TabsLayout => "tabs_layout",
+            Self::TabsIndicators => "tabs_indicators",
+            Self::FileTree => "file_tree",
+            Self::SinglePatch => "single_patch",
+            Self::ScrollSpeed => "scroll_speed",
+            Self::Acceleration => "acceleration",
+            Self::Mouse => "mouse",
+            Self::EditorContext => "editor_context",
+            Self::LargePastes => "large_pastes",
+            Self::ImagePreviews => "image_previews",
+            Self::ShortcutHints => "shortcut_hints",
+            Self::LeaderTimeout => "leader_timeout",
+            Self::Notifications => "notifications",
+            Self::Sounds => "sounds",
+            Self::Volume => "volume",
+            Self::ReleaseHighlights => "release_highlights",
+            Self::WindowTitle => "window_title",
+            Self::CopyBehavior => "copy_behavior",
+            Self::DeveloperTools => "developer_tools",
+        }
+    }
+}
 
 pub struct SettingsState {
     indices: Vec<usize>,
@@ -227,7 +807,44 @@ pub struct SettingsState {
 
 impl SettingsState {
     pub fn new() -> Self {
-        Self { indices: SETTINGS_DEFS.iter().map(|d| d.default_idx).collect() }
+        Self {
+            indices: SETTINGS_DEFS.iter().map(|d| d.default_idx).collect(),
+        }
+    }
+
+    pub fn to_map(&self) -> std::collections::BTreeMap<String, String> {
+        let mut map = std::collections::BTreeMap::new();
+        for (i, def) in SETTINGS_DEFS.iter().enumerate() {
+            map.insert(
+                def.key.config_key().to_owned(),
+                def.options[self.indices[i] % def.options.len()].to_owned(),
+            );
+        }
+        map
+    }
+
+    pub fn apply_map(&mut self, map: &std::collections::BTreeMap<String, String>) {
+        for (i, def) in SETTINGS_DEFS.iter().enumerate() {
+            if let Some(val) = map.get(def.key.config_key()) {
+                if let Some(opt_idx) = def.options.iter().position(|&o| o == val.as_str()) {
+                    self.indices[i] = opt_idx;
+                }
+            }
+        }
+    }
+
+    pub fn scroll_step(&self, accelerated: bool) -> u16 {
+        let base = match self.value(SettingKey::ScrollSpeed) {
+            "1.50" => 2u16,
+            "2.50" => 3u16,
+            "5.00" => 5u16,
+            _ => 4u16,
+        };
+        if accelerated && self.is_on(SettingKey::Acceleration) {
+            base.saturating_mul(2)
+        } else {
+            base
+        }
     }
 
     pub fn value(&self, key: SettingKey) -> &'static str {
@@ -266,7 +883,10 @@ impl SettingsState {
 
     pub fn leader_timeout_ms(&self) -> u64 {
         let s = self.value(SettingKey::LeaderTimeout);
-        s.split_whitespace().next().and_then(|n| n.parse().ok()).unwrap_or(2000)
+        s.split_whitespace()
+            .next()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(2000)
     }
 }
 
@@ -315,11 +935,20 @@ pub struct AppState {
     pub leader_pending: Option<Instant>,
     pub pending_approvals: Vec<PendingApproval>,
     pub project_root: String,
+    pub launch_dir: String,
+    pub last_seen_version: String,
+    pub last_wheel_at: Option<Instant>,
+    pub btw_mode: bool,
+    pub frame_tick: u64,
+    pub last_window_title: String,
 }
 
 impl AppState {
     pub fn new() -> Self {
         let settings = SettingsState::new();
+        let cwd = std::env::current_dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| ".".into());
         Self {
             sessions: Vec::new(),
             closed_tabs: Vec::new(),
@@ -334,7 +963,7 @@ impl AppState {
             model: "ditch-local".into(),
             provider: "Local".into(),
             variant_idx: 0,
-            endpoint: "http://127.0.0.1:8080/v1".into(),
+            endpoint: ditch_core::BUILTIN_ENGINE_URI.into(),
             endpoint_ok: false,
             daemon_ok: false,
             models: Vec::new(),
@@ -355,9 +984,13 @@ impl AppState {
             slash_dismissed: false,
             leader_pending: None,
             pending_approvals: Vec::new(),
-            project_root: std::env::current_dir()
-                .map(|p| p.display().to_string())
-                .unwrap_or_else(|_| ".".into()),
+            project_root: cwd.clone(),
+            launch_dir: cwd,
+            last_seen_version: String::new(),
+            last_wheel_at: None,
+            btw_mode: false,
+            frame_tick: 0,
+            last_window_title: String::new(),
         }
     }
 
@@ -414,7 +1047,13 @@ impl AppState {
         let token = q.split_whitespace().next().unwrap_or("");
         SLASH_COMMANDS
             .iter()
-            .filter(|c| token.is_empty() || c.name.contains(token) || c.desc.to_lowercase().contains(token.trim_start_matches('/')))
+            .filter(|c| {
+                token.is_empty()
+                    || c.name.contains(token)
+                    || c.desc
+                        .to_lowercase()
+                        .contains(token.trim_start_matches('/'))
+            })
             .collect()
     }
 
@@ -460,10 +1099,7 @@ impl AppState {
 
     pub fn filtered_models(&self, query: &str) -> Vec<&ModelListEntry> {
         let q = query.trim().to_lowercase();
-        self.models
-            .iter()
-            .filter(|m| m.matches(&q))
-            .collect()
+        self.models.iter().filter(|m| m.matches(&q)).collect()
     }
 
     pub fn filtered_files(&self, query: &str) -> Vec<&String> {
@@ -536,7 +1172,10 @@ impl AppState {
 }
 
 fn char_to_byte_idx(s: &str, char_idx: usize) -> usize {
-    s.char_indices().nth(char_idx).map(|(i, _)| i).unwrap_or(s.len())
+    s.char_indices()
+        .nth(char_idx)
+        .map(|(i, _)| i)
+        .unwrap_or(s.len())
 }
 
 fn detect_git_branch() -> String {

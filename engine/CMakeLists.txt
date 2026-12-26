@@ -45,7 +45,8 @@ endif()
 
 if(DITCH_AVX512 AND NOT MSVC)
   add_compile_definitions(DITCH_HAS_AVX512=1)
-elseif(DITCH_AVX2 AND NOT MSVC)
+endif()
+if(DITCH_AVX2 AND NOT MSVC)
   add_compile_definitions(DITCH_HAS_AVX2=1)
 endif()
 

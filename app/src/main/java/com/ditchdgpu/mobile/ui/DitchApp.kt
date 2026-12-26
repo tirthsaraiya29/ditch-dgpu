@@ -1,6 +1,7 @@
 package com.ditchdgpu.mobile.ui
 
 import androidx.activity.compose.BackHandler
+import android.view.Choreographer
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -15,7 +16,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -80,7 +83,35 @@ fun DitchApp(
 
     DitchTheme(themeMode = state.themeMode) {
         val c = LocalDitchColors.current
+        var fps by remember { mutableIntStateOf(0) }
+        DisposableEffect(state.performanceHud) {
+            if (!state.performanceHud) {
+                fps = 0
+                return@DisposableEffect onDispose { }
+            }
+            var frames = 0
+            var lastNs = System.nanoTime()
+            val cb = object : Choreographer.FrameCallback {
+                override fun doFrame(frameTimeNanos: Long) {
+                    frames++
+                    val elapsed = frameTimeNanos - lastNs
+                    if (elapsed >= 1_000_000_000L) {
+                        fps = ((frames * 1_000_000_000L) / elapsed).toInt()
+                        frames = 0
+                        lastNs = frameTimeNanos
+                    }
+                    Choreographer.getInstance().postFrameCallback(this)
+                }
+            }
+            Choreographer.getInstance().postFrameCallback(cb)
+            onDispose { Choreographer.getInstance().removeFrameCallback(cb) }
+        }
 
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (state.layoutBounds) Modifier.border(2.dp, Color(0xFFEF4444)) else Modifier),
+        ) {
         ModalNavigationDrawer(
             drawerState = drawerState,
             gesturesEnabled = currentScreen == AppScreen.Home,
@@ -89,6 +120,11 @@ fun DitchApp(
                     serverId = state.serverId,
                     sessions = state.sessions,
                     activeSessionId = state.activeSession?.id,
+                    openSessionIds = state.openSessionIds,
+                    groupBy = state.groupBy,
+                    openSessionsPinned = state.openSessionsPinned,
+                    showListOptions = state.sessionListOptions,
+                    inboxSidebar = state.inboxSidebar,
                     onSelectSession = { session ->
                         vm.selectSession(session)
                         backStack.clear()
@@ -111,7 +147,9 @@ fun DitchApp(
             AnimatedContent(
                 targetState = currentScreen,
                 transitionSpec = {
-                    if (targetState is AppScreen.Home) {
+                    if (!state.motionMaster) {
+                        fadeIn() togetherWith fadeOut()
+                    } else if (targetState is AppScreen.Home) {
                         (slideInHorizontally { -it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { it / 4 } + fadeOut())
                     } else {
                         (slideInHorizontally { it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { -it / 4 } + fadeOut())
@@ -127,6 +165,10 @@ fun DitchApp(
                         onSelectAgent = vm::selectAgent,
                         onSelectModel = vm::selectModel,
                         onOpenModelPicker = vm::triggerModelPickerLoad,
+                        onOpenFilesPicker = { vm.loadFiles() },
+                        onAddAttachment = vm::addAttachment,
+                        onRemoveAttachment = vm::removeAttachment,
+                        onRecordCallEvent = vm::recordCallEvent,
                         onSend = vm::sendMessage,
                         onStop = vm::stopGeneration,
                         onOpenConnections = { navigateTo(AppScreen.Settings(SettingsRoute.Connections)) },
@@ -159,6 +201,7 @@ fun DitchApp(
                             onToggle = vm::updateToggle,
                             onSelectVerbosity = vm::setVerbosity,
                             onSelectGroupBy = vm::setGroupBy,
+                            onSelectDefaultProject = vm::selectProject,
                         )
                         SettingsRoute.Connections -> ConnectionsScreen(
                             state = state,
@@ -246,6 +289,22 @@ fun DitchApp(
                     }
                 },
             )
+        }
+        if (state.performanceHud) {
+            val usedMb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / (1024 * 1024)
+            Text(
+                text = "FPS $fps · ${usedMb}MB · ${state.slowMotion.label}",
+                color = c.textPrimary,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(8.dp)
+                    .background(c.elevated.copy(alpha = 0.9f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
         }
     }
 }

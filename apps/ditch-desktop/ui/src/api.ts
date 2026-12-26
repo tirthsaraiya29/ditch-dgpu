@@ -143,7 +143,7 @@ export interface EngineHardware {
   vulkan_memory_bytes?: number | null;
 }
 
-export interface EngineTelemetry {
+export interface NativeEngineMetrics {
   active_backend: string;
   power_mode: string;
   worker_threads: number;
@@ -155,11 +155,23 @@ export interface EngineTelemetry {
   vk_ns: number;
   npu_ns: number;
   sync_ns: number;
+}
+
+export interface EngineTelemetry {
+  backend?: string;
+  power_mode?: string;
+  dory_loops?: number;
+  memory_reserve_mb?: number;
+  ssd_offload?: boolean;
   models_dir?: string | null;
   selected_model_path?: string | null;
   kv_quant?: KvQuant;
+  model_loaded?: boolean;
+  loaded_model_path?: string;
+  load_error?: string | null;
   capabilities?: EngineCapabilities;
   hardware?: EngineHardware;
+  telemetry?: NativeEngineMetrics | null;
 }
 
 export interface TelemetrySnapshot {
@@ -246,7 +258,11 @@ export interface DeviceInfo {
 const json = async <T>(url: string, init?: RequestInit): Promise<T> => {
   const res = await fetch(url, {
     ...init,
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+    headers: {
+      "Content-Type": "application/json",
+      "X-Ditch-Client": "desktop-ui",
+      ...(init?.headers ?? {}),
+    },
   });
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
   if (res.status === 204) return undefined as T;

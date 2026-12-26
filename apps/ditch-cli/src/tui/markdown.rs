@@ -23,7 +23,11 @@ pub fn render_markdown(input: &str, theme: &Theme) -> Vec<Line<'static>> {
             )));
             continue;
         }
-        if let Some(h) = raw.strip_prefix("### ").or_else(|| raw.strip_prefix("## ")).or_else(|| raw.strip_prefix("# ")) {
+        if let Some(h) = raw
+            .strip_prefix("### ")
+            .or_else(|| raw.strip_prefix("## "))
+            .or_else(|| raw.strip_prefix("# "))
+        {
             lines.push(Line::from(Span::styled(
                 h.to_owned(),
                 Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
@@ -34,7 +38,10 @@ pub fn render_markdown(input: &str, theme: &Theme) -> Vec<Line<'static>> {
                 Span::styled(raw[2..].to_owned(), Style::default().fg(theme.text)),
             ]));
         } else {
-            lines.push(Line::from(Span::styled(raw.to_owned(), Style::default().fg(theme.text))));
+            lines.push(Line::from(Span::styled(
+                raw.to_owned(),
+                Style::default().fg(theme.text),
+            )));
         }
     }
     if lines.is_empty() && !input.is_empty() {

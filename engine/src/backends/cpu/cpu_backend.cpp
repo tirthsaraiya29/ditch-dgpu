@@ -186,6 +186,26 @@ void cpu_rope_apply_table(
     }
 }
 
+void cpu_rope_apply_table_interleaved(
+    float* qk,
+    size_t head_dim,
+    uint32_t pos,
+    const float* cos_table,
+    const float* sin_table
+) noexcept {
+    const size_t half = head_dim / 2;
+    if (half == 0 || !qk || !cos_table || !sin_table) return;
+    const size_t row = static_cast<size_t>(pos) * half;
+    for (size_t i = 0; i < half; ++i) {
+        const float cs = cos_table[row + i];
+        const float sn = sin_table[row + i];
+        const float x0 = qk[2 * i];
+        const float x1 = qk[2 * i + 1];
+        qk[2 * i] = x0 * cs - x1 * sn;
+        qk[2 * i + 1] = x0 * sn + x1 * cs;
+    }
+}
+
 void cpu_swiglu(const float* gate, const float* up, float* out, size_t n) noexcept {
     for (size_t i = 0; i < n; ++i) {
         float g = gate[i];

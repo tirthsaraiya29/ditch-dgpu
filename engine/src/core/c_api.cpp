@@ -148,11 +148,19 @@ ditch_status_t ditch_session_create(
     ditch::cache::CacheKeyIdentity id;
     {
         std::lock_guard<std::mutex> lock(engine->model_mu);
-        id.model_hash = engine->loaded_model_path.empty() ? "no-model-loaded" : engine->loaded_model_path;
-        id.tokenizer_hash = engine->tokenizer.has_vocab() ? "gguf-vocab" : "byte-fallback-v1";
-        id.context_length = engine->loaded_max_context > 0 ? engine->loaded_max_context : 4096;
+        if (engine->active_model) {
+            id.model_hash = engine->active_model->loaded_model_path;
+            id.tokenizer_hash = engine->active_model->tokenizer.has_vocab() ? "gguf-vocab" : "byte-fallback-v1";
+            id.context_length = engine->active_model->loaded_max_context > 0 ? engine->active_model->loaded_max_context : 4096;
+            sess->kv_session.mode = engine->active_model->kv_mode;
+            sess->kv_session.allocated_mode = engine->active_model->kv_mode;
+            sess->kv_model_path = engine->active_model->loaded_model_path;
+        } else {
+            id.model_hash = "no-model-loaded";
+            id.tokenizer_hash = "byte-fallback-v1";
+            id.context_length = 4096;
+        }
         id.dory_loop_count = dory_loops;
-        sess->kv_session.mode = engine->kv_mode;
     }
 
     sess->engine = engine;
@@ -180,8 +188,10 @@ ditch_status_t ditch_session_set_dory_loops(ditch_session_t* session, uint8_t lo
 
 ditch_status_t ditch_session_clear_cache(ditch_session_t* session) {
     if (!session) return DITCH_ERR_INVALID_ARG;
+    std::lock_guard<std::mutex> lock(session->gen_mu);
     if (session->kv) session->kv->clear();
     if (session->dory_state) session->dory_state->clear();
+    session->kv_session.reset();
     return DITCH_OK;
 }
 
@@ -192,7 +202,13 @@ ditch_status_t ditch_session_cancel(ditch_session_t* session) {
 }
 
 uint64_t ditch_session_committed_tokens(const ditch_session_t* session) {
-    if (!session || !session->kv) return 0;
+    if (!session) return 0;
+    auto* mut_sess = const_cast<ditch_session_t*>(session);
+    std::lock_guard<std::mutex> lock(mut_sess->gen_mu);
+    if (!session->kv_session.tokens.empty()) {
+        return static_cast<uint64_t>(session->kv_session.tokens.size());
+    }
+    if (!session->kv) return 0;
     return static_cast<uint64_t>(session->kv->committed_len());
 }
 
@@ -312,9 +328,7 @@ ditch_status_t ditch_engine_load_model(
         {
             std::lock_guard<std::mutex> lock(engine->model_mu);
             engine->model_loaded.store(false, std::memory_order_release);
-            engine->runner.reset();
-            engine->mmap_file.reset();
-            engine->loaded_model_path.clear();
+            engine->active_model.reset();
             engine->last_load_error = msg;
         }
         copy_cstr(err_buf, err_cap, msg.c_str());
@@ -324,13 +338,11 @@ ditch_status_t ditch_engine_load_model(
 
     ditch::model::ModelManifest manifest;
     std::string err;
-    st = ditch::model::parse_gguf_bytes(mmap->data(), mmap->size(), manifest, err);
+    st = ditch::model::parse_gguf_bytes(mmap->data(), mmap->size(), manifest, err, true);
     if (st != DITCH_OK) {
         std::lock_guard<std::mutex> lock(engine->model_mu);
         engine->model_loaded.store(false, std::memory_order_release);
-        engine->runner.reset();
-        engine->mmap_file.reset();
-        engine->loaded_model_path.clear();
+        engine->active_model.reset();
         engine->last_load_error = err.empty() ? ditch_status_str(st) : err;
         copy_cstr(err_buf, err_cap, engine->last_load_error.c_str());
         return st;
@@ -347,21 +359,34 @@ ditch_status_t ditch_engine_load_model(
     if (st != DITCH_OK) {
         std::lock_guard<std::mutex> lock(engine->model_mu);
         engine->model_loaded.store(false, std::memory_order_release);
-        engine->runner.reset();
-        engine->mmap_file.reset();
-        engine->loaded_model_path.clear();
+        engine->active_model.reset();
         engine->last_load_error = err.empty() ? ditch_status_str(st) : err;
         copy_cstr(err_buf, err_cap, engine->last_load_error.c_str());
         return st;
     }
 
+    auto loaded = std::make_shared<ditch::runtime::LoadedModel>();
+    if (!manifest.tokenizer_tokens.empty()) {
+        ditch::model::SpecialTokens specials;
+        if (manifest.bos_token_id >= 0) specials.bos = manifest.bos_token_id;
+        if (manifest.eos_token_id >= 0) specials.eos = manifest.eos_token_id;
+        if (manifest.eot_token_id >= 0) specials.eot = manifest.eot_token_id;
+        loaded->tokenizer.load_vocab(
+            manifest.tokenizer_tokens,
+            manifest.tokenizer_scores,
+            manifest.tokenizer_merges,
+            &specials
+        );
+    }
+    loaded->mmap_file = std::move(mmap);
+    loaded->runner = std::move(runner);
+    loaded->manifest = std::move(manifest);
+    loaded->kv_mode = parse_kv_quant_mode(kv_quant);
+    loaded->loaded_max_context = target_ctx;
+    loaded->loaded_model_path = model_path;
+
     std::lock_guard<std::mutex> lock(engine->model_mu);
-    engine->mmap_file = std::move(mmap);
-    engine->runner = std::move(runner);
-    engine->manifest = std::move(manifest);
-    engine->kv_mode = parse_kv_quant_mode(kv_quant);
-    engine->loaded_max_context = target_ctx;
-    engine->loaded_model_path = model_path;
+    engine->active_model = std::move(loaded);
     engine->last_load_error.clear();
     engine->model_loaded.store(true, std::memory_order_release);
     copy_cstr(err_buf, err_cap, "");
@@ -372,11 +397,7 @@ ditch_status_t ditch_engine_unload_model(ditch_engine_t* engine) {
     if (!engine) return DITCH_ERR_INVALID_ARG;
     std::lock_guard<std::mutex> lock(engine->model_mu);
     engine->model_loaded.store(false, std::memory_order_release);
-    engine->runner.reset();
-    engine->mmap_file.reset();
-    engine->manifest = ditch::model::ModelManifest{};
-    engine->loaded_max_context = 0;
-    engine->loaded_model_path.clear();
+    engine->active_model.reset();
     engine->last_load_error.clear();
     return DITCH_OK;
 }
@@ -386,19 +407,26 @@ ditch_status_t ditch_engine_model_status(const ditch_engine_t* engine, ditch_mod
     *out = ditch_model_status_t{};
     auto* mut_engine = const_cast<ditch_engine_t*>(engine);
     std::lock_guard<std::mutex> lock(mut_engine->model_mu);
-    out->loaded = engine->model_loaded.load(std::memory_order_acquire) ? 1u : 0u;
+    out->loaded = engine->active_model ? 1u : 0u;
     out->active_backend = DITCH_BACKEND_CPU;
-    out->vocab_size = engine->runner ? engine->runner->vocab_size() : 0u;
-    out->context_limit = engine->loaded_max_context;
-    copy_cstr(out->model_path, sizeof(out->model_path), engine->loaded_model_path.c_str());
+    out->vocab_size = (engine->active_model && engine->active_model->runner)
+        ? engine->active_model->runner->vocab_size()
+        : 0u;
+    out->context_limit = engine->active_model ? engine->active_model->loaded_max_context : 0u;
+    copy_cstr(
+        out->model_path,
+        sizeof(out->model_path),
+        engine->active_model ? engine->active_model->loaded_model_path.c_str() : ""
+    );
     copy_cstr(out->last_error, sizeof(out->last_error), engine->last_load_error.c_str());
     return DITCH_OK;
 }
 
-ditch_status_t ditch_session_generate(
+ditch_status_t ditch_session_generate_ex(
     ditch_session_t* session,
     const char* prompt_utf8,
     uint32_t max_tokens,
+    const ditch_gen_params_t* params,
     ditch_token_cb_t on_token,
     void* user_data,
     ditch_gen_stats_t* out_stats
@@ -407,30 +435,53 @@ ditch_status_t ditch_session_generate(
         return DITCH_ERR_INVALID_ARG;
     }
     ditch_engine_t* engine = session->engine;
-    std::lock_guard<std::mutex> lock(engine->model_mu);
-    if (!engine->model_loaded.load(std::memory_order_acquire) || !engine->runner) {
+    std::shared_ptr<const ditch::runtime::LoadedModel> loaded;
+    {
+        std::lock_guard<std::mutex> lock(engine->model_mu);
+        loaded = engine->active_model;
+    }
+    if (!loaded || !loaded->runner) {
         return DITCH_ERR_UNSUPPORTED;
     }
 
+    std::lock_guard<std::mutex> gen_lock(session->gen_mu);
+    if (session->kv_model_path != loaded->loaded_model_path || session->kv_session.mode != loaded->kv_mode) {
+        session->kv_session.mode = loaded->kv_mode;
+        session->kv_session.reset();
+        session->kv_model_path = loaded->loaded_model_path;
+    }
+
     session->cancelled.store(false, std::memory_order_release);
-    std::vector<int32_t> tokens = engine->tokenizer.encode(prompt_utf8, true);
+    std::vector<int32_t> tokens = loaded->tokenizer.encode(prompt_utf8, true);
     if (tokens.empty()) {
         return DITCH_ERR_INVALID_ARG;
     }
+    if (tokens.size() >= loaded->loaded_max_context) {
+        return DITCH_ERR_INVALID_ARG;
+    }
     const uint32_t prompt_count = static_cast<uint32_t>(tokens.size());
-    const uint32_t vocab_size = engine->runner->vocab_size();
+    const uint32_t vocab_size = loaded->runner->vocab_size();
     for (auto& tid : tokens) {
         if (tid < 0 || static_cast<uint32_t>(tid) >= vocab_size) {
             tid = 0;
         }
     }
 
+    ditch::sampling::SamplerConfig scfg{};
+    if (params) {
+        scfg.temperature = params->temperature;
+        scfg.top_k = params->top_k;
+        scfg.top_p = params->top_p > 0.0f ? params->top_p : 1.0f;
+        scfg.min_p = params->min_p;
+        scfg.repeat_penalty = params->repeat_penalty >= 1.0f ? params->repeat_penalty : 1.0f;
+        scfg.seed = params->seed;
+    }
+    std::mt19937_64 rng(scfg.seed);
+
     std::vector<float> logits;
     ditch::runtime::RunnerStageTimings tm{};
     size_t reused_prefix = 0;
     const uint64_t t_start = ditch::core::now_ns();
-    ditch::sampling::SamplerConfig scfg{};
-    scfg.temperature = 0.0f;
 
     uint32_t generated = 0;
     for (uint32_t step = 0; step < max_tokens; ++step) {
@@ -438,7 +489,7 @@ ditch_status_t ditch_session_generate(
             return DITCH_ERR_CANCELLED;
         }
         size_t step_reused = 0;
-        ditch_status_t st = engine->runner->eval_prompt(
+        ditch_status_t st = loaded->runner->eval_prompt(
             tokens,
             session->kv_session,
             logits,
@@ -452,19 +503,19 @@ ditch_status_t ditch_session_generate(
         if (step == 0) {
             reused_prefix = step_reused;
         }
-        const int32_t next = ditch::sampling::sample_token(logits, tokens, scfg);
-        if (next == engine->tokenizer.specials().eos || next == engine->tokenizer.specials().eot) {
+        const int32_t next = ditch::sampling::sample_token(logits, tokens, scfg, rng);
+        if (next == loaded->tokenizer.specials().eos || next == loaded->tokenizer.specials().eot) {
             break;
         }
         tokens.push_back(next);
         ++generated;
         if (on_token) {
-            const std::string piece = engine->tokenizer.decode({next});
+            const std::string piece = loaded->tokenizer.decode({next});
             if (!piece.empty()) {
                 on_token(piece.data(), piece.size(), user_data);
             }
         }
-        if (tokens.size() >= engine->loaded_max_context) {
+        if (tokens.size() >= loaded->loaded_max_context) {
             break;
         }
     }
@@ -478,6 +529,17 @@ ditch_status_t ditch_session_generate(
         out_stats->reused_prefix_tokens = static_cast<uint64_t>(reused_prefix);
     }
     return DITCH_OK;
+}
+
+ditch_status_t ditch_session_generate(
+    ditch_session_t* session,
+    const char* prompt_utf8,
+    uint32_t max_tokens,
+    ditch_token_cb_t on_token,
+    void* user_data,
+    ditch_gen_stats_t* out_stats
+) {
+    return ditch_session_generate_ex(session, prompt_utf8, max_tokens, nullptr, on_token, user_data, out_stats);
 }
 
 } // extern "C"

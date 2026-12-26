@@ -105,7 +105,8 @@ MemoryPlan compute_memory_plan(
     const ArchProfile& profile,
     uint64_t total_ram_bytes,
     uint64_t reserve_bytes,
-    uint32_t target_ctx_len
+    uint32_t target_ctx_len,
+    uint32_t kv_bytes_per_elem
 ) noexcept {
     MemoryPlan plan{};
     plan.reserve_bytes = reserve_bytes;
@@ -134,9 +135,10 @@ MemoryPlan compute_memory_plan(
         plan.expert_bytes = 0;
     }
 
-    // KV cache bytes (fp16 K + fp16 V = 4 bytes per element per layer).
+    // KV cache bytes for K + V per element per layer.
+    const uint64_t kv_elem_bytes = sat_mul(kv_bytes_per_elem > 0 ? kv_bytes_per_elem : 2u, 2u);
     if (!profile.uses_ssm && ctx > 0 && head_dim > 0) {
-        uint64_t kv_per_tok = sat_mul(sat_mul(kv_heads, head_dim), 4u);
+        uint64_t kv_per_tok = sat_mul(sat_mul(kv_heads, head_dim), kv_elem_bytes);
         uint64_t total_kv = 0;
         if (profile.uses_sliding_window && win > 0 && profile.global_attn_every > 1) {
             uint32_t global_layers = (layers + profile.global_attn_every - 1u) / profile.global_attn_every;

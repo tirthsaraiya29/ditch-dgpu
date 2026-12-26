@@ -1,5 +1,6 @@
 import { api, type KvQuant, type Session } from "./api";
 import { hwGridHtml, liveStreamInnerHtml, patchLiveStreamDom, patchTelemetryDom } from "./dom_patch";
+import { tr } from "./i18n";
 import { renderCodeWithLines, renderDiffWithLines, renderMarkdown } from "./markdown";
 import { renderApprovalModal, renderModal } from "./modals";
 import {
@@ -32,13 +33,25 @@ const MARK_SVG = `<svg class="mark-svg brand-mark" viewBox="0 0 64 64" aria-hidd
 const FOLDER_SVG = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true" focusable="false"><path d="M1.5 3.5h4.2l1.3 1.5h7.5v7.5h-13z"/></svg>`;
 const BRANCH_SVG = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true" focusable="false"><circle cx="4" cy="3.5" r="1.5"/><circle cx="4" cy="12.5" r="1.5"/><circle cx="12" cy="5.5" r="1.5"/><path d="M4 5v6M12 7c0 2.5-3 3-8 4"/></svg>`;
 
+function renderToast() {
+  let root = document.getElementById("toast-root");
+  if (!root) {
+    root = document.createElement("div");
+    root.id = "toast-root";
+    document.body.appendChild(root);
+  }
+  root.innerHTML = state.toast
+    ? `<div role="status" aria-live="polite" style="position:fixed;bottom:16px;right:16px;background:var(--bg-elevated);border:1px solid var(--border-strong);color:var(--text-primary);padding:8px 14px;border-radius:var(--radius-md);font-size:12.5px;z-index:80;">${esc(state.toast)}</div>`
+    : "";
+}
+
 function showToast(msg: string) {
   state.toast = msg;
-  render();
+  renderToast();
   window.setTimeout(() => {
     if (state.toast === msg) {
       state.toast = "";
-      render();
+      renderToast();
     }
   }, 3200);
 }
@@ -93,7 +106,7 @@ function renderComposerCard(isHome: boolean): string {
   const slash = activeSlashMatches();
   const mentionQ = activeMentionQuery();
   const mentions = slash.length === 0 ? activeMentionMatches() : [];
-  const placeholder = "Ask anything, / for commands, @ for context...";
+  const placeholder = tr(state.prefs.language, "placeholder");
   return `
     <div class="composer-card">
       ${
@@ -281,10 +294,10 @@ function renderServerPopover(): string {
     );
     body = `
       <div class="ctx-grid">
-        <div class="ctx-stat"><div class="ctx-stat-k">Backend</div><div class="ctx-stat-v">${esc(eng?.active_backend ?? state.config?.engine_backend ?? "auto")}</div></div>
-        <div class="ctx-stat"><div class="ctx-stat-k">Threads</div><div class="ctx-stat-v">${eng?.worker_threads ?? tel?.cpu_cores ?? "--"}</div></div>
-        <div class="ctx-stat"><div class="ctx-stat-k">Power</div><div class="ctx-stat-v">${esc(eng?.power_mode ?? state.config?.power_mode ?? "balanced")}</div></div>
-        <div class="ctx-stat"><div class="ctx-stat-k">Bottleneck</div><div class="ctx-stat-v">${esc(eng?.bottleneck ?? "idle")}</div></div>
+        <div class="ctx-stat"><div class="ctx-stat-k">Backend</div><div class="ctx-stat-v">${esc(eng?.telemetry?.active_backend ?? eng?.backend ?? state.config?.engine_backend ?? "auto")}</div></div>
+        <div class="ctx-stat"><div class="ctx-stat-k">Threads</div><div class="ctx-stat-v">${eng?.telemetry?.worker_threads ?? tel?.cpu_cores ?? "--"}</div></div>
+        <div class="ctx-stat"><div class="ctx-stat-k">Power</div><div class="ctx-stat-v">${esc(eng?.telemetry?.power_mode ?? eng?.power_mode ?? state.config?.power_mode ?? "balanced")}</div></div>
+        <div class="ctx-stat"><div class="ctx-stat-k">Bottleneck</div><div class="ctx-stat-v">${esc(eng?.telemetry?.bottleneck ?? "idle")}</div></div>
         <div class="ctx-stat"><div class="ctx-stat-k">KV Quant</div><div class="ctx-stat-v">${esc(eng?.kv_quant ?? state.config?.kv_quant ?? "f32")}</div></div>
         <div class="ctx-stat"><div class="ctx-stat-k">Reserve</div><div class="ctx-stat-v">${state.config?.memory_reserve_mb ?? 512} MB</div></div>
         ${hw?.physical_cores != null ? `<div class="ctx-stat"><div class="ctx-stat-k">Physical Cores</div><div class="ctx-stat-v">${hw.physical_cores}</div></div>` : ""}
@@ -304,11 +317,11 @@ function renderServerPopover(): string {
       </div>
       <div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;">Stage Timings</div>
       <div class="engine-timings">
-        <div class="timing-cell"><div class="k">IO</div><div class="v">${fmtNs(eng?.io_ns ?? 0)}</div></div>
-        <div class="timing-cell"><div class="k">CPU</div><div class="v">${fmtNs(eng?.cpu_ns ?? 0)}</div></div>
-        <div class="timing-cell"><div class="k">VK</div><div class="v">${fmtNs(eng?.vk_ns ?? 0)}</div></div>
-        <div class="timing-cell"><div class="k">NPU</div><div class="v">${fmtNs(eng?.npu_ns ?? 0)}</div></div>
-        <div class="timing-cell"><div class="k">SYNC</div><div class="v">${fmtNs(eng?.sync_ns ?? 0)}</div></div>
+        <div class="timing-cell"><div class="k">IO</div><div class="v">${fmtNs(eng?.telemetry?.io_ns ?? 0)}</div></div>
+        <div class="timing-cell"><div class="k">CPU</div><div class="v">${fmtNs(eng?.telemetry?.cpu_ns ?? 0)}</div></div>
+        <div class="timing-cell"><div class="k">VK</div><div class="v">${fmtNs(eng?.telemetry?.vk_ns ?? 0)}</div></div>
+        <div class="timing-cell"><div class="k">NPU</div><div class="v">${fmtNs(eng?.telemetry?.npu_ns ?? 0)}</div></div>
+        <div class="timing-cell"><div class="k">SYNC</div><div class="v">${fmtNs(eng?.telemetry?.sync_ns ?? 0)}</div></div>
       </div>
     `;
   } else {
@@ -603,7 +616,7 @@ function renderInspector(): string {
         <div class="ctx-stat"><div class="ctx-stat-k">Output Tokens</div><div class="ctx-stat-v">${fmtNum(c.output_tokens)}</div></div>
         <div class="ctx-stat"><div class="ctx-stat-k">Reasoning</div><div class="ctx-stat-v">${fmtNum(c.reasoning_tokens)}</div></div>
         <div class="ctx-stat"><div class="ctx-stat-k">Cache (R/W)</div><div class="ctx-stat-v">${fmtNum(c.cache_read_tokens)}/${fmtNum(c.cache_write_tokens)}</div></div>
-        <div class="ctx-stat"><div class="ctx-stat-k">Total Cost</div><div class="ctx-stat-v">$${c.total_cost_usd.toFixed(4)}</div></div>
+        <div class="ctx-stat"><div class="ctx-stat-k">Runtime</div><div class="ctx-stat-v">Local (CPU)</div></div>
         <div class="ctx-stat"><div class="ctx-stat-k">Compactions</div><div class="ctx-stat-v">${c.compacted_count}</div></div>
         <div class="ctx-stat"><div class="ctx-stat-k">Created</div><div class="ctx-stat-v">${fmtTime(c.created_at_unix_ms)}</div></div>
         <div class="ctx-stat"><div class="ctx-stat-k">Last Activity</div><div class="ctx-stat-v">${fmtTime(c.updated_at_unix_ms)}</div></div>
@@ -690,10 +703,10 @@ function render() {
         </div>
       </div>
     </div>
-    ${state.toast ? `<div role="status" aria-live="polite" style="position:fixed;bottom:16px;right:16px;background:var(--bg-elevated);border:1px solid var(--border-strong);color:var(--text-primary);padding:8px 14px;border-radius:var(--radius-md);font-size:12.5px;z-index:80;">${esc(state.toast)}</div>` : ""}
     ${pendingApproval ? renderApprovalModal(pendingApproval) : ""}
     ${state.modal !== "none" ? renderModal() : ""}
   `;
+  renderToast();
 
   bindEvents();
   const composerEl = document.getElementById("composer") as HTMLTextAreaElement | null;

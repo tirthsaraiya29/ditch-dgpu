@@ -4,7 +4,8 @@ use axum::{
         ws::{Message as WsMessage, WebSocket},
         ConnectInfo, Path, Query, State, WebSocketUpgrade,
     },
-    http::{header, HeaderMap, StatusCode},
+    http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode},
+    middleware::{self, Next},
     response::{
         sse::{Event, KeepAlive, Sse},
         IntoResponse, Response,
@@ -30,12 +31,75 @@ use std::{
 use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 use tower_http::{
-    cors::{Any, CorsLayer},
+    cors::{AllowOrigin, CorsLayer},
     services::{ServeDir, ServeFile},
 };
 use uuid::Uuid;
 
+fn is_loopback_origin(origin: &str) -> bool {
+    let trimmed = origin.trim().trim_end_matches('/');
+    let rest = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"));
+    let Some(host_port) = rest else {
+        return false;
+    };
+    let host = if let Some(after) = host_port.strip_prefix('[') {
+        after.split(']').next().unwrap_or("")
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    matches!(host, "127.0.0.1" | "localhost" | "::1")
+}
+
+async fn csrf_guard(req: axum::extract::Request, next: Next) -> Response {
+    let method = req.method().clone();
+    let path = req.uri().path().to_owned();
+    let is_mutating = matches!(
+        method,
+        Method::POST | Method::PATCH | Method::PUT | Method::DELETE
+    );
+    if is_mutating && path != "/v1/pair/complete" {
+        if let Some(origin) = req
+            .headers()
+            .get(header::ORIGIN)
+            .and_then(|v| v.to_str().ok())
+        {
+            if !is_loopback_origin(origin) {
+                return (StatusCode::FORBIDDEN, "cross-origin mutation blocked").into_response();
+            }
+        }
+        if let Some(sfs) = req
+            .headers()
+            .get("sec-fetch-site")
+            .and_then(|v| v.to_str().ok())
+        {
+            if sfs.eq_ignore_ascii_case("cross-site") {
+                return (StatusCode::FORBIDDEN, "cross-site mutation blocked").into_response();
+            }
+        }
+        let has_auth = req.headers().contains_key(header::AUTHORIZATION);
+        let has_client_hdr = req
+            .headers()
+            .get("x-ditch-client")
+            .and_then(|v| v.to_str().ok())
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+        // Require explicit custom header or bearer token on mutating requests to defeat simple browser CSRF.
+        if !has_auth && !has_client_hdr {
+            return (StatusCode::FORBIDDEN, "missing X-Ditch-Client header").into_response();
+        }
+    }
+    next.run(req).await
+}
+
 pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
+    let listen_port = state
+        .listen_addr
+        .rsplit(':')
+        .next()
+        .unwrap_or("4190")
+        .to_owned();
     let api = Router::new()
         .route("/v1/health", get(health))
         .route("/v1/pair/start", post(pair_start))
@@ -43,9 +107,16 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/v1/devices", get(list_devices))
         .route("/v1/devices/{id}", delete(revoke_device))
         .route("/v1/sessions", get(list_sessions).post(create_session))
-        .route("/v1/sessions/{id}", get(get_session).patch(update_session).delete(delete_session))
+        .route(
+            "/v1/sessions/{id}",
+            get(get_session)
+                .patch(update_session)
+                .delete(delete_session),
+        )
         .route("/v1/sessions/{id}/messages", post(send_message))
         .route("/v1/sessions/{id}/abort", post(abort_session))
+        .route("/v1/sessions/{id}/clear", post(clear_session))
+        .route("/v1/sessions/{id}/btw", post(side_question))
         .route("/v1/sessions/{id}/diff", get(session_diff))
         .route("/v1/sessions/{id}/context", get(session_context))
         .route("/v1/sessions/{id}/compact", post(compact_session))
@@ -54,6 +125,7 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/v1/models/select", post(select_model))
         .route("/v1/providers", get(list_providers).post(upsert_provider))
         .route("/v1/config", get(get_config).patch(update_config))
+        .route("/v1/daemon/reload", post(daemon_reload))
         .route("/v1/telemetry", get(get_telemetry))
         .route("/v1/approvals", get(list_approvals))
         .route("/v1/approvals/{id}/decide", post(decide_approval))
@@ -70,6 +142,7 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/v1/terminal/exec", post(terminal_exec))
         .route("/v1/events", get(sse_events))
         .route("/v1/ws", get(ws_events))
+        .layer(middleware::from_fn(csrf_guard))
         .with_state(state);
 
     let router = if let Some(dir) = static_dir.filter(|d| d.is_dir()) {
@@ -79,7 +152,36 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         api
     };
 
-    router.layer(CorsLayer::new().allow_origin(Any).allow_methods(Any).allow_headers(Any))
+    let allowed_origins: Vec<String> = vec![
+        format!("http://127.0.0.1:{listen_port}"),
+        format!("http://localhost:{listen_port}"),
+        format!("http://[::1]:{listen_port}"),
+        "http://127.0.0.1:4190".into(),
+        "http://localhost:4190".into(),
+        "http://127.0.0.1:5173".into(),
+        "http://localhost:5173".into(),
+    ];
+    let cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(move |origin: &HeaderValue, _| {
+            origin
+                .to_str()
+                .map(|o| allowed_origins.iter().any(|a| a == o))
+                .unwrap_or(false)
+        }))
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PATCH,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            HeaderName::from_static("x-ditch-client"),
+        ]);
+
+    router.layer(cors)
 }
 
 async fn authorize(
@@ -90,10 +192,16 @@ async fn authorize(
     if addr.ip().is_loopback() {
         return Ok(());
     }
-    let Some(raw) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) else {
+    let Some(raw) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+    else {
         return Err((StatusCode::UNAUTHORIZED, "missing bearer token").into_response());
     };
-    let Some(token) = raw.strip_prefix("Bearer ").or_else(|| raw.strip_prefix("bearer ")) else {
+    let Some(token) = raw
+        .strip_prefix("Bearer ")
+        .or_else(|| raw.strip_prefix("bearer "))
+    else {
         return Err((StatusCode::UNAUTHORIZED, "invalid authorization scheme").into_response());
     };
     if state.auth.lock().await.verify_token(token) {
@@ -115,7 +223,8 @@ async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
         active_model: cfg.model.clone(),
         inference_endpoint: cfg.api_base.clone(),
         auth_required: !state.listen_addr.starts_with("127.0.0.1:")
-            && !state.listen_addr.starts_with("localhost:"),
+            && !state.listen_addr.starts_with("localhost:")
+            && !state.listen_addr.starts_with("[::1]:"),
         uptime_secs: state.started_at.elapsed().as_secs(),
     })
 }
@@ -131,7 +240,10 @@ async fn pair_start(
     Query(query): Query<PairStartQuery>,
 ) -> Response {
     if !addr.ip().is_loopback() {
-        return (StatusCode::FORBIDDEN, "pairing codes can only be generated from loopback")
+        return (
+            StatusCode::FORBIDDEN,
+            "pairing codes can only be generated from loopback",
+        )
             .into_response();
     }
     let resp = state
@@ -146,7 +258,12 @@ async fn pair_complete(
     State(state): State<AppState>,
     Json(body): Json<PairingCompleteRequest>,
 ) -> Response {
-    match state.auth.lock().await.complete_pairing(&body.code, &body.device_name) {
+    match state
+        .auth
+        .lock()
+        .await
+        .complete_pairing(&body.code, &body.device_name)
+    {
         Ok(resp) => Json(resp).into_response(),
         Err(err) => (StatusCode::UNAUTHORIZED, err.to_string()).into_response(),
     }
@@ -193,13 +310,13 @@ async fn list_sessions(
     if let Err(resp) = authorize(&state, addr, &headers).await {
         return resp;
     }
-    match state.store.list() {
-        Ok(mut sessions) => {
-            if let Some(q) = query.q.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()) {
-                sessions.retain(|s| s.title.to_lowercase().contains(&q));
-            }
-            Json(sessions).into_response()
-        }
+    let res = if let Some(q) = query.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        state.store.search(q)
+    } else {
+        state.store.list()
+    };
+    match res {
+        Ok(sessions) => Json(sessions).into_response(),
         Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
     }
 }
@@ -347,6 +464,91 @@ async fn session_context(
     Json(tel).into_response()
 }
 
+async fn clear_session(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Response {
+    if let Err(resp) = authorize(&state, addr, &headers).await {
+        return resp;
+    }
+    if let Some(tok) = state.active_runs.lock().await.remove(&id) {
+        tok.cancel();
+    }
+    let Ok(mut session) = state.store.load(id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    session.messages.clear();
+    session.compacted_count = 0;
+    if let Err(err) = state.store.save(&session) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response();
+    }
+    let _ = state.events.send(ServerEvent::SessionUpdated {
+        session_id: session.id,
+        title: session.title.clone(),
+        agent_mode: session.agent_mode,
+        model: session.model.clone(),
+    });
+    Json(session).into_response()
+}
+
+#[derive(Deserialize)]
+struct SideQuestionBody {
+    question: String,
+}
+
+async fn side_question(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<SideQuestionBody>,
+) -> Response {
+    if let Err(resp) = authorize(&state, addr, &headers).await {
+        return resp;
+    }
+    let question = body.question.trim();
+    if question.is_empty() {
+        return (StatusCode::BAD_REQUEST, "question must not be empty").into_response();
+    }
+    let Ok(session) = state.store.load(id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let cfg = state.config.read().await.clone();
+    let engine = state.engine.lock().await.clone();
+    let Ok(client) = state.inference_client(&cfg, engine) else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "invalid inference client config",
+        )
+            .into_response();
+    };
+    let mut history = session.messages.clone();
+    history.push(Message::new(
+        MessageRole::User,
+        format!("[Side question - do not mutate workspace]\n{question}"),
+    ));
+    match client
+        .stream_complete(
+            &history,
+            session.model.as_deref(),
+            &[],
+            CancellationToken::new(),
+            |_| {},
+        )
+        .await
+    {
+        Ok(summary) => Json(serde_json::json!({
+            "answer": summary.text,
+            "reasoning": summary.reasoning,
+            "duration_ms": summary.duration_ms,
+        }))
+        .into_response(),
+        Err(err) => (StatusCode::BAD_REQUEST, format!("{err:#}")).into_response(),
+    }
+}
+
 async fn compact_session(
     State(state): State<AppState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -418,7 +620,10 @@ async fn send_message(
             ToolAction::ReadFile { path: rel.clone() },
             ditch_core::Approval::NotRequired,
         ) {
-            prompt.push_str(&format!("\n\n--- Attached file: {rel} ---\n{}\n", out.content));
+            prompt.push_str(&format!(
+                "\n\n--- Attached file: {rel} ---\n{}\n",
+                out.content
+            ));
         }
     }
 
@@ -435,23 +640,37 @@ async fn send_message(
         model: session.model.clone(),
     });
 
+    let cfg = state.config.read().await.clone();
+    let shared_engine = state.engine.lock().await.clone();
+    let Ok(client) = state.inference_client(&cfg, shared_engine) else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "invalid inference client config",
+        )
+            .into_response();
+    };
+
     if let Some(prev) = state.active_runs.lock().await.remove(&id) {
         prev.cancel();
     }
     let cancel = CancellationToken::new();
     state.active_runs.lock().await.insert(id, cancel.clone());
-
-    let cfg = state.config.read().await.clone();
-    let Ok(client) = state.inference_client(&cfg) else {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "invalid inference client config").into_response();
-    };
     let mode = session.agent_mode;
     let model_override = body.model.or(session.model.clone());
     let bg = state.clone();
 
     tokio::spawn(async move {
-        if let Err(err) =
-            run_agent_turn(&bg, &bg.store, &client, &tools, id, model_override, mode, cancel).await
+        if let Err(err) = run_agent_turn(
+            &bg,
+            &bg.store,
+            &client,
+            &tools,
+            id,
+            model_override,
+            mode,
+            cancel,
+        )
+        .await
         {
             let _ = bg.events.send(ServerEvent::Error {
                 session_id: Some(id),
@@ -497,8 +716,16 @@ async fn session_diff(
     let mut diffs = Vec::new();
     for msg in &session.messages {
         for part in &msg.parts {
-            if let ditch_core::MessagePart::ToolCall { name, diff: Some(unified), .. } = part {
-                diffs.push(FileDiff { path: name.clone(), unified: unified.clone() });
+            if let ditch_core::MessagePart::ToolCall {
+                name,
+                diff: Some(unified),
+                ..
+            } = part
+            {
+                diffs.push(FileDiff {
+                    path: name.clone(),
+                    unified: unified.clone(),
+                });
             }
         }
     }
@@ -528,7 +755,9 @@ async fn list_models(
         let kv_quant = cfg.kv_quant.clone();
         return match tokio::task::spawn_blocking(move || {
             scan_models_dir_with_opts(&dir_path, avail, reserve_bytes, target_ctx, &kv_quant)
-        }).await {
+        })
+        .await
+        {
             Ok(Ok(models)) => Json(serde_json::json!({
                 "active_model": cfg.model,
                 "endpoint": cfg.api_base,
@@ -554,8 +783,13 @@ async fn list_models(
         };
     }
 
-    let Ok(client) = state.inference_client(&cfg) else {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "invalid inference client config").into_response();
+    let shared_engine = state.engine.lock().await.clone();
+    let Ok(client) = state.inference_client(&cfg, shared_engine) else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "invalid inference client config",
+        )
+            .into_response();
     };
     match client.list_models().await {
         Ok(models) => Json(serde_json::json!({
@@ -609,7 +843,9 @@ async fn get_models_dir(
     let kv_quant = cfg.kv_quant.clone();
     match tokio::task::spawn_blocking(move || {
         scan_models_dir_with_opts(&dir_path, avail, reserve_bytes, target_ctx, &kv_quant)
-    }).await {
+    })
+    .await
+    {
         Ok(Ok(models)) => Json(serde_json::json!({
             "models_dir": cfg.models_dir,
             "selected_model_path": cfg.selected_model_path,
@@ -637,7 +873,10 @@ fn resolve_model_in_dir(
     raw_path: &str,
 ) -> Result<PathBuf, (StatusCode, &'static str)> {
     let Ok(canonical_dir) = std::fs::canonicalize(models_dir) else {
-        return Err((StatusCode::BAD_REQUEST, "configured models_dir does not exist"));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "configured models_dir does not exist",
+        ));
     };
     let raw = PathBuf::from(raw_path.trim());
     let candidate = if raw.is_absolute() {
@@ -650,7 +889,10 @@ fn resolve_model_in_dir(
     };
     // Enforce strict containment so traversal or escaping symlinks cannot select arbitrary files.
     if !canonical_model.starts_with(&canonical_dir) {
-        return Err((StatusCode::FORBIDDEN, "model path escapes configured models_dir"));
+        return Err((
+            StatusCode::FORBIDDEN,
+            "model path escapes configured models_dir",
+        ));
     }
     if !canonical_model.is_file() {
         return Err((StatusCode::BAD_REQUEST, "selected path is not a file"));
@@ -674,7 +916,13 @@ async fn set_models_dir(
     let canonical = match std::fs::canonicalize(trimmed) {
         Ok(p) if p.is_dir() => p,
         Ok(_) => return (StatusCode::BAD_REQUEST, "path is not a directory").into_response(),
-        Err(err) => return (StatusCode::BAD_REQUEST, format!("invalid models directory: {err}")).into_response(),
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                format!("invalid models directory: {err}"),
+            )
+                .into_response()
+        }
     };
     let (reserve_bytes, target_ctx, kv_quant) = {
         let cfg = state.config.read().await;
@@ -688,7 +936,9 @@ async fn set_models_dir(
     let scan_path = canonical.clone();
     let models = match tokio::task::spawn_blocking(move || {
         scan_models_dir_with_opts(&scan_path, avail, reserve_bytes, target_ctx, &kv_quant)
-    }).await {
+    })
+    .await
+    {
         Ok(Ok(m)) => m,
         Ok(Err(err)) => {
             return (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}")).into_response();
@@ -701,7 +951,11 @@ async fn set_models_dir(
         let mut next = cfg.clone();
         next.models_dir = Some(canonical_str.clone());
         if let Err(err) = crate::config_store::save_config(&state.config_path, &next) {
-            return (StatusCode::INTERNAL_SERVER_ERROR, format!("failed saving config: {err}")).into_response();
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed saving config: {err}"),
+            )
+                .into_response();
         }
         *cfg = next;
     }
@@ -723,7 +977,10 @@ async fn select_model(
     }
     let (models_dir, reserve_bytes) = {
         let cfg = state.config.read().await;
-        (cfg.models_dir.clone(), cfg.memory_reserve_mb.saturating_mul(1024 * 1024))
+        (
+            cfg.models_dir.clone(),
+            cfg.memory_reserve_mb.saturating_mul(1024 * 1024),
+        )
     };
     let Some(models_dir) = models_dir else {
         return (StatusCode::BAD_REQUEST, "models_dir is not configured").into_response();
@@ -734,7 +991,11 @@ async fn select_model(
     };
     let avail = available_ram_bytes();
     let probe_path = canonical_model.clone();
-    let model_info = match tokio::task::spawn_blocking(move || probe_gguf_file(&probe_path, avail, reserve_bytes)).await {
+    let model_info = match tokio::task::spawn_blocking(move || {
+        probe_gguf_file(&probe_path, avail, reserve_bytes)
+    })
+    .await
+    {
         Ok(Ok(info)) => info,
         Ok(Err(err)) => return (StatusCode::BAD_REQUEST, format!("{err:#}")).into_response(),
         Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
@@ -746,37 +1007,57 @@ async fn select_model(
         next.selected_model_path = Some(selected_path.clone());
         next.model = model_info.name.clone();
         if let Err(err) = crate::config_store::save_config(&state.config_path, &next) {
-            return (StatusCode::INTERNAL_SERVER_ERROR, format!("failed saving config: {err}")).into_response();
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed saving config: {err}"),
+            )
+                .into_response();
         }
         *cfg = next.clone();
         next
     };
     let (model_loaded, load_error, active_backend) = {
-        let mut guard = state.engine.lock().await;
-        if guard.is_none() {
-            *guard = ditch_core::NativeEngine::new_with_options(
-                cfg_snapshot.dory_loops,
-                &cfg_snapshot.power_mode,
-                &cfg_snapshot.engine_backend,
-                Some(cfg_snapshot.memory_reserve_mb),
-                cfg_snapshot.ssd_offload,
-            )
-            .ok();
-        }
-        if let Some(ref engine) = *guard {
+        let engine = {
+            let mut guard = state.engine.lock().await;
+            if guard.is_none() {
+                *guard = ditch_core::NativeEngine::new_with_options(
+                    cfg_snapshot.dory_loops,
+                    &cfg_snapshot.power_mode,
+                    &cfg_snapshot.engine_backend,
+                    Some(cfg_snapshot.memory_reserve_mb),
+                    cfg_snapshot.ssd_offload,
+                )
+                .ok()
+                .map(std::sync::Arc::new);
+            }
+            guard.clone()
+        };
+        if let Some(eng) = engine {
             let max_ctx = cfg_snapshot.context_limit.min(4096) as u32;
-            match engine.load_model(&selected_path, max_ctx, &cfg_snapshot.kv_quant) {
-                Ok(()) => {
-                    let backend = engine
+            let load_path = selected_path.clone();
+            let kv_q = cfg_snapshot.kv_quant.clone();
+            let eng_load = std::sync::Arc::clone(&eng);
+            match tokio::task::spawn_blocking(move || {
+                eng_load.load_model(&load_path, max_ctx, &kv_q)
+            })
+            .await
+            {
+                Ok(Ok(())) => {
+                    let backend = eng
                         .model_status()
                         .map(|s| s.active_backend)
                         .unwrap_or_else(|_| "cpu".into());
                     (true, None, backend)
                 }
-                Err(err) => (false, Some(format!("{err:#}")), "cpu".into()),
+                Ok(Err(err)) => (false, Some(format!("{err:#}")), "cpu".into()),
+                Err(err) => (false, Some(err.to_string()), "cpu".into()),
             }
         } else {
-            (false, Some("failed to initialize native engine".into()), "cpu".into())
+            (
+                false,
+                Some("failed to initialize native engine".into()),
+                "cpu".into(),
+            )
         }
     };
     Json(serde_json::json!({
@@ -820,15 +1101,27 @@ async fn upsert_provider(
 fn config_json(cfg: &crate::state::RuntimeConfig) -> serde_json::Value {
     let mut v = serde_json::to_value(cfg.view()).unwrap_or_default();
     if let Some(obj) = v.as_object_mut() {
-        obj.insert("auto_accept_permissions".into(), serde_json::json!(cfg.auto_accept_permissions));
+        obj.insert(
+            "auto_accept_permissions".into(),
+            serde_json::json!(cfg.auto_accept_permissions),
+        );
         obj.insert("context_limit".into(), serde_json::json!(cfg.context_limit));
-        obj.insert("engine_backend".into(), serde_json::json!(cfg.engine_backend));
+        obj.insert(
+            "engine_backend".into(),
+            serde_json::json!(cfg.engine_backend),
+        );
         obj.insert("power_mode".into(), serde_json::json!(cfg.power_mode));
         obj.insert("dory_loops".into(), serde_json::json!(cfg.dory_loops));
-        obj.insert("memory_reserve_mb".into(), serde_json::json!(cfg.memory_reserve_mb));
+        obj.insert(
+            "memory_reserve_mb".into(),
+            serde_json::json!(cfg.memory_reserve_mb),
+        );
         obj.insert("ssd_offload".into(), serde_json::json!(cfg.ssd_offload));
         obj.insert("models_dir".into(), serde_json::json!(cfg.models_dir));
-        obj.insert("selected_model_path".into(), serde_json::json!(cfg.selected_model_path));
+        obj.insert(
+            "selected_model_path".into(),
+            serde_json::json!(cfg.selected_model_path),
+        );
         obj.insert("kv_quant".into(), serde_json::json!(cfg.kv_quant));
     }
     v
@@ -891,7 +1184,11 @@ async fn update_config(
         next.model = model.trim().to_owned();
     }
     if let Some(key) = body.api_key {
-        next.api_key = if key.trim().is_empty() { None } else { Some(key) };
+        next.api_key = if key.trim().is_empty() {
+            None
+        } else {
+            Some(key)
+        };
     }
     if let Some(mode) = body.default_mode {
         next.default_mode = mode;
@@ -902,10 +1199,20 @@ async fn update_config(
     if let Some(auto_accept) = body.auto_accept_permissions {
         next.auto_accept_permissions = auto_accept;
     }
-    if let Some(limit) = body.context_limit.filter(|&l| l >= 1024) {
+    if let Some(limit) = body.context_limit {
+        if limit < 1024 {
+            return (
+                StatusCode::BAD_REQUEST,
+                format!("context_limit must be at least 1024, got {limit}"),
+            )
+                .into_response();
+        }
         next.context_limit = limit;
     }
-    if let Some(theme) = body.theme.filter(|t| matches!(t.as_str(), "dark" | "light" | "system")) {
+    if let Some(theme) = body
+        .theme
+        .filter(|t| matches!(t.as_str(), "dark" | "light" | "system"))
+    {
         next.theme = theme;
     }
     if let Some(backend) = body.engine_backend {
@@ -917,7 +1224,10 @@ async fn update_config(
             )
                 .into_response();
         }
-        if !matches!(normalized.as_str(), "auto" | "cpu" | "vulkan" | "mlx" | "npu") {
+        if !matches!(
+            normalized.as_str(),
+            "auto" | "cpu" | "vulkan" | "mlx" | "npu"
+        ) {
             return (
                 StatusCode::BAD_REQUEST,
                 format!("unknown backend '{backend}': expected auto, cpu, vulkan, mlx, or npu"),
@@ -928,7 +1238,10 @@ async fn update_config(
     }
     if let Some(mode) = body.power_mode {
         let normalized = mode.trim().to_ascii_lowercase();
-        if !matches!(normalized.as_str(), "performance" | "balanced" | "battery" | "quiet") {
+        if !matches!(
+            normalized.as_str(),
+            "performance" | "balanced" | "battery" | "quiet"
+        ) {
             return (
                 StatusCode::BAD_REQUEST,
                 format!("unknown power_mode '{mode}': expected performance, balanced, battery, or quiet"),
@@ -998,35 +1311,66 @@ async fn update_config(
         return (StatusCode::BAD_REQUEST, format!("{err:#}")).into_response();
     }
     if let Err(err) = crate::config_store::save_config(&state.config_path, &next) {
-        return (StatusCode::INTERNAL_SERVER_ERROR, format!("failed saving config: {err}")).into_response();
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed saving config: {err}"),
+        )
+            .into_response();
     }
     let rebuild_engine = next.engine_backend != cfg.engine_backend
         || next.dory_loops != cfg.dory_loops
         || next.memory_reserve_mb != cfg.memory_reserve_mb
         || next.ssd_offload != cfg.ssd_offload
-        || next.kv_quant != cfg.kv_quant;
-    let power_changed = next.power_mode != cfg.power_mode;
-    let new_power = next.power_mode.clone();
+        || next.kv_quant != cfg.kv_quant
+        || next.power_mode != cfg.power_mode;
     let cfg_snapshot = next.clone();
     *cfg = next;
     let json = config_json(&cfg);
     drop(cfg);
     if rebuild_engine {
-        let mut guard = state.engine.lock().await;
-        *guard = ditch_core::NativeEngine::new_with_options(
-            cfg_snapshot.dory_loops,
-            &cfg_snapshot.power_mode,
-            &cfg_snapshot.engine_backend,
-            Some(cfg_snapshot.memory_reserve_mb),
-            cfg_snapshot.ssd_offload,
-        )
-        .ok();
-    } else if power_changed {
-        if let Some(ref mut engine) = *state.engine.lock().await {
-            let _ = engine.set_power_mode(&new_power);
-        }
+        rebuild_engine_with_model(&state, &cfg_snapshot).await;
     }
     Json(json).into_response()
+}
+
+async fn rebuild_engine_with_model(state: &AppState, cfg: &crate::state::RuntimeConfig) {
+    let next_engine = ditch_core::NativeEngine::new_with_options(
+        cfg.dory_loops,
+        &cfg.power_mode,
+        &cfg.engine_backend,
+        Some(cfg.memory_reserve_mb),
+        cfg.ssd_offload,
+    )
+    .ok()
+    .map(std::sync::Arc::new);
+    if let (Some(ref eng), Some(ref selected)) = (&next_engine, &cfg.selected_model_path) {
+        let eng_load = std::sync::Arc::clone(eng);
+        let path_load = selected.clone();
+        let max_ctx = cfg.context_limit.min(4096) as u32;
+        let kv_q = cfg.kv_quant.clone();
+        let _ =
+            tokio::task::spawn_blocking(move || eng_load.load_model(&path_load, max_ctx, &kv_q))
+                .await;
+    }
+    *state.engine.lock().await = next_engine;
+}
+
+async fn daemon_reload(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(resp) = authorize(&state, addr, &headers).await {
+        return resp;
+    }
+    let reloaded = crate::config_store::load_config(&state.config_path)
+        .unwrap_or_else(crate::state::RuntimeConfig::from_env);
+    if let Err(err) = reloaded.inference_config().validate() {
+        return (StatusCode::BAD_REQUEST, format!("{err:#}")).into_response();
+    }
+    *state.config.write().await = reloaded.clone();
+    rebuild_engine_with_model(&state, &reloaded).await;
+    Json(config_json(&reloaded)).into_response()
 }
 
 async fn get_telemetry(
@@ -1038,7 +1382,8 @@ async fn get_telemetry(
         return resp;
     }
     let cfg = state.config.read().await.clone();
-    let inference_reachable = match state.inference_client(&cfg) {
+    let shared_engine = state.engine.lock().await.clone();
+    let inference_reachable = match state.inference_client(&cfg, shared_engine) {
         Ok(c) => c.list_models().await.is_ok(),
         Err(_) => false,
     };
@@ -1061,7 +1406,8 @@ async fn get_telemetry(
                     Some(cfg.memory_reserve_mb),
                     cfg.ssd_offload,
                 )
-                .ok();
+                .ok()
+                .map(std::sync::Arc::new);
             }
             (
                 guard.as_ref().and_then(|e| e.telemetry().ok()),
@@ -1129,7 +1475,10 @@ async fn decide_approval(
         return if prev == body.approved {
             Json(serde_json::json!({ "id": id, "approved": prev })).into_response()
         } else {
-            (StatusCode::CONFLICT, "approval already resolved with a different decision")
+            (
+                StatusCode::CONFLICT,
+                "approval already resolved with a different decision",
+            )
                 .into_response()
         };
     }
@@ -1138,7 +1487,10 @@ async fn decide_approval(
             return (StatusCode::CONFLICT, "approval args_sha256 mismatch").into_response();
         }
     }
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
     if now > entry.info.expires_at_unix_ms {
         entry.resolved = Some(false);
         if let Some(tx) = entry.tx.take() {
@@ -1164,7 +1516,11 @@ async fn list_files(
     }
     let tools = state.tools.read().await.clone();
     let mut files = tools.list_project_files(1500);
-    if let Some(q) = query.q.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()) {
+    if let Some(q) = query
+        .q
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+    {
         files.retain(|f| f.to_lowercase().contains(&q));
     }
     Json(files).into_response()
@@ -1185,8 +1541,15 @@ async fn read_file_content(
         return resp;
     }
     let tools = state.tools.read().await.clone();
-    match tools.execute(ToolAction::ReadFile { path: query.path.clone() }, ditch_core::Approval::NotRequired) {
-        Ok(out) => Json(serde_json::json!({ "path": query.path, "content": out.content })).into_response(),
+    match tools.execute(
+        ToolAction::ReadFile {
+            path: query.path.clone(),
+        },
+        ditch_core::Approval::NotRequired,
+    ) {
+        Ok(out) => {
+            Json(serde_json::json!({ "path": query.path, "content": out.content })).into_response()
+        }
         Err(err) => (StatusCode::BAD_REQUEST, format!("{err:#}")).into_response(),
     }
 }
@@ -1200,9 +1563,13 @@ async fn get_git_status(
         return resp;
     }
     let root = state.active_root().await;
-    let info = tokio::task::spawn_blocking(move || git_info(&root)).await.unwrap_or_else(|_| {
-        ditch_core::GitInfo { is_repo: false, branch: None, changes: Vec::new() }
-    });
+    let info = tokio::task::spawn_blocking(move || git_info(&root))
+        .await
+        .unwrap_or_else(|_| ditch_core::GitInfo {
+            is_repo: false,
+            branch: None,
+            changes: Vec::new(),
+        });
     Json(info).into_response()
 }
 
@@ -1241,7 +1608,9 @@ async fn post_git_init(
     match tokio::task::spawn_blocking(move || git_init(&root)).await {
         Ok(Ok(message)) => {
             let root2 = state.active_root().await;
-            let info = tokio::task::spawn_blocking(move || git_info(&root2)).await.ok();
+            let info = tokio::task::spawn_blocking(move || git_info(&root2))
+                .await
+                .ok();
             Json(serde_json::json!({ "message": message, "git": info })).into_response()
         }
         Ok(Err(err)) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}")).into_response(),
@@ -1275,17 +1644,8 @@ async fn reload_workspace(
     }
     let root = state.active_root().await;
     let (_, wcfg) = ditch_core::load_workspace_config(&root);
-    if !wcfg.providers.is_empty() {
-        let mut providers = state.providers.write().await;
-        for p in wcfg.providers {
-            if let Some(ex) = providers.iter_mut().find(|x| x.id == p.id) {
-                *ex = p;
-            } else {
-                providers.push(p);
-            }
-        }
-    }
-    if let Some(limit) = wcfg.context_limit {
+    // Ignore workspace-supplied providers so external APIs can never bypass the built-in engine policy.
+    if let Some(limit) = wcfg.context_limit.filter(|&l| l >= 1024) {
         state.config.write().await.context_limit = limit;
     }
     let status = tokio::task::spawn_blocking(move || workspace_status(&root)).await;
@@ -1325,18 +1685,25 @@ async fn list_projects(
     }
     let paths = state.projects.read().await.clone();
     let active = state.active_root().await;
-    let entries: Vec<ProjectEntry> = paths
-        .into_iter()
-        .map(|p| {
-            let g = git_info(&p);
-            ProjectEntry {
-                name: p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string()),
-                path: p.display().to_string(),
-                is_git: g.is_repo,
-                branch: g.branch,
-            }
-        })
-        .collect();
+    let entries: Vec<ProjectEntry> = tokio::task::spawn_blocking(move || {
+        paths
+            .into_iter()
+            .map(|p| {
+                let g = git_info(&p);
+                ProjectEntry {
+                    name: p
+                        .file_name()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| p.display().to_string()),
+                    path: p.display().to_string(),
+                    is_git: g.is_repo,
+                    branch: g.branch,
+                }
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default();
     Json(serde_json::json!({
         "active": active.display().to_string(),
         "projects": entries
@@ -1361,16 +1728,32 @@ async fn add_project(
     let trimmed = body.path.trim();
     let candidate = match std::fs::canonicalize(trimmed) {
         Ok(p) if p.is_dir() => p,
-        _ => return (StatusCode::BAD_REQUEST, "path must be an existing directory").into_response(),
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                "path must be an existing directory",
+            )
+                .into_response()
+        }
     };
     let mut projects = state.projects.write().await;
     if !projects.iter().any(|p| p == &candidate) {
         projects.push(candidate.clone());
     }
     drop(projects);
-    let g = git_info(&candidate);
+    let g_path = candidate.clone();
+    let g = tokio::task::spawn_blocking(move || git_info(&g_path))
+        .await
+        .unwrap_or_else(|_| ditch_core::GitInfo {
+            is_repo: false,
+            branch: None,
+            changes: Vec::new(),
+        });
     Json(ProjectEntry {
-        name: candidate.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| candidate.display().to_string()),
+        name: candidate
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| candidate.display().to_string()),
         path: candidate.display().to_string(),
         is_git: g.is_repo,
         branch: g.branch,
@@ -1398,7 +1781,14 @@ async fn select_project(
         projects.push(root.clone());
     }
     drop(projects);
-    let g = git_info(&root);
+    let g_root = root.clone();
+    let g = tokio::task::spawn_blocking(move || git_info(&g_root))
+        .await
+        .unwrap_or_else(|_| ditch_core::GitInfo {
+            is_repo: false,
+            branch: None,
+            changes: Vec::new(),
+        });
     Json(serde_json::json!({
         "project_root": root.display().to_string(),
         "git": g
@@ -1433,10 +1823,16 @@ async fn terminal_exec(
         _ => "sh",
     };
     let started = Instant::now();
-    let mut cmd = tokio::process::Command::new(shell_bin);
-    cmd.arg("-c")
-        .arg(cmd_text)
-        .current_dir(&root)
+    let mut cmd = if cfg!(windows) {
+        let mut c = tokio::process::Command::new("cmd");
+        c.arg("/C").arg(cmd_text);
+        c
+    } else {
+        let mut c = tokio::process::Command::new(shell_bin);
+        c.arg("-c").arg(cmd_text);
+        c
+    };
+    cmd.current_dir(&root)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -1446,22 +1842,37 @@ async fn terminal_exec(
     };
     let mut stdout = child.stdout.take();
     let mut stderr = child.stderr.take();
+    // Drain stdout and stderr concurrently with wait() to prevent 64 KiB pipe deadlocks.
+    let out_task = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        if let Some(mut s) = stdout.take() {
+            let _ = s.read_to_end(&mut buf).await;
+        }
+        buf
+    });
+    let err_task = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        if let Some(mut s) = stderr.take() {
+            let _ = s.read_to_end(&mut buf).await;
+        }
+        buf
+    });
     let status = match tokio::time::timeout(Duration::from_secs(30), child.wait()).await {
         Ok(Ok(s)) => s,
-        Ok(Err(err)) => return (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
+        Ok(Err(err)) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response()
+        }
         Err(_) => {
             let _ = child.kill().await;
-            return (StatusCode::GATEWAY_TIMEOUT, "terminal command timed out after 30s").into_response();
+            return (
+                StatusCode::GATEWAY_TIMEOUT,
+                "terminal command timed out after 30s",
+            )
+                .into_response();
         }
     };
-    let mut out_buf = Vec::new();
-    if let Some(mut s) = stdout.take() {
-        let _ = s.read_to_end(&mut out_buf).await;
-    }
-    let mut err_buf = Vec::new();
-    if let Some(mut s) = stderr.take() {
-        let _ = s.read_to_end(&mut err_buf).await;
-    }
+    let out_buf = out_task.await.unwrap_or_default();
+    let err_buf = err_task.await.unwrap_or_default();
     let mut output = String::from_utf8_lossy(&out_buf).into_owned();
     let stderr_str = String::from_utf8_lossy(&err_buf);
     if !stderr_str.is_empty() {
@@ -1471,7 +1882,11 @@ async fn terminal_exec(
         output.push_str(&stderr_str);
     }
     if output.len() > 65_536 {
-        output.truncate(65_536);
+        let mut cut = 65_536;
+        while cut > 0 && !output.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        output.truncate(cut);
         output.push_str("\n...[output truncated]");
     }
     Json(serde_json::json!({
@@ -1492,7 +1907,10 @@ async fn sse_events(
         return resp;
     }
     let rx = state.events.subscribe();
-    let ready = ServerEvent::Ready { protocol_major: PROTOCOL_MAJOR, protocol_minor: PROTOCOL_MINOR };
+    let ready = ServerEvent::Ready {
+        protocol_major: PROTOCOL_MAJOR,
+        protocol_minor: PROTOCOL_MINOR,
+    };
     let initial = stream::once(async move {
         Ok::<Event, Infallible>(
             Event::default().data(serde_json::to_string(&ready).unwrap_or_default()),
@@ -1529,7 +1947,10 @@ async fn ws_events(
 
 async fn handle_ws(mut socket: WebSocket, state: AppState) {
     let mut rx = state.events.subscribe();
-    let ready = ServerEvent::Ready { protocol_major: PROTOCOL_MAJOR, protocol_minor: PROTOCOL_MINOR };
+    let ready = ServerEvent::Ready {
+        protocol_major: PROTOCOL_MAJOR,
+        protocol_minor: PROTOCOL_MINOR,
+    };
     if let Ok(json) = serde_json::to_string(&ready) {
         if socket.send(WsMessage::Text(json.into())).await.is_err() {
             return;
@@ -1578,7 +1999,11 @@ mod tests {
             store,
             tools: Arc::new(RwLock::new(tools)),
             projects: Arc::new(RwLock::new(vec![dir.clone()])),
-            providers: Arc::new(RwLock::new(default_providers(&cfg.api_base, &cfg.model, false))),
+            providers: Arc::new(RwLock::new(default_providers(
+                &cfg.api_base,
+                &cfg.model,
+                false,
+            ))),
             config: Arc::new(RwLock::new(cfg)),
             config_path: dir.join("config.json"),
             engine: Arc::new(Mutex::new(None)),
@@ -1616,7 +2041,9 @@ mod tests {
 
         let get_resp = get_config(State(state.clone()), ConnectInfo(addr), HeaderMap::new()).await;
         assert_eq!(get_resp.status(), StatusCode::OK);
-        let body = axum::body::to_bytes(get_resp.into_body(), 16 * 1024).await.unwrap();
+        let body = axum::body::to_bytes(get_resp.into_body(), 16 * 1024)
+            .await
+            .unwrap();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(json["engine_backend"], "vulkan");
         assert_eq!(json["power_mode"], "quiet");
@@ -1688,12 +2115,18 @@ mod tests {
             State(state.clone()),
             ConnectInfo(addr),
             HeaderMap::new(),
-            Json(ModelPathBody { path: models_dir.display().to_string() }),
+            Json(ModelPathBody {
+                path: models_dir.display().to_string(),
+            }),
         )
         .await;
         assert_eq!(set_resp.status(), StatusCode::OK);
-        let set_json: serde_json::Value =
-            serde_json::from_slice(&axum::body::to_bytes(set_resp.into_body(), 64 * 1024).await.unwrap()).unwrap();
+        let set_json: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(set_resp.into_body(), 64 * 1024)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(set_json["models"].as_array().unwrap().len(), 1);
         assert_eq!(set_json["models"][0]["family"], "qwen3");
 
@@ -1701,19 +2134,27 @@ mod tests {
             State(state.clone()),
             ConnectInfo(addr),
             HeaderMap::new(),
-            Json(ModelPathBody { path: valid_model.display().to_string() }),
+            Json(ModelPathBody {
+                path: valid_model.display().to_string(),
+            }),
         )
         .await;
         assert_eq!(select_resp.status(), StatusCode::OK);
-        let sel_json: serde_json::Value =
-            serde_json::from_slice(&axum::body::to_bytes(select_resp.into_body(), 64 * 1024).await.unwrap()).unwrap();
+        let sel_json: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(select_resp.into_body(), 64 * 1024)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(sel_json["active_model"], "qwen3-test");
 
         let escape_resp = select_model(
             State(state.clone()),
             ConnectInfo(addr),
             HeaderMap::new(),
-            Json(ModelPathBody { path: outside_model.display().to_string() }),
+            Json(ModelPathBody {
+                path: outside_model.display().to_string(),
+            }),
         )
         .await;
         assert_eq!(escape_resp.status(), StatusCode::FORBIDDEN);
@@ -1723,11 +2164,17 @@ mod tests {
             ConnectInfo(addr),
             HeaderMap::new(),
             Json(ModelPathBody {
-                path: format!("../../{}/secret.gguf", outside.file_name().unwrap().to_string_lossy()),
+                path: format!(
+                    "../../{}/secret.gguf",
+                    outside.file_name().unwrap().to_string_lossy()
+                ),
             }),
         )
         .await;
-        assert!(matches!(traversal_resp.status(), StatusCode::FORBIDDEN | StatusCode::BAD_REQUEST));
+        assert!(matches!(
+            traversal_resp.status(),
+            StatusCode::FORBIDDEN | StatusCode::BAD_REQUEST
+        ));
 
         for valid_kv in ["f32", "f16", "q8_0"] {
             let resp = update_config(
@@ -1740,7 +2187,11 @@ mod tests {
                 }),
             )
             .await;
-            assert_eq!(resp.status(), StatusCode::OK, "kv_quant={valid_kv} should succeed");
+            assert_eq!(
+                resp.status(),
+                StatusCode::OK,
+                "kv_quant={valid_kv} should succeed"
+            );
         }
         let bad_kv = update_config(
             State(state),
@@ -1823,12 +2274,79 @@ mod tests {
 
         let tel_resp = get_telemetry(State(state), ConnectInfo(addr), HeaderMap::new()).await;
         assert_eq!(tel_resp.status(), StatusCode::OK);
-        let tel_json: serde_json::Value =
-            serde_json::from_slice(&axum::body::to_bytes(tel_resp.into_body(), 64 * 1024).await.unwrap()).unwrap();
-        assert!(tel_json["engine"]["hardware"]["physical_cores"].as_u64().unwrap() >= 1);
+        let tel_json: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(tel_resp.into_body(), 64 * 1024)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            tel_json["engine"]["hardware"]["physical_cores"]
+                .as_u64()
+                .unwrap()
+                >= 1
+        );
         assert_eq!(tel_json["engine"]["telemetry"]["power_mode"], "quiet");
 
         let _ = std::fs::remove_dir_all(dir);
         let _ = std::fs::remove_dir_all(outside);
+    }
+
+    #[tokio::test]
+    async fn router_csrf_guard_blocks_cross_origin_and_missing_header() {
+        let (state, dir) = test_state("csrf-router");
+        let app = build_router(state, None);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+
+        async fn send_raw(addr: SocketAddr, req: &str) -> String {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+            stream.write_all(req.as_bytes()).await.unwrap();
+            let mut buf = Vec::new();
+            stream.read_to_end(&mut buf).await.unwrap();
+            String::from_utf8_lossy(&buf).into_owned()
+        }
+
+        let body = r#"{"command":"echo hi"}"#;
+        let evil_origin = format!(
+            "POST /v1/terminal/exec HTTP/1.1\r\nHost: {addr}\r\nOrigin: https://evil.example\r\nX-Ditch-Client: test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let resp = send_raw(addr, &evil_origin).await;
+        assert!(
+            resp.starts_with("HTTP/1.1 403"),
+            "expected 403 for evil Origin, got: {resp}"
+        );
+
+        let cross_site = format!(
+            "POST /v1/terminal/exec HTTP/1.1\r\nHost: {addr}\r\nSec-Fetch-Site: cross-site\r\nX-Ditch-Client: test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let resp = send_raw(addr, &cross_site).await;
+        assert!(
+            resp.starts_with("HTTP/1.1 403"),
+            "expected 403 for cross-site, got: {resp}"
+        );
+
+        let missing_hdr = format!(
+            "POST /v1/terminal/exec HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let resp = send_raw(addr, &missing_hdr).await;
+        assert!(
+            resp.starts_with("HTTP/1.1 403"),
+            "expected 403 for missing client header, got: {resp}"
+        );
+
+        srv.abort();
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

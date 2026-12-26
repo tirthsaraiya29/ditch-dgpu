@@ -1,17 +1,24 @@
 package com.ditchdgpu.mobile.ui
 
 import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.Build
+import androidx.core.app.NotificationCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ditchdgpu.mobile.data.*
 import com.ditchdgpu.mobile.ui.theme.ThemeMode
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 data class UiState(
     val serverId: String = SampleData.defaultServerId,
@@ -31,8 +38,13 @@ data class UiState(
     val sessions: List<DitchSession> = emptyList(),
     val activeSession: DitchSession? = null,
     val selectedAgent: String = "Build",
-    val selectedModel: String = SampleData.models.first(),
-    val availableModels: List<String> = SampleData.models,
+    val selectedModel: String = "Not selected",
+    val availableModels: List<String> = emptyList(),
+    val availableFiles: List<String> = emptyList(),
+    val attachments: List<String> = emptyList(),
+    val openSessionIds: Set<String> = emptySet(),
+    val callHistory: List<String> = emptyList(),
+    val previewLinksInApp: Boolean = true,
     val modelsLoading: Boolean = false,
     val streamingText: String = "",
     val streamingReasoning: String = "",
@@ -55,7 +67,7 @@ data class UiState(
     val connectionsLoading: Boolean = false,
     val connections: List<ConnectionEntry> = emptyList(),
     val modelFilterMode: ModelFilterMode = ModelFilterMode.Hide,
-    val modelToggles: Map<String, Boolean> = SampleData.models.associateWith { true },
+    val modelToggles: Map<String, Boolean> = emptyMap(),
     val enableVoice: Boolean = false,
     val notificationsEnabled: Boolean = true,
     val notifyAbout: String = "Everything",
@@ -129,6 +141,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             notifyAbout = store.notifyAbout,
             slowMotion = store.slowMotion,
             soundVolume = store.soundVolume,
+            modelToggles = store.modelToggles,
+            openSessionIds = store.openSessionIds,
+            callHistory = store.callHistory,
+            previewLinksInApp = store.getFlag("previewLinksInApp", true),
             hideUnusedModels = store.getFlag("hideUnusedModels", true),
             autoAcceptPermissions = store.getFlag("autoAcceptPermissions", false),
             backgroundCallShortcut = store.getFlag("backgroundCallShortcut", true),
@@ -151,9 +167,84 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     init {
+        DiagnosticsLog.enabled = store.getFlag("recordDiagnostics", true)
         if (store.isPaired()) {
             refreshAll()
             startEvents()
+        }
+    }
+
+    private fun playToneIfEnabled(kind: String) {
+        val s = _state.value
+        val allow = when (kind) {
+            "send" -> s.soundEffects && s.sendSound
+            "demo" -> s.demoCallAudio
+            else -> s.soundEffects
+        }
+        if (!allow || s.soundVolume <= 0.01f) return
+        val vol = (s.soundVolume * 100f).toInt().coerceIn(1, 100)
+        runCatching {
+            val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, vol)
+            val tone = when (kind) {
+                "send" -> ToneGenerator.TONE_PROP_BEEP
+                "demo" -> ToneGenerator.TONE_PROP_BEEP2
+                else -> ToneGenerator.TONE_PROP_ACK
+            }
+            tg.startTone(tone, 90)
+        }
+    }
+
+    private fun maybeNotify(category: String, title: String, body: String) {
+        val s = _state.value
+        if (!s.notificationsEnabled) return
+        val allow = when (s.notifyAbout) {
+            "Muted" -> false
+            "Approvals & Errors" -> category == "approval" || category == "error"
+            "Completions Only" -> category == "completion"
+            else -> true
+        }
+        if (!allow) return
+        runCatching {
+            val ctx = getApplication<Application>()
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val chId = "ditch_companion"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                nm.createNotificationChannel(
+                    NotificationChannel(chId, "Ditch dGPU", NotificationManager.IMPORTANCE_DEFAULT)
+                )
+            }
+            val n = NotificationCompat.Builder(ctx, chId)
+                .setSmallIcon(android.R.drawable.stat_notify_chat)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setAutoCancel(true)
+                .build()
+            nm.notify((System.currentTimeMillis() % Int.MAX_VALUE).toInt(), n)
+        }
+    }
+
+    fun recordCallEvent(entry: String) {
+        val next = (_state.value.callHistory + entry).takeLast(50)
+        store.callHistory = next
+        _state.update { it.copy(callHistory = next) }
+    }
+
+    fun addAttachment(path: String) {
+        _state.update { s ->
+            if (s.attachments.contains(path)) s else s.copy(attachments = s.attachments + path)
+        }
+    }
+
+    fun removeAttachment(path: String) {
+        _state.update { s -> s.copy(attachments = s.attachments.filterNot { it == path }) }
+    }
+
+    fun loadFiles(query: String = "") {
+        if (!store.isPaired()) return
+        viewModelScope.launch {
+            runCatching { client.listFiles(query) }
+                .onSuccess { files -> _state.update { it.copy(availableFiles = files) } }
+                .onFailure { err -> DiagnosticsLog.record("E", "Files", err.message ?: "failed") }
         }
     }
 
@@ -164,57 +255,86 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectAgent(agent: String) {
         _state.update { it.copy(selectedAgent = agent) }
+        val sid = _state.value.activeSession?.id
+        if (store.isPaired() && sid != null) {
+            viewModelScope.launch {
+                runCatching { client.updateSessionMode(sid, agent.lowercase()) }
+                    .onFailure { err -> _state.update { it.copy(errorMessage = err.message) } }
+            }
+        }
     }
 
     fun selectModel(model: String) {
-        _state.update { it.copy(selectedModel = model, statusNotice = "Model set to $model") }
+        val prev = _state.value.selectedModel
+        _state.update { it.copy(selectedModel = model, statusNotice = "Updating model to $model") }
         if (store.isPaired()) {
             viewModelScope.launch {
                 runCatching { client.selectModel(model, _state.value.activeSession?.id) }
+                    .onSuccess { _state.update { it.copy(statusNotice = "Model set to $model") } }
+                    .onFailure { err ->
+                        _state.update {
+                            it.copy(
+                                selectedModel = prev,
+                                errorMessage = err.message ?: "Failed to update model",
+                            )
+                        }
+                    }
             }
         }
     }
 
     fun triggerModelPickerLoad() {
         viewModelScope.launch {
+            if (!store.isPaired()) {
+                _state.update { it.copy(modelsLoading = false, statusNotice = "Pair a host to load models.") }
+                return@launch
+            }
             _state.update { it.copy(modelsLoading = true) }
-            if (store.isPaired()) {
-                val res = runCatching { client.listModels() }.getOrNull()
-                if (res != null && res.models.isNotEmpty()) {
+            runCatching { client.listModels() }
+                .onSuccess { res ->
                     _state.update {
+                        val mergedToggles = res.models.associateWith { id -> it.modelToggles[id] ?: true }
+                        store.modelToggles = mergedToggles
                         it.copy(
                             modelsLoading = false,
                             modelsCatalog = res,
+                            selectedModel = res.activeModel.ifBlank { it.selectedModel },
                             availableModels = res.models,
-                            modelToggles = res.models.associateWith { id -> it.modelToggles[id] ?: true },
+                            modelToggles = mergedToggles,
                         )
                     }
-                    return@launch
                 }
-            }
-            delay(350)
-            _state.update { it.copy(modelsLoading = false) }
+                .onFailure { err ->
+                    _state.update { it.copy(modelsLoading = false, errorMessage = err.message ?: "Failed loading models") }
+                }
         }
     }
 
     fun loadConnections() {
         viewModelScope.launch {
             _state.update { it.copy(connectionsLoading = true) }
-            delay(450)
             val list = if (store.isPaired()) {
+                val tel = runCatching { client.telemetry() }.getOrNull()
+                val online = tel != null
                 listOf(
                     ConnectionEntry(
                         id = _state.value.serverId,
                         label = if (store.hostUrl.startsWith("https://")) "Remote Tunnel Host" else "Paired Laptop Host",
                         endpoint = store.hostUrl,
                         kind = if (store.hostUrl.startsWith("https://")) "Remote / opentunnel.xyz" else "Local / LAN",
-                        online = _state.value.connectionState == ServerConnectionState.Online,
+                        online = online,
                     )
                 )
             } else {
                 emptyList()
             }
-            _state.update { it.copy(connectionsLoading = false, connections = list) }
+            _state.update {
+                it.copy(
+                    connectionsLoading = false,
+                    connections = list,
+                    connectionState = if (list.any { c -> c.online }) ServerConnectionState.Online else if (store.isPaired()) ServerConnectionState.Reconnecting else ServerConnectionState.Offline,
+                )
+            }
         }
     }
 
@@ -252,13 +372,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { cur ->
             val next = cur.modelToggles.toMutableMap()
             next[model] = !(next[model] ?: true)
+            store.modelToggles = next
             cur.copy(modelToggles = next)
         }
     }
 
     fun showEveryModel() {
         _state.update { cur ->
-            cur.copy(modelToggles = cur.availableModels.associateWith { true })
+            val next = cur.availableModels.associateWith { true }
+            store.modelToggles = next
+            cur.copy(modelToggles = next)
         }
     }
 
@@ -290,7 +413,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 "notificationsEnabled" -> { store.notificationsEnabled = value; s.copy(notificationsEnabled = value) }
                 "showTokenSpeed" -> { store.showTokenSpeed = value; s.copy(showTokenSpeed = value) }
                 "hideUnusedModels" -> s.copy(hideUnusedModels = value)
-                "autoAcceptPermissions" -> s.copy(autoAcceptPermissions = value)
+                "autoAcceptPermissions" -> {
+                    if (store.isPaired()) {
+                        viewModelScope.launch {
+                            runCatching {
+                                client.updateConfig(JSONObject().put("auto_accept_permissions", value))
+                            }
+                        }
+                    }
+                    s.copy(autoAcceptPermissions = value)
+                }
                 "backgroundCallShortcut" -> s.copy(backgroundCallShortcut = value)
                 "sessionDelegator" -> s.copy(sessionDelegator = value)
                 "shareScreenWithAgents" -> s.copy(shareScreenWithAgents = value)
@@ -299,9 +431,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 "sessionLiveUpdates" -> s.copy(sessionLiveUpdates = value)
                 "soundEffects" -> s.copy(soundEffects = value)
                 "openLinksByServerAddress" -> s.copy(openLinksByServerAddress = value)
+                "previewLinksInApp" -> s.copy(previewLinksInApp = value)
                 "sendSound" -> s.copy(sendSound = value)
-                "recordDiagnostics" -> s.copy(recordDiagnostics = value)
-                "demoCallAudio" -> s.copy(demoCallAudio = value)
+                "recordDiagnostics" -> {
+                    DiagnosticsLog.enabled = value
+                    s.copy(recordDiagnostics = value)
+                }
+                "demoCallAudio" -> {
+                    if (value) playToneIfEnabled("demo")
+                    s.copy(demoCallAudio = value)
+                }
                 "liveTuning" -> s.copy(liveTuning = value)
                 "motionMaster" -> s.copy(motionMaster = value)
                 "performanceHud" -> s.copy(performanceHud = value)
@@ -378,9 +517,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectSession(session: DitchSession) {
+        val nextPinned = _state.value.openSessionIds + session.id
+        store.openSessionIds = nextPinned
         _state.update {
             it.copy(
                 activeSession = session,
+                openSessionIds = nextPinned,
                 selectedProject = session.project,
                 selectedAgent = session.agentMode.replaceFirstChar(Char::uppercase),
                 streamingText = "",
@@ -399,53 +541,41 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun sendMessage(text: String) {
         val prompt = text.trim()
         if (prompt.isEmpty()) return
-        val userMsg = DitchMessage(
-            id = "local-${System.currentTimeMillis()}",
-            role = "user",
-            content = prompt,
-            parts = listOf(DitchMessagePart(kind = "text", text = prompt)),
-        )
         if (!store.isPaired()) {
-            val cur = _state.value.activeSession ?: DitchSession(
-                id = "draft-${System.currentTimeMillis()}",
-                title = prompt.take(40),
-                agentMode = _state.value.selectedAgent.lowercase(),
-                model = _state.value.selectedModel,
-                messages = emptyList(),
-                project = _state.value.selectedProject,
-                preview = prompt,
-                relativeTime = "now",
-            )
-            val reply = DitchMessage(
-                id = "reply-${System.currentTimeMillis()}",
-                role = "assistant",
-                content = "Offline preview mode: pair your laptop host in Settings > Connections to stream live responses.",
-                parts = listOf(
-                    DitchMessagePart(
-                        kind = "text",
-                        text = "Offline preview mode: pair your laptop host in Settings > Connections to stream live responses.",
-                    )
-                ),
-                model = _state.value.selectedModel,
-            )
-            val updated = cur.copy(messages = cur.messages + userMsg + reply, preview = prompt, relativeTime = "now")
             _state.update {
-                it.copy(
-                    activeSession = updated,
-                    sessions = listOf(updated) + it.sessions.filterNot { s -> s.id == updated.id },
-                )
+                it.copy(errorMessage = "Pair your laptop host in Settings > Connections before sending messages.")
             }
             return
         }
+        val attachments = _state.value.attachments
+        playToneIfEnabled("send")
         viewModelScope.launch {
             runCatching {
                 val sid = _state.value.activeSession?.id ?: client.createSession(_state.value.selectedAgent.lowercase()).id
-                _state.update { it.copy(isBusy = true, errorMessage = null, streamingText = "", liveTools = emptyList()) }
-                client.sendMessage(sid, prompt, _state.value.selectedAgent.lowercase())
+                _state.update {
+                    it.copy(
+                        isBusy = true,
+                        errorMessage = null,
+                        streamingText = "",
+                        streamingReasoning = "",
+                        liveTools = emptyList(),
+                        attachments = emptyList(),
+                    )
+                }
+                client.sendMessage(sid, prompt, _state.value.selectedAgent.lowercase(), attachments)
                 val updated = client.getSession(sid)
-                _state.update { it.copy(activeSession = updated) }
+                val nextPinned = _state.value.openSessionIds + sid
+                store.openSessionIds = nextPinned
+                _state.update {
+                    it.copy(
+                        activeSession = updated,
+                        openSessionIds = nextPinned,
+                        sessions = listOf(updated) + it.sessions.filterNot { s -> s.id == updated.id },
+                    )
+                }
             }.onFailure { err ->
                 _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Failed to send") }
+                maybeNotify("error", "Send failed", err.message ?: "Could not reach host")
             }
         }
     }
@@ -465,14 +595,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 val sessions = client.listSessions()
                 val approvals = client.pendingApprovals()
-                sessions to approvals
-            }.onSuccess { (sessions, approvals) ->
+                val projects = runCatching { client.listProjects() }.getOrDefault(emptyList())
+                val tel = runCatching { client.telemetry() }.getOrNull()
+                Triple(sessions, approvals, projects to tel)
+            }.onSuccess { (sessions, approvals, extra) ->
+                val (projects, tel) = extra
                 _state.update {
                     it.copy(
                         isLoading = false,
                         connectionState = ServerConnectionState.Online,
-                        sessions = if (sessions.isNotEmpty()) sessions else it.sessions,
+                        sessions = sessions,
                         pendingApprovals = approvals,
+                        projects = projects,
+                        telemetry = tel ?: it.telemetry,
                     )
                 }
             }.onFailure { err ->
@@ -526,16 +661,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     is HostEvent.MessageCompleted -> if (ev.sessionId == aid) {
                         _state.update { it.copy(isBusy = false, streamingText = "", streamingReasoning = "", liveTools = emptyList()) }
+                        playToneIfEnabled("complete")
+                        maybeNotify("completion", "Response complete", _state.value.activeSession?.title ?: "Ditch dGPU")
                         runCatching { client.getSession(ev.sessionId) }
                             .onSuccess { s -> _state.update { it.copy(activeSession = s) } }
                     }
                     is HostEvent.ApprovalRequested -> {
+                        maybeNotify("approval", "Approval required", ev.approval.summary)
                         _state.update { it.copy(pendingApprovals = it.pendingApprovals + ev.approval) }
                     }
                     is HostEvent.ApprovalResolved -> {
                         _state.update { it.copy(pendingApprovals = it.pendingApprovals.filterNot { a -> a.id == ev.approvalId }) }
                     }
                     is HostEvent.Error -> {
+                        maybeNotify("error", "Host error", ev.message)
                         _state.update { it.copy(isBusy = false, connectionState = ServerConnectionState.Reconnecting, errorMessage = ev.message) }
                     }
                 }

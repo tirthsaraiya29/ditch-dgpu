@@ -23,9 +23,11 @@ fun SessionsSettingsScreen(
     onToggle: (String, Boolean) -> Unit,
     onSelectVerbosity: (VerbosityLevel) -> Unit,
     onSelectGroupBy: (String) -> Unit,
+    onSelectDefaultProject: (String) -> Unit,
 ) {
     val c = LocalDitchColors.current
     var showGroupMenu by remember { mutableStateOf(false) }
+    var showProjectMenu by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -92,12 +94,30 @@ fun SessionsSettingsScreen(
 
             SectionHeader("New Sessions")
             GroupedCard {
-                SettingRow(
-                    title = "Default Project",
-                    trailingText = state.selectedProject,
-                    showChevron = false,
-                    onClick = {},
-                )
+                Box {
+                    SettingRow(
+                        title = "Default Project",
+                        trailingText = "${state.selectedProject.ifBlank { "None" }} ▾",
+                        showChevron = false,
+                        onClick = { showProjectMenu = true },
+                    )
+                    DropdownMenu(
+                        expanded = showProjectMenu,
+                        onDismissRequest = { showProjectMenu = false },
+                        containerColor = c.elevated,
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("None", color = c.textPrimary) },
+                            onClick = { onSelectDefaultProject(""); showProjectMenu = false },
+                        )
+                        state.projects.forEach { proj ->
+                            DropdownMenuItem(
+                                text = { Text(proj.name, color = c.textPrimary) },
+                                onClick = { onSelectDefaultProject(proj.name); showProjectMenu = false },
+                            )
+                        }
+                    }
+                }
             }
         }
     }

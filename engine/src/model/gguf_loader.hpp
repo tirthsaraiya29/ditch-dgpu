@@ -51,6 +51,13 @@ struct ModelManifest {
     float rope_freq_base = 0.0f;
     float rms_norm_eps = 0.0f;
     uint64_t tensor_data_offset = 0;
+    uint32_t alignment = 32;
+    int32_t bos_token_id = -1;
+    int32_t eos_token_id = -1;
+    int32_t eot_token_id = -1;
+    std::vector<std::string> tokenizer_tokens;
+    std::vector<float> tokenizer_scores;
+    std::vector<std::string> tokenizer_merges;
     std::vector<TensorInfo> tensors;
     std::unordered_map<std::string, std::string> metadata;
     bool is_dory2 = false;
@@ -60,6 +67,12 @@ ModelFamily classify_model_family(const std::string& arch, const std::string& mo
 
 // Bounds-checked, overflow-safe GGUF header and tensor table parser.
 // Validates every offset, length, and dimension without loading model weights.
-ditch_status_t parse_gguf_bytes(const uint8_t* data, size_t size, ModelManifest& out, std::string& err);
+ditch_status_t parse_gguf_bytes(
+    const uint8_t* data,
+    size_t size,
+    ModelManifest& out,
+    std::string& err,
+    bool load_tokenizer_arrays = false
+);
 
 } // namespace ditch::model

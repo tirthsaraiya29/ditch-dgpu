@@ -11,6 +11,16 @@ int32_t sample_token(
     const std::vector<int32_t>& recent_tokens,
     const SamplerConfig& cfg
 ) {
+    std::mt19937_64 rng(cfg.seed);
+    return sample_token(logits, recent_tokens, cfg, rng);
+}
+
+int32_t sample_token(
+    const std::vector<float>& logits,
+    const std::vector<int32_t>& recent_tokens,
+    const SamplerConfig& cfg,
+    std::mt19937_64& rng
+) {
     if (logits.empty()) {
         return -1;
     }
@@ -91,7 +101,6 @@ int32_t sample_token(
         keep = std::max<size_t>(1, new_keep);
     }
 
-    std::mt19937_64 rng(cfg.seed);
     std::discrete_distribution<size_t> dist(probs.begin(), probs.begin() + static_cast<ptrdiff_t>(keep));
     return indices[dist(rng)];
 }

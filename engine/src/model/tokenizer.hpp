@@ -26,7 +26,8 @@ public:
     void load_vocab(
         const std::vector<std::string>& tokens,
         const std::vector<float>& scores = {},
-        const std::vector<std::string>& merges = {}
+        const std::vector<std::string>& merges = {},
+        const SpecialTokens* specials_override = nullptr
     );
     bool has_vocab() const noexcept { return has_vocab_; }
     size_t vocab_size() const noexcept { return id_to_token_.size(); }

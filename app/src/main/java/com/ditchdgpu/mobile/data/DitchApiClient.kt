@@ -2,8 +2,11 @@ package com.ditchdgpu.mobile.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -14,7 +17,10 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 class DitchApiClient(private val baseUrlProvider: () -> String, private val tokenProvider: () -> String) {
     private val jsonType = "application/json; charset=utf-8".toMediaType()
@@ -26,12 +32,28 @@ class DitchApiClient(private val baseUrlProvider: () -> String, private val toke
     private fun base() = baseUrlProvider().trim().trimEnd('/')
 
     private fun req(path: String): Request.Builder {
-        val b = Request.Builder().url("${base()}$path")
+        val b = Request.Builder().url("${base()}$path").header("X-Ditch-Client", "android")
         val token = tokenProvider()
         if (token.isNotBlank()) {
             b.header("Authorization", "Bearer $token")
         }
         return b
+    }
+
+    private fun <T> executeLogged(method: String, path: String, request: Request, block: (Response) -> T): T {
+        val started = System.currentTimeMillis()
+        return try {
+            http.newCall(request).execute().use { resp ->
+                val dur = System.currentTimeMillis() - started
+                DiagnosticsLog.recordNetwork(method, path, resp.code, dur, if (resp.isSuccessful) null else resp.message)
+                block(resp)
+            }
+        } catch (err: Throwable) {
+            val dur = System.currentTimeMillis() - started
+            DiagnosticsLog.recordNetwork(method, path, 0, dur, err.message)
+            DiagnosticsLog.record("E", "API", "$method $path failed: ${err.message}")
+            throw err
+        }
     }
 
     suspend fun pairComplete(url: String, code: String, deviceName: String): Pair<String, String> =
@@ -42,8 +64,12 @@ class DitchApiClient(private val baseUrlProvider: () -> String, private val toke
                 .put("device_name", deviceName.trim())
                 .toString()
                 .toRequestBody(jsonType)
-            val request = Request.Builder().url("$clean/v1/pair/complete").post(body).build()
-            http.newCall(request).execute().use { resp ->
+            val request = Request.Builder()
+                .url("$clean/v1/pair/complete")
+                .header("X-Ditch-Client", "android")
+                .post(body)
+                .build()
+            executeLogged("POST", "/v1/pair/complete", request) { resp ->
                 val text = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) error("Pairing failed (${resp.code}): $text")
                 val obj = JSONObject(text)
@@ -52,7 +78,7 @@ class DitchApiClient(private val baseUrlProvider: () -> String, private val toke
         }
 
     suspend fun listSessions(): List<DitchSession> = withContext(Dispatchers.IO) {
-        http.newCall(req("/v1/sessions").get().build()).execute().use { resp ->
+        executeLogged("GET", "/v1/sessions", req("/v1/sessions").get().build()) { resp ->
             val text = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) error("Sessions failed (${resp.code}): $text")
             val arr = JSONArray(text)
@@ -61,7 +87,8 @@ class DitchApiClient(private val baseUrlProvider: () -> String, private val toke
     }
 
     suspend fun getSession(id: String): DitchSession = withContext(Dispatchers.IO) {
-        http.newCall(req("/v1/sessions/$id").get().build()).execute().use { resp ->
+        val path = "/v1/sessions/$id"
+        executeLogged("GET", path, req(path).get().build()) { resp ->
             val text = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) error("Session load failed (${resp.code}): $text")
             parseSession(JSONObject(text))
@@ -70,7 +97,7 @@ class DitchApiClient(private val baseUrlProvider: () -> String, private val toke
 
     suspend fun createSession(mode: String): DitchSession = withContext(Dispatchers.IO) {
         val body = JSONObject().put("agent_mode", mode).toString().toRequestBody(jsonType)
-        http.newCall(req("/v1/sessions").post(body).build()).execute().use { resp ->
+        executeLogged("POST", "/v1/sessions", req("/v1/sessions").post(body).build()) { resp ->
             val text = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) error("Create session failed (${resp.code}): $text")
             parseSession(JSONObject(text))
@@ -78,35 +105,50 @@ class DitchApiClient(private val baseUrlProvider: () -> String, private val toke
     }
 
     suspend fun deleteSession(id: String) = withContext(Dispatchers.IO) {
-        http.newCall(req("/v1/sessions/$id").delete().build()).execute().use { resp ->
+        val path = "/v1/sessions/$id"
+        executeLogged("DELETE", path, req(path).delete().build()) { resp ->
             if (!resp.isSuccessful && resp.code != 404) error("Delete failed (${resp.code})")
         }
     }
 
-    suspend fun sendMessage(sessionId: String, content: String, mode: String) = withContext(Dispatchers.IO) {
+    suspend fun sendMessage(
+        sessionId: String,
+        content: String,
+        mode: String,
+        attachments: List<String> = emptyList(),
+    ) = withContext(Dispatchers.IO) {
+        val path = "/v1/sessions/$sessionId/messages"
         val body = JSONObject()
             .put("content", content)
             .put("agent_mode", mode)
+            .put("attachments", JSONArray(attachments))
             .toString()
             .toRequestBody(jsonType)
-        http.newCall(req("/v1/sessions/$sessionId/messages").post(body).build()).execute().use { resp ->
+        executeLogged("POST", path, req(path).post(body).build()) { resp ->
             if (!resp.isSuccessful) error("Send failed (${resp.code}): ${resp.body?.string().orEmpty()}")
         }
     }
 
     suspend fun abortSession(sessionId: String) = withContext(Dispatchers.IO) {
+        val path = "/v1/sessions/$sessionId/abort"
         val body = "{}".toRequestBody(jsonType)
-        http.newCall(req("/v1/sessions/$sessionId/abort").post(body).build()).execute().use { }
+        executeLogged("POST", path, req(path).post(body).build()) { resp ->
+            if (!resp.isSuccessful) error("Abort failed (${resp.code})")
+        }
     }
 
     suspend fun updateSessionMode(sessionId: String, mode: String) = withContext(Dispatchers.IO) {
+        val path = "/v1/sessions/$sessionId"
         val body = JSONObject().put("agent_mode", mode).toString().toRequestBody(jsonType)
-        http.newCall(req("/v1/sessions/$sessionId").patch(body).build()).execute().use { }
+        executeLogged("PATCH", path, req(path).patch(body).build()) { resp ->
+            if (!resp.isSuccessful) error("Mode update failed (${resp.code})")
+        }
     }
 
     suspend fun listModels(): ModelCatalog = withContext(Dispatchers.IO) {
-        http.newCall(req("/v1/models").get().build()).execute().use { resp ->
+        executeLogged("GET", "/v1/models", req("/v1/models").get().build()) { resp ->
             val text = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) error("Models failed (${resp.code}): $text")
             val obj = JSONObject(text)
             val arr = obj.optJSONArray("models") ?: JSONArray()
             val models = (0 until arr.length()).mapNotNull { idx ->
@@ -114,7 +156,7 @@ class DitchApiClient(private val baseUrlProvider: () -> String, private val toke
                 item.optString("id").ifBlank { item.optString("name") }.takeIf { it.isNotBlank() }
             }
             ModelCatalog(
-                activeModel = obj.optString("active_model", "local-model"),
+                activeModel = obj.optString("active_model", "ditch-local"),
                 endpoint = obj.optString("endpoint", ""),
                 models = models,
                 error = if (obj.has("error") && !obj.isNull("error")) obj.optString("error") else null,
@@ -122,19 +164,55 @@ class DitchApiClient(private val baseUrlProvider: () -> String, private val toke
         }
     }
 
-    suspend fun selectModel(model: String, sessionId: String?) = withContext(Dispatchers.IO) {
-        val cfg = JSONObject().put("model", model).toString().toRequestBody(jsonType)
-        http.newCall(req("/v1/config").patch(cfg).build()).execute().use { resp ->
-            if (!resp.isSuccessful) error("Model update failed (${resp.code})")
+    suspend fun listProjects(): List<ProjectItem> = withContext(Dispatchers.IO) {
+        executeLogged("GET", "/v1/projects", req("/v1/projects").get().build()) { resp ->
+            val text = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) error("Projects failed (${resp.code}): $text")
+            val obj = JSONObject(text)
+            val arr = obj.optJSONArray("projects") ?: JSONArray()
+            (0 until arr.length()).map { idx ->
+                val item = arr.getJSONObject(idx)
+                val p = item.optString("path")
+                ProjectItem(
+                    id = p,
+                    name = item.optString("name").ifBlank { p },
+                    path = p,
+                    branch = item.optString("branch").ifBlank { "no git" },
+                )
+            }
         }
+    }
+
+    suspend fun listFiles(query: String = ""): List<String> = withContext(Dispatchers.IO) {
+        val path = if (query.isBlank()) "/v1/files" else "/v1/files?q=${URLEncoder.encode(query.trim(), "UTF-8")}"
+        executeLogged("GET", path, req(path).get().build()) { resp ->
+            val text = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) error("Files failed (${resp.code}): $text")
+            val arr = JSONArray(text)
+            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
+        }
+    }
+
+    suspend fun updateConfig(patch: JSONObject) = withContext(Dispatchers.IO) {
+        val body = patch.toString().toRequestBody(jsonType)
+        executeLogged("PATCH", "/v1/config", req("/v1/config").patch(body).build()) { resp ->
+            if (!resp.isSuccessful) error("Config update failed (${resp.code}): ${resp.body?.string().orEmpty()}")
+        }
+    }
+
+    suspend fun selectModel(model: String, sessionId: String?) = withContext(Dispatchers.IO) {
+        updateConfig(JSONObject().put("model", model))
         if (sessionId != null) {
+            val path = "/v1/sessions/$sessionId"
             val s = JSONObject().put("model", model).toString().toRequestBody(jsonType)
-            http.newCall(req("/v1/sessions/$sessionId").patch(s).build()).execute().use { }
+            executeLogged("PATCH", path, req(path).patch(s).build()) { resp ->
+                if (!resp.isSuccessful) error("Session model update failed (${resp.code})")
+            }
         }
     }
 
     suspend fun telemetry(): HostTelemetry = withContext(Dispatchers.IO) {
-        http.newCall(req("/v1/telemetry").get().build()).execute().use { resp ->
+        executeLogged("GET", "/v1/telemetry", req("/v1/telemetry").get().build()) { resp ->
             val text = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) error("Telemetry failed (${resp.code})")
             val o = JSONObject(text)
@@ -154,52 +232,69 @@ class DitchApiClient(private val baseUrlProvider: () -> String, private val toke
     }
 
     suspend fun pendingApprovals(): List<PendingApprovalItem> = withContext(Dispatchers.IO) {
-        http.newCall(req("/v1/approvals").get().build()).execute().use { resp ->
+        executeLogged("GET", "/v1/approvals", req("/v1/approvals").get().build()) { resp ->
             val text = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) return@use emptyList()
+            if (!resp.isSuccessful) return@executeLogged emptyList()
             val arr = JSONArray(text)
             (0 until arr.length()).map { parseApproval(arr.getJSONObject(it)) }
         }
     }
 
     suspend fun decideApproval(id: String, approved: Boolean, sha256: String) = withContext(Dispatchers.IO) {
+        val path = "/v1/approvals/$id/decide"
         val body = JSONObject()
             .put("approved", approved)
             .put("args_sha256", sha256)
             .toString()
             .toRequestBody(jsonType)
-        http.newCall(req("/v1/approvals/$id/decide").post(body).build()).execute().use { resp ->
+        executeLogged("POST", path, req(path).post(body).build()) { resp ->
             if (!resp.isSuccessful) error("Approval decision failed (${resp.code})")
         }
     }
 
     fun events(): Flow<HostEvent> = callbackFlow {
-        val rawBase = base()
-        val wsUrl = if (rawBase.startsWith("https://")) {
-            rawBase.replaceFirst("https://", "wss://")
-        } else {
-            // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket -- local LAN companion pairing uses authenticated bearer tokens; remote hosts use https/wss.
-            rawBase.replaceFirst("http://", "ws://")
-        } + "/v1/ws"
-        val request = Request.Builder().url(wsUrl)
-            .apply {
-                val t = tokenProvider()
-                if (t.isNotBlank()) header("Authorization", "Bearer $t")
+        var backoffMs = 1_000L
+        while (currentCoroutineContext().isActive) {
+            val rawBase = base()
+            val wsUrl = if (rawBase.startsWith("https://")) {
+                rawBase.replaceFirst("https://", "wss://")
+            } else {
+                // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket -- local LAN companion pairing uses authenticated bearer tokens; remote hosts use https/wss.
+                rawBase.replaceFirst("http://", "ws://")
+            } + "/v1/ws"
+            val request = Request.Builder().url(wsUrl)
+                .apply {
+                    val t = tokenProvider()
+                    if (t.isNotBlank()) header("Authorization", "Bearer $t")
+                }
+                .build()
+            val gotReady = suspendCancellableCoroutine<Boolean> { cont ->
+                var sawReady = false
+                val ws = http.newWebSocket(request, object : WebSocketListener() {
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        parseEvent(text)?.let { ev ->
+                            if (ev is HostEvent.Ready) sawReady = true
+                            trySend(ev)
+                        }
+                    }
+
+                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                        DiagnosticsLog.record("W", "WS", "Disconnected: ${t.message}")
+                        trySend(HostEvent.Error(null, t.message ?: "WebSocket disconnected"))
+                        if (cont.isActive) cont.resume(sawReady)
+                    }
+
+                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                        if (cont.isActive) cont.resume(sawReady)
+                    }
+                })
+                cont.invokeOnCancellation { ws.close(1000, "cancelled") }
             }
-            .build()
-        val ws = http.newWebSocket(request, object : WebSocketListener() {
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                parseEvent(text)?.let { trySend(it) }
-            }
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                trySend(HostEvent.Error(null, t.message ?: "WebSocket disconnected"))
-                close()
-            }
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                close()
-            }
-        })
-        awaitClose { ws.close(1000, "closed") }
+            if (!currentCoroutineContext().isActive) break
+            backoffMs = if (gotReady) 1_000L else (backoffMs * 2L).coerceAtMost(30_000L)
+            delay(backoffMs)
+        }
+        awaitClose { }
     }
 
     private fun parseSession(o: JSONObject): DitchSession {
@@ -234,12 +329,17 @@ class DitchApiClient(private val baseUrlProvider: () -> String, private val toke
                 tokensPerSec = meta?.takeIf { !it.isNull("tokens_per_sec") }?.optDouble("tokens_per_sec"),
             )
         }
+        val projectPath = if (o.isNull("project_path")) "" else o.optString("project_path", "")
+        val projectName = projectPath.replace('\\', '/').trimEnd('/').substringAfterLast('/').ifBlank { "" }
+        val preview = parsedMsgs.lastOrNull()?.content?.lines()?.firstOrNull()?.take(80).orEmpty()
         return DitchSession(
             id = o.getString("id"),
             title = o.optString("title", "New session"),
             agentMode = o.optString("agent_mode", "build"),
             model = if (o.isNull("model")) null else o.optString("model"),
             messages = parsedMsgs,
+            project = projectName,
+            preview = preview,
         )
     }
 

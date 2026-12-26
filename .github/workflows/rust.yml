@@ -38,7 +38,24 @@ jobs:
           fetch-depth: 1
       - name: Install Rust toolchain
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Check formatting
+        run: cargo fmt --check
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Run workspace tests
         run: cargo test --workspace --all-targets
       - name: Check workspace
         run: cargo check --workspace --all-targets
+      - name: Check Desktop UI (typecheck + build)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cd apps/ditch-desktop/ui
+          if command -v bun >/dev/null 2>&1; then
+            bun install --frozen-lockfile && bun run typecheck && bun run build
+          else
+            npm install --no-audit --no-fund && npm run typecheck && npm run build
+          fi
+      - name: Check no external API endpoints
+        if: runner.os == 'Linux'
+        run: bash scripts/check-no-external-api.sh

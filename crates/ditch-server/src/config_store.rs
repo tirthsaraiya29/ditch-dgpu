@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 pub fn config_path(store_root: &Path) -> PathBuf {
-    store_root.parent().unwrap_or(store_root).join("config.json")
+    store_root
+        .parent()
+        .unwrap_or(store_root)
+        .join("config.json")
 }
 
 pub fn load_config(path: &Path) -> Option<RuntimeConfig> {
@@ -81,7 +84,10 @@ mod tests {
         assert_eq!(loaded.memory_reserve_mb, 1024);
         assert!(loaded.ssd_offload);
         assert_eq!(loaded.models_dir.as_deref(), Some("/tmp/models"));
-        assert_eq!(loaded.selected_model_path.as_deref(), Some("/tmp/models/a.gguf"));
+        assert_eq!(
+            loaded.selected_model_path.as_deref(),
+            Some("/tmp/models/a.gguf")
+        );
         assert_eq!(loaded.kv_quant, "q8_0");
 
         #[cfg(unix)]

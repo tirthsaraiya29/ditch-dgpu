@@ -56,7 +56,12 @@ async fn main() -> Result<()> {
         }
         Command::Sessions => {
             for session in store.list()? {
-                println!("{}  {}  ({} messages)", session.id, session.title, session.messages.len());
+                println!(
+                    "{}  {}  ({} messages)",
+                    session.id,
+                    session.title,
+                    session.messages.len()
+                );
             }
             Ok(())
         }
@@ -85,6 +90,7 @@ async fn main() -> Result<()> {
         Command::Pair { remote } => {
             let client = DaemonClient::new(&args.server)?;
             let public_url = if remote {
+                eprintln!("Notice: --remote exposes this daemon via the third-party opentunnel.xyz relay.");
                 let port = extract_port(&args.server);
                 Some(ensure_opentunnel(port)?)
             } else {
@@ -129,13 +135,18 @@ async fn main() -> Result<()> {
             if let Ok(client) = DaemonClient::new(&args.server) {
                 match client.health().await {
                     Ok(h) => {
-                        println!("Daemon status:      ok (v{}, protocol {}.{})", h.version, h.protocol_major, h.protocol_minor);
+                        println!(
+                            "Daemon status:      ok (v{}, protocol {}.{})",
+                            h.version, h.protocol_major, h.protocol_minor
+                        );
                         if let Ok(cfg) = client.config().await {
                             println!("Active model:       {}", cfg.model);
                             println!("Default mode:       {:?}", cfg.default_mode);
                         }
                     }
-                    Err(_) => println!("Daemon status:      not running (ditch tui auto-starts loopback ditchd)"),
+                    Err(_) => println!(
+                        "Daemon status:      not running (ditch tui auto-starts loopback ditchd)"
+                    ),
                 }
             }
             Ok(())
@@ -167,7 +178,11 @@ fn find_opentunnel_bin() -> Option<std::path::PathBuf> {
         }
     }
     if let Ok(home) = std::env::var("HOME") {
-        for rel in [".local/bin/opentunnel", ".opentunnel/bin/opentunnel", ".cargo/bin/opentunnel"] {
+        for rel in [
+            ".local/bin/opentunnel",
+            ".opentunnel/bin/opentunnel",
+            ".cargo/bin/opentunnel",
+        ] {
             let p = std::path::PathBuf::from(&home).join(rel);
             if p.exists() {
                 return Some(p);
@@ -186,7 +201,10 @@ fn ensure_opentunnel(port: u16) -> Result<String> {
 
     // Reuse an existing persistent route for this port if present.
     let port_str = port.to_string();
-    if let Ok(out) = std::process::Command::new(&bin).args(["route", "list"]).output() {
+    if let Ok(out) = std::process::Command::new(&bin)
+        .args(["route", "list"])
+        .output()
+    {
         let combined = format!(
             "{}\n{}",
             String::from_utf8_lossy(&out.stdout),

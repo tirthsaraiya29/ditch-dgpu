@@ -66,3 +66,24 @@ jobs:
           cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release
           cmake --build engine/build --config Release
           ctest --test-dir engine/build --output-on-failure -C Release
+
+  build-avx2-linux:
+    name: Engine CMake AVX2 (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 1
+      - name: Configure, build, and test AVX2 engine
+        shell: bash
+        run: |
+          if [ ! -f engine/CMakeLists.txt ]; then
+            echo "engine/CMakeLists.txt not present yet; skipping CMake build."
+            exit 0
+          fi
+          cmake -S engine -B engine/build-avx2 -DCMAKE_BUILD_TYPE=Release -DDITCH_AVX2=ON -DDITCH_TESTS=ON -DDITCH_WERROR=ON
+          cmake --build engine/build-avx2 -j
+          ctest --test-dir engine/build-avx2 --output-on-failure

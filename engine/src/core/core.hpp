@@ -25,6 +25,14 @@ enum class DType : uint8_t {
     IQ2_XXS = 13,
     IQ3_S = 14,
     IQ4_XS = 15,
+    Q2_K = 16,
+    Q3_K = 17,
+    IQ2_XS = 18,
+    IQ3_XXS = 19,
+    IQ1_S = 20,
+    IQ4_NL = 21,
+    IQ2_S = 22,
+    IQ1_M = 23,
 };
 
 struct TensorShape {

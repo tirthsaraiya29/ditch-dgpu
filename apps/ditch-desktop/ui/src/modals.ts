@@ -1,4 +1,5 @@
 import type { KvQuant, PendingApproval } from "./api";
+import { LANGUAGE_OPTIONS, tr } from "./i18n";
 import { renderDiffWithLines } from "./markdown";
 import {
   esc,
@@ -34,11 +35,11 @@ export function renderSettingsModal(): string {
   let heading = "General";
   let content = "";
   if (state.settingsTab === "general") {
-    heading = "General";
+    heading = tr(p.language, "general");
     content = `
       <div class="setting-row"><div><div class="setting-label">New layout</div><div class="setting-desc">Multi-tabbed session header and centered home canvas</div></div>${sw("newLayout", p.newLayout, "New layout")}</div>
-      <div class="setting-row"><div><label class="setting-label" for="pref-language">Language</label><div class="setting-desc">Interface display language</div></div>
-        <select class="pill-select" id="pref-language"><option ${p.language === "English" ? "selected" : ""}>English</option></select>
+      <div class="setting-row"><div><label class="setting-label" for="pref-language">${esc(tr(p.language, "language"))}</label><div class="setting-desc">Interface display language</div></div>
+        <select class="pill-select" id="pref-language">${LANGUAGE_OPTIONS.map((lang) => `<option value="${esc(lang)}" ${p.language === lang ? "selected" : ""}>${esc(lang)}</option>`).join("")}</select>
       </div>
       <div class="setting-row"><div><div class="setting-label">Auto-accept permissions</div><div class="setting-desc">Automatically approve file writes and shell commands without prompting</div></div>${sw("autoAccept", p.autoAccept, "Auto-accept permissions")}</div>
       <div class="setting-row"><div><label class="setting-label" for="pref-shell">Terminal shell</label><div class="setting-desc">Shell used by the integrated bottom terminal drawer</div></div>
@@ -105,8 +106,8 @@ export function renderSettingsModal(): string {
         <input id="cfg-model" value="${esc(state.config?.model ?? state.model)}" />
       </div>
       <div class="field">
-        <label for="cfg-context-limit">Context limit (tokens)</label>
-        <input id="cfg-context-limit" type="number" min="256" value="${state.config?.context_limit ?? 128000}" />
+        <label for="cfg-context-limit">Context limit (tokens, min 1024)</label>
+        <input id="cfg-context-limit" type="number" min="1024" value="${state.config?.context_limit ?? 128000}" />
       </div>
       <div class="field">
         <label for="cfg-engine-backend">Engine backend</label>
@@ -354,7 +355,7 @@ export function renderModelsModal(): string {
                   <span class="mem-legend-item"><span class="mem-swatch mem-seg-reserve" aria-hidden="true"></span>Reserve ${fmtBytes(focusedModel.reserve_bytes)}</span>
                 </div>
               </div>
-              <button type="button" class="btn btn-primary" id="btn-activate-gguf" data-path="${esc(focusedModel.path)}" style="margin-top:auto;">Activate in harness</button>`
+              <button type="button" class="btn btn-primary" id="btn-activate-gguf" data-path="${esc(focusedModel.path)}" ${focusedModel.engine_supported === false ? `disabled title="${esc(focusedModel.unsupported_reason ?? "Unsupported by current ModelRunner")}"` : ""} style="margin-top:auto;">${focusedModel.engine_supported === false ? "Unsupported by runtime" : "Activate in harness"}</button>`
             : `<div class="state-msg">Select a scanned GGUF model to inspect its architecture and memory plan.</div>`
         }
       </div>

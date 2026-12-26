@@ -31,23 +31,50 @@ pub enum StepRisk {
 
 impl AgentPlan {
     pub fn validate(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(!self.objective.trim().is_empty(), "plan objective must not be empty");
-        anyhow::ensure!(!self.steps.is_empty(), "plan must contain at least one step");
+        anyhow::ensure!(
+            !self.objective.trim().is_empty(),
+            "plan objective must not be empty"
+        );
+        anyhow::ensure!(
+            !self.steps.is_empty(),
+            "plan must contain at least one step"
+        );
         let mut ids = HashMap::new();
         for (index, step) in self.steps.iter().enumerate() {
-            anyhow::ensure!(!step.title.trim().is_empty(), "step title must not be empty");
-            anyhow::ensure!(!step.action.trim().is_empty(), "step action must not be empty");
-            anyhow::ensure!(!step.expected_outcome.trim().is_empty(), "step outcome must not be empty");
-            anyhow::ensure!(ids.insert(step.id, index).is_none(), "plan contains duplicate step identifiers");
+            anyhow::ensure!(
+                !step.title.trim().is_empty(),
+                "step title must not be empty"
+            );
+            anyhow::ensure!(
+                !step.action.trim().is_empty(),
+                "step action must not be empty"
+            );
+            anyhow::ensure!(
+                !step.expected_outcome.trim().is_empty(),
+                "step outcome must not be empty"
+            );
+            anyhow::ensure!(
+                ids.insert(step.id, index).is_none(),
+                "plan contains duplicate step identifiers"
+            );
             let mut dependencies = step.depends_on.clone();
             dependencies.sort();
             dependencies.dedup();
-            anyhow::ensure!(dependencies.len() == step.depends_on.len(), "step contains duplicate dependencies");
-            anyhow::ensure!(!step.depends_on.contains(&step.id), "step cannot depend on itself");
+            anyhow::ensure!(
+                dependencies.len() == step.depends_on.len(),
+                "step contains duplicate dependencies"
+            );
+            anyhow::ensure!(
+                !step.depends_on.contains(&step.id),
+                "step cannot depend on itself"
+            );
         }
         for step in &self.steps {
             for dependency in &step.depends_on {
-                anyhow::ensure!(ids.contains_key(dependency), "step references an unknown dependency");
+                anyhow::ensure!(
+                    ids.contains_key(dependency),
+                    "step references an unknown dependency"
+                );
             }
         }
         self.topological_order().map(|_| ())
@@ -55,14 +82,23 @@ impl AgentPlan {
 
     /// Returns a stable dependency-respecting order, rejecting cycles.
     pub fn topological_order(&self) -> anyhow::Result<Vec<Uuid>> {
-        let indices: HashMap<Uuid, usize> = self.steps.iter().enumerate()
-            .map(|(index, step)| (step.id, index)).collect();
-        anyhow::ensure!(indices.len() == self.steps.len(), "plan contains duplicate step identifiers");
+        let indices: HashMap<Uuid, usize> = self
+            .steps
+            .iter()
+            .enumerate()
+            .map(|(index, step)| (step.id, index))
+            .collect();
+        anyhow::ensure!(
+            indices.len() == self.steps.len(),
+            "plan contains duplicate step identifiers"
+        );
         let mut indegree = vec![0usize; self.steps.len()];
         let mut outgoing = vec![Vec::<usize>::new(); self.steps.len()];
         for (index, step) in self.steps.iter().enumerate() {
             for dependency in &step.depends_on {
-                let parent = *indices.get(dependency).ok_or_else(|| anyhow::anyhow!("step references an unknown dependency"))?;
+                let parent = *indices
+                    .get(dependency)
+                    .ok_or_else(|| anyhow::anyhow!("step references an unknown dependency"))?;
                 indegree[index] += 1;
                 outgoing[parent].push(index);
             }
@@ -83,7 +119,10 @@ impl AgentPlan {
                 }
             }
         }
-        anyhow::ensure!(order.len() == self.steps.len(), "plan contains a dependency cycle");
+        anyhow::ensure!(
+            order.len() == self.steps.len(),
+            "plan contains a dependency cycle"
+        );
         Ok(order)
     }
 }
@@ -115,7 +154,10 @@ mod tests {
         };
         plan.validate().unwrap();
         let order = plan.topological_order().unwrap();
-        assert!(order.iter().position(|id| *id == first).unwrap() < order.iter().position(|id| *id == second).unwrap());
+        assert!(
+            order.iter().position(|id| *id == first).unwrap()
+                < order.iter().position(|id| *id == second).unwrap()
+        );
     }
 
     #[test]

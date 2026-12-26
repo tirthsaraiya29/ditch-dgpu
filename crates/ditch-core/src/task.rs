@@ -72,52 +72,85 @@ impl Task {
     /// fields are convenient for wire formats, so persistence must not assume
     /// every instance was created through the transition methods.
     pub fn validate(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(!self.title.trim().is_empty(), "task title must not be empty");
-        anyhow::ensure!(!self.description.trim().is_empty(), "task description must not be empty");
+        anyhow::ensure!(
+            !self.title.trim().is_empty(),
+            "task title must not be empty"
+        );
+        anyhow::ensure!(
+            !self.description.trim().is_empty(),
+            "task description must not be empty"
+        );
         let mut indices = HashMap::new();
         for (index, step) in self.steps.iter().enumerate() {
-            anyhow::ensure!(!step.title.trim().is_empty(), "task step title must not be empty");
-            anyhow::ensure!(indices.insert(step.id, index).is_none(), "task contains duplicate step identifiers");
+            anyhow::ensure!(
+                !step.title.trim().is_empty(),
+                "task step title must not be empty"
+            );
+            anyhow::ensure!(
+                indices.insert(step.id, index).is_none(),
+                "task contains duplicate step identifiers"
+            );
             let mut unique = HashSet::new();
             for dependency in &step.depends_on {
                 anyhow::ensure!(*dependency != step.id, "task step cannot depend on itself");
-                anyhow::ensure!(unique.insert(*dependency), "task step contains duplicate dependencies");
+                anyhow::ensure!(
+                    unique.insert(*dependency),
+                    "task step contains duplicate dependencies"
+                );
             }
             if step.status == StepStatus::Passed {
-                anyhow::ensure!(!step.evidence.is_empty()
-                    && step.evidence.iter().all(|item| !item.trim().is_empty()),
-                    "passed task steps require non-empty evidence");
+                anyhow::ensure!(
+                    !step.evidence.is_empty()
+                        && step.evidence.iter().all(|item| !item.trim().is_empty()),
+                    "passed task steps require non-empty evidence"
+                );
             }
         }
         let mut indegree = vec![0usize; self.steps.len()];
         let mut outgoing = vec![Vec::<usize>::new(); self.steps.len()];
         for (index, step) in self.steps.iter().enumerate() {
             for dependency in &step.depends_on {
-                let parent = *indices.get(dependency)
+                let parent = *indices
+                    .get(dependency)
                     .ok_or_else(|| anyhow::anyhow!("task step references an unknown dependency"))?;
                 indegree[index] += 1;
                 outgoing[parent].push(index);
                 if step.status == StepStatus::Passed {
-                    anyhow::ensure!(self.steps[parent].status == StepStatus::Passed,
-                        "passed task steps require all dependencies to have passed");
+                    anyhow::ensure!(
+                        self.steps[parent].status == StepStatus::Passed,
+                        "passed task steps require all dependencies to have passed"
+                    );
                 }
             }
         }
-        let mut ready: Vec<usize> = indegree.iter().enumerate()
-            .filter_map(|(index, degree)| (*degree == 0).then_some(index)).collect();
+        let mut ready: Vec<usize> = indegree
+            .iter()
+            .enumerate()
+            .filter_map(|(index, degree)| (*degree == 0).then_some(index))
+            .collect();
         let mut visited = 0usize;
         while let Some(index) = ready.pop() {
             visited += 1;
             for next in &outgoing[index] {
                 indegree[*next] -= 1;
-                if indegree[*next] == 0 { ready.push(*next); }
+                if indegree[*next] == 0 {
+                    ready.push(*next);
+                }
             }
         }
-        anyhow::ensure!(visited == self.steps.len(), "task contains a dependency cycle");
+        anyhow::ensure!(
+            visited == self.steps.len(),
+            "task contains a dependency cycle"
+        );
         if self.status == TaskStatus::Completed {
-            anyhow::ensure!(!self.steps.is_empty()
-                && self.steps.iter().all(|step| step.status == StepStatus::Passed),
-                "completed tasks require every acceptance step to pass");
+            anyhow::ensure!(
+                !self.steps.is_empty()
+                    && self
+                        .steps
+                        .iter()
+                        .all(|step| step.status == StepStatus::Passed),
+                "completed tasks require every acceptance step to pass"
+            );
         }
         Ok(())
     }
@@ -146,7 +179,11 @@ impl Task {
         );
         if next == TaskStatus::Completed {
             anyhow::ensure!(
-                !self.steps.is_empty() && self.steps.iter().all(|step| step.status == StepStatus::Passed),
+                !self.steps.is_empty()
+                    && self
+                        .steps
+                        .iter()
+                        .all(|step| step.status == StepStatus::Passed),
                 "a task can only complete when every acceptance step has passed"
             );
         }
@@ -168,18 +205,36 @@ impl Task {
         id
     }
 
-    pub fn record_step_result(&mut self, step_id: Uuid, status: StepStatus, evidence: Vec<String>) -> anyhow::Result<()> {
-        anyhow::ensure!(matches!(status, StepStatus::Passed | StepStatus::Failed | StepStatus::Skipped),
-            "step result must be terminal");
-        let step_index = self.steps.iter().position(|step| step.id == step_id)
+    pub fn record_step_result(
+        &mut self,
+        step_id: Uuid,
+        status: StepStatus,
+        evidence: Vec<String>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            matches!(
+                status,
+                StepStatus::Passed | StepStatus::Failed | StepStatus::Skipped
+            ),
+            "step result must be terminal"
+        );
+        let step_index = self
+            .steps
+            .iter()
+            .position(|step| step.id == step_id)
             .ok_or_else(|| anyhow::anyhow!("task step not found"))?;
         let dependencies = self.steps[step_index].depends_on.clone();
         if status == StepStatus::Passed {
             for dependency in dependencies {
-                let dependency_step = self.steps.iter().find(|candidate| candidate.id == dependency)
+                let dependency_step = self
+                    .steps
+                    .iter()
+                    .find(|candidate| candidate.id == dependency)
                     .ok_or_else(|| anyhow::anyhow!("step dependency not found"))?;
-                anyhow::ensure!(dependency_step.status == StepStatus::Passed,
-                    "step dependencies must pass before this step can pass");
+                anyhow::ensure!(
+                    dependency_step.status == StepStatus::Passed,
+                    "step dependencies must pass before this step can pass"
+                );
             }
         }
         self.steps[step_index].status = status;
@@ -208,7 +263,8 @@ mod tests {
         task.transition(TaskStatus::Verifying).unwrap();
         assert!(task.transition(TaskStatus::Completed).is_err());
         let step = task.add_step("Unit tests", vec![]);
-        task.record_step_result(step, StepStatus::Passed, vec!["cargo test passed".into()]).unwrap();
+        task.record_step_result(step, StepStatus::Passed, vec!["cargo test passed".into()])
+            .unwrap();
         task.transition(TaskStatus::Completed).unwrap();
     }
 
@@ -224,8 +280,12 @@ mod tests {
         let mut task = Task::new(Uuid::new_v4(), "Task", "Description");
         let first = task.add_step("Build", vec![]);
         let second = task.add_step("Integration tests", vec![first]);
-        assert!(task.record_step_result(second, StepStatus::Passed, vec![]).is_err());
-        task.record_step_result(first, StepStatus::Passed, vec!["build ok".into()]).unwrap();
-        task.record_step_result(second, StepStatus::Passed, vec!["tests ok".into()]).unwrap();
+        assert!(task
+            .record_step_result(second, StepStatus::Passed, vec![])
+            .is_err());
+        task.record_step_result(first, StepStatus::Passed, vec!["build ok".into()])
+            .unwrap();
+        task.record_step_result(second, StepStatus::Passed, vec!["tests ok".into()])
+            .unwrap();
     }
 }

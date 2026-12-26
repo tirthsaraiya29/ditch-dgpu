@@ -32,8 +32,12 @@ pub enum ToolCallStatus {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MessagePart {
-    Text { text: String },
-    Reasoning { text: String },
+    Text {
+        text: String,
+    },
+    Reasoning {
+        text: String,
+    },
     ToolCall {
         id: String,
         name: String,
@@ -46,7 +50,9 @@ pub enum MessagePart {
         #[serde(default)]
         duration_ms: Option<u64>,
     },
-    Error { message: String },
+    Error {
+        message: String,
+    },
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -91,7 +97,9 @@ impl Message {
         let parts = if content.is_empty() {
             Vec::new()
         } else {
-            vec![MessagePart::Text { text: content.clone() }]
+            vec![MessagePart::Text {
+                text: content.clone(),
+            }]
         };
         Self {
             id: Uuid::new_v4(),
@@ -198,7 +206,14 @@ impl Session {
 
     pub fn push(&mut self, message: Message) {
         if self.title == "New session" && message.role == MessageRole::User {
-            self.title = message.content.lines().next().unwrap_or("").chars().take(60).collect();
+            self.title = message
+                .content
+                .lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(60)
+                .collect();
             if self.title.trim().is_empty() {
                 self.title = "New session".into();
             }
@@ -211,7 +226,10 @@ impl Session {
         let title = title.into();
         let title = title.trim();
         anyhow::ensure!(!title.is_empty(), "session title must not be empty");
-        anyhow::ensure!(title.chars().count() <= 120, "session title must not exceed 120 characters");
+        anyhow::ensure!(
+            title.chars().count() <= 120,
+            "session title must not exceed 120 characters"
+        );
         self.title = title.to_owned();
         self.updated_at_unix_ms = now_ms();
         Ok(())
@@ -221,8 +239,30 @@ impl Session {
         if self.messages.len() <= 2 {
             return 0;
         }
+        let preserved_system = if self.messages.first().map(|m| m.role) == Some(MessageRole::System)
+        {
+            Some(self.messages.remove(0))
+        } else {
+            None
+        };
+        if self.messages.len() <= 2 {
+            if let Some(sys) = preserved_system {
+                self.messages.insert(0, sys);
+            }
+            return 0;
+        }
         let keep_tail = 2.min(self.messages.len());
-        let split = self.messages.len() - keep_tail;
+        let mut split = self.messages.len() - keep_tail;
+        // Keep tool results paired with their preceding assistant tool-call message.
+        while split > 0 && self.messages[split].role == MessageRole::Tool {
+            split -= 1;
+        }
+        if split == 0 {
+            if let Some(sys) = preserved_system {
+                self.messages.insert(0, sys);
+            }
+            return 0;
+        }
         let dropped = self.messages.drain(..split).collect::<Vec<_>>();
         let removed_count = dropped.len();
         let mut lines = Vec::new();
@@ -242,13 +282,18 @@ impl Session {
             format!("[Context checkpoint] Summarized {removed_count} earlier message(s).")
         } else {
             format!(
-                "[Context checkpoint — {removed_count} earlier message(s) compacted]\n{}",
+                "[Context checkpoint - {removed_count} earlier message(s) compacted]\n{}",
                 lines.join("\n")
             )
         };
         let mut checkpoint = Message::new(MessageRole::System, summary_text);
         checkpoint.meta.completion_tokens = Some(estimate_tokens(&checkpoint.content));
-        self.messages.insert(0, checkpoint);
+        if let Some(sys) = preserved_system {
+            self.messages.insert(0, checkpoint);
+            self.messages.insert(0, sys);
+        } else {
+            self.messages.insert(0, checkpoint);
+        }
         self.compacted_count += 1;
         self.updated_at_unix_ms = now_ms();
         removed_count
@@ -256,6 +301,7 @@ impl Session {
 
     pub fn telemetry(&self, default_model: &str, context_limit: u64) -> ContextTelemetry {
         let mut input_tokens = 0u64;
+        let mut latest_prompt_tokens = 0u64;
         let mut output_tokens = 0u64;
         let mut reasoning_tokens = 0u64;
         let mut cache_read_tokens = 0u64;
@@ -269,6 +315,11 @@ impl Session {
         for m in &self.messages {
             let est = estimate_tokens(&m.content);
             input_tokens += m.meta.prompt_tokens.unwrap_or(0);
+            if m.role == MessageRole::Assistant {
+                if let Some(pt) = m.meta.prompt_tokens {
+                    latest_prompt_tokens = pt;
+                }
+            }
             output_tokens += m.meta.completion_tokens.unwrap_or(0);
             reasoning_tokens += m.meta.reasoning_tokens.unwrap_or(0);
             cache_read_tokens += m.meta.cache_read_tokens.unwrap_or(0);
@@ -282,8 +333,11 @@ impl Session {
                     let mut reasoning_chars = 0usize;
                     for p in &m.parts {
                         match p {
-                            MessagePart::ToolCall { args_json, output, .. } => {
-                                tool_chars += args_json.len() + output.as_ref().map(|s| s.len()).unwrap_or(0);
+                            MessagePart::ToolCall {
+                                args_json, output, ..
+                            } => {
+                                tool_chars +=
+                                    args_json.len() + output.as_ref().map(|s| s.len()).unwrap_or(0);
                             }
                             MessagePart::Reasoning { text } => {
                                 reasoning_chars += text.len();
@@ -292,10 +346,10 @@ impl Session {
                         }
                     }
                     if m.meta.reasoning_tokens.is_none() && reasoning_chars > 0 {
-                        reasoning_tokens += (reasoning_chars as u64 + 3) / 4;
+                        reasoning_tokens += (reasoning_chars as u64).div_ceil(4);
                     }
                     breakdown_assistant_tokens += m.meta.completion_tokens.unwrap_or(est);
-                    breakdown_tool_tokens += (tool_chars as u64 + 3) / 4;
+                    breakdown_tool_tokens += (tool_chars as u64).div_ceil(4);
                 }
                 MessageRole::Tool => {
                     breakdown_tool_tokens += est;
@@ -306,20 +360,43 @@ impl Session {
             }
         }
 
-        let estimated_total = breakdown_assistant_tokens + breakdown_tool_tokens + breakdown_other_tokens;
-        let effective_used = input_tokens.max(estimated_total) + output_tokens.saturating_sub(if input_tokens > estimated_total { 0 } else { breakdown_assistant_tokens });
+        let estimated_total =
+            breakdown_assistant_tokens + breakdown_tool_tokens + breakdown_other_tokens;
+        let effective_used = if latest_prompt_tokens > 0 {
+            let last_completion = self
+                .messages
+                .iter()
+                .rev()
+                .find(|m| m.role == MessageRole::Assistant)
+                .and_then(|m| m.meta.completion_tokens)
+                .unwrap_or(0);
+            latest_prompt_tokens.saturating_add(last_completion)
+        } else {
+            estimated_total
+        };
         let limit = context_limit.max(1);
         let usage_percent = ((effective_used as f32 / limit as f32) * 100.0).min(100.0);
 
         ContextTelemetry {
             session_id: self.id,
-            model: self.model.clone().unwrap_or_else(|| default_model.to_owned()),
+            model: self
+                .model
+                .clone()
+                .unwrap_or_else(|| default_model.to_owned()),
             context_limit: limit,
             usage_percent,
             message_count: self.messages.len(),
             assistant_messages,
-            input_tokens: if input_tokens > 0 { input_tokens } else { breakdown_other_tokens + breakdown_tool_tokens },
-            output_tokens: if output_tokens > 0 { output_tokens } else { breakdown_assistant_tokens },
+            input_tokens: if input_tokens > 0 {
+                input_tokens
+            } else {
+                breakdown_other_tokens + breakdown_tool_tokens
+            },
+            output_tokens: if output_tokens > 0 {
+                output_tokens
+            } else {
+                breakdown_assistant_tokens
+            },
             reasoning_tokens,
             cache_read_tokens,
             cache_write_tokens,
@@ -335,7 +412,7 @@ impl Session {
 }
 
 fn estimate_tokens(text: &str) -> u64 {
-    ((text.len() as u64) + 3) / 4
+    (text.len() as u64).div_ceil(4)
 }
 
 pub(crate) fn now_ms() -> u128 {

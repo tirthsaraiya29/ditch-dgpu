@@ -24,7 +24,9 @@ pub use inference::{
     CompletionSummary, InferenceClient, InferenceConfig, StreamEvent, StreamUsage,
     BUILTIN_ENGINE_URI,
 };
-pub use model_catalog::{probe_gguf_file, scan_models_dir, scan_models_dir_with_opts, DiscoveredModel};
+pub use model_catalog::{
+    probe_gguf_file, scan_models_dir, scan_models_dir_with_opts, DiscoveredModel,
+};
 pub use native_engine::{
     NativeCapabilities, NativeEngine, NativeHwDetails, NativeMemoryStats, NativeModelProbe,
     NativeTelemetry,
@@ -44,7 +46,9 @@ pub use store::SessionStore;
 pub use task::{StepStatus, Task, TaskStatus, TaskStep};
 pub use telemetry::{TelemetryCollector, TelemetrySnapshot};
 pub use tools::{tool_schemas, unified_diff, Approval, ToolAction, ToolExecutor, ToolOutput};
-pub use verification::{CheckResult, EvidenceKind, VerificationCheck, VerificationEvidence, VerificationReport};
+pub use verification::{
+    CheckResult, EvidenceKind, VerificationCheck, VerificationEvidence, VerificationReport,
+};
 pub use workspace::WorkspaceStore;
 pub use workspace_config::{
     discover_skills, git_diff_path, git_info, git_init, load_agents_md, load_workspace_config,

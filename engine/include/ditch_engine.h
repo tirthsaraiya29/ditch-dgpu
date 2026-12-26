@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 #define DITCH_ABI_MAJOR 0
-#define DITCH_ABI_MINOR 1
+#define DITCH_ABI_MINOR 2
 
 typedef enum ditch_status {
     DITCH_OK = 0,
@@ -199,10 +199,28 @@ ditch_status_t ditch_engine_load_model(
 );
 ditch_status_t ditch_engine_unload_model(ditch_engine_t* engine);
 ditch_status_t ditch_engine_model_status(const ditch_engine_t* engine, ditch_model_status_t* out);
+typedef struct ditch_gen_params {
+    float temperature;
+    uint32_t top_k;
+    float top_p;
+    float min_p;
+    float repeat_penalty;
+    uint64_t seed;
+} ditch_gen_params_t;
+
 ditch_status_t ditch_session_generate(
     ditch_session_t* session,
     const char* prompt_utf8,
     uint32_t max_tokens,
+    ditch_token_cb_t on_token,
+    void* user_data,
+    ditch_gen_stats_t* out_stats
+);
+ditch_status_t ditch_session_generate_ex(
+    ditch_session_t* session,
+    const char* prompt_utf8,
+    uint32_t max_tokens,
+    const ditch_gen_params_t* params,
     ditch_token_cb_t on_token,
     void* user_data,
     ditch_gen_stats_t* out_stats

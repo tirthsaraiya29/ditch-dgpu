@@ -4,12 +4,38 @@
 #include "core/core.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
+#include <limits>
 #include <unordered_map>
 
 namespace ditch::runtime {
 
 namespace {
+
+bool is_interleaved_rope_arch(const std::string& arch) noexcept {
+    return arch == "llama" || arch == "mistral" || arch == "codellama" || arch == "starcoder" || arch == "internlm2";
+}
+
+void decode_norm_to_f32(const uint8_t* ptr, core::DType dtype, size_t n, float* dst) noexcept {
+    if (dtype == core::DType::F32) {
+        std::memcpy(dst, ptr, n * sizeof(float));
+    } else if (dtype == core::DType::F16) {
+        for (size_t i = 0; i < n; ++i) {
+            uint16_t raw = 0;
+            std::memcpy(&raw, ptr + i * sizeof(uint16_t), sizeof(uint16_t));
+            dst[i] = quant::f16_to_f32(raw);
+        }
+    } else if (dtype == core::DType::BF16) {
+        for (size_t i = 0; i < n; ++i) {
+            uint16_t raw = 0;
+            std::memcpy(&raw, ptr + i * sizeof(uint16_t), sizeof(uint16_t));
+            dst[i] = quant::bf16_to_f32(raw);
+        }
+    } else {
+        std::fill(dst, dst + n, 1.0f);
+    }
+}
 
 void pack_kv(const float* k, const float* v, size_t n, cache::KvQuantMode mode, LayerKvSlot& slot) {
     if (mode == cache::KvQuantMode::F16) {
@@ -43,6 +69,7 @@ bool ModelRunner::is_supported_weight_dtype(core::DType dtype) noexcept {
     switch (dtype) {
         case core::DType::F32:
         case core::DType::F16:
+        case core::DType::BF16:
         case core::DType::Q8_0:
         case core::DType::Q4_0:
         case core::DType::Q4_K:
@@ -58,13 +85,33 @@ float ModelRunner::dot_row(const TensorView& w, uint64_t row, const float* x) no
     const uint8_t* rp = w.ptr + static_cast<size_t>(row * w.row_bytes);
     const size_t cols = static_cast<size_t>(w.cols);
     switch (w.dtype) {
-        case core::DType::F32:
-            return backends::cpu_dot_f32_dispatch(reinterpret_cast<const float*>(rp), x, cols);
-        case core::DType::F16: {
-            const auto* fp = reinterpret_cast<const uint16_t*>(rp);
+        case core::DType::F32: {
+            if ((reinterpret_cast<uintptr_t>(rp) % alignof(float)) == 0) {
+                return backends::cpu_dot_f32_dispatch(reinterpret_cast<const float*>(rp), x, cols);
+            }
             float acc = 0.0f;
             for (size_t i = 0; i < cols; ++i) {
-                acc += quant::f16_to_f32(fp[i]) * x[i];
+                float v = 0.0f;
+                std::memcpy(&v, rp + i * sizeof(float), sizeof(float));
+                acc += v * x[i];
+            }
+            return acc;
+        }
+        case core::DType::F16: {
+            float acc = 0.0f;
+            for (size_t i = 0; i < cols; ++i) {
+                uint16_t raw = 0;
+                std::memcpy(&raw, rp + i * sizeof(uint16_t), sizeof(uint16_t));
+                acc += quant::f16_to_f32(raw) * x[i];
+            }
+            return acc;
+        }
+        case core::DType::BF16: {
+            float acc = 0.0f;
+            for (size_t i = 0; i < cols; ++i) {
+                uint16_t raw = 0;
+                std::memcpy(&raw, rp + i * sizeof(uint16_t), sizeof(uint16_t));
+                acc += quant::bf16_to_f32(raw) * x[i];
             }
             return acc;
         }
@@ -88,7 +135,15 @@ float ModelRunner::dot_row(const TensorView& w, uint64_t row, const float* x) no
     }
 }
 
-void ModelRunner::matvec(const TensorView& w, const float* x, float* out) noexcept {
+void ModelRunner::matvec(const TensorView& w, const float* x, float* out) const {
+    if (pool_ && pool_->size() > 1 && w.rows >= 64) {
+        pool_->parallel_for(0, static_cast<size_t>(w.rows), [&](size_t begin, size_t end) {
+            for (size_t r = begin; r < end; ++r) {
+                out[r] = dot_row(w, static_cast<uint64_t>(r), x);
+            }
+        });
+        return;
+    }
     for (uint64_t r = 0; r < w.rows; ++r) {
         out[r] = dot_row(w, r, x);
     }
@@ -102,9 +157,18 @@ void ModelRunner::decode_row(const TensorView& w, uint64_t row, float* out) noex
             std::memcpy(out, rp, cols * sizeof(float));
             break;
         case core::DType::F16: {
-            const auto* fp = reinterpret_cast<const uint16_t*>(rp);
             for (size_t i = 0; i < cols; ++i) {
-                out[i] = quant::f16_to_f32(fp[i]);
+                uint16_t raw = 0;
+                std::memcpy(&raw, rp + i * sizeof(uint16_t), sizeof(uint16_t));
+                out[i] = quant::f16_to_f32(raw);
+            }
+            break;
+        }
+        case core::DType::BF16: {
+            for (size_t i = 0; i < cols; ++i) {
+                uint16_t raw = 0;
+                std::memcpy(&raw, rp + i * sizeof(uint16_t), sizeof(uint16_t));
+                out[i] = quant::bf16_to_f32(raw);
             }
             break;
         }
@@ -185,8 +249,9 @@ ditch_status_t ModelRunner::bind(
         }
         const model::TensorInfo& ti = *it->second;
         if (expect_1d) {
-            if (ti.shape.dims.size() != 1 || ti.dtype != core::DType::F32) {
-                err = "expected 1D F32 tensor: " + name;
+            const bool norm_ok = (ti.dtype == core::DType::F32 || ti.dtype == core::DType::F16 || ti.dtype == core::DType::BF16);
+            if (ti.shape.dims.size() != 1 || !norm_ok) {
+                err = "expected 1D F32/F16/BF16 tensor: " + name;
                 return false;
             }
             if (cols > 0 && static_cast<uint64_t>(ti.shape.dims[0]) != cols) {
@@ -268,6 +333,13 @@ ditch_status_t ModelRunner::bind(
         }
     }
 
+    if (ffn_dim > std::numeric_limits<uint32_t>::max() ||
+        kv_dim > std::numeric_limits<uint32_t>::max() ||
+        token_embd_.rows > std::numeric_limits<uint32_t>::max()) {
+        err = "tensor dimension exceeds uint32_t limits";
+        return DITCH_ERR_PARSE;
+    }
+
     layer_count_ = manifest.layer_count;
     dim_ = manifest.embedding_dim;
     ffn_dim_ = static_cast<uint32_t>(ffn_dim);
@@ -279,6 +351,17 @@ ditch_status_t ModelRunner::bind(
     max_context_ = cfg.max_context;
     rms_eps_ = manifest.rms_norm_eps > 0.0f ? manifest.rms_norm_eps : 1e-5f;
     use_geglu_ = cfg.use_geglu || (manifest.family == model::ModelFamily::Gemma4);
+    interleaved_rope_ = is_interleaved_rope_arch(manifest.architecture);
+
+    const uint32_t worker_count = backends::recommended_threads(
+        core::probe_hardware().physical_cores,
+        DITCH_POWER_BALANCED
+    );
+    if (worker_count > 1) {
+        pool_ = std::make_unique<backends::cpu::ThreadPool>(std::min<uint32_t>(worker_count, 8u));
+    } else {
+        pool_.reset();
+    }
 
     const float rope_base = manifest.rope_freq_base > 0.0f ? manifest.rope_freq_base : 10000.0f;
     const size_t half = head_dim_ / 2u;
@@ -313,7 +396,7 @@ ditch_status_t ModelRunner::eval_prompt(
     const uint64_t t_start = core::now_ns();
     RunnerStageTimings local_t{};
 
-    if (session.layers.size() != layer_count_) {
+    if (session.layers.size() != layer_count_ || session.allocated_mode != session.mode) {
         session.reset();
         session.layers.resize(layer_count_);
     }
@@ -336,6 +419,7 @@ ditch_status_t ModelRunner::eval_prompt(
 
     std::vector<float> x(dim_, 0.0f);
     std::vector<float> xn(dim_, 0.0f);
+    std::vector<float> norm_w(dim_, 1.0f);
     std::vector<float> q(dim_, 0.0f);
     std::vector<float> k(kv_dim_, 0.0f);
     std::vector<float> v(kv_dim_, 0.0f);
@@ -344,11 +428,20 @@ ditch_status_t ModelRunner::eval_prompt(
     std::vector<float> gate(ffn_dim_, 0.0f);
     std::vector<float> up(ffn_dim_, 0.0f);
     std::vector<float> act(ffn_dim_, 0.0f);
-    std::vector<float> scores;
-    std::vector<float> probs;
+    std::vector<float> k_cache(tokens.size() * kv_dim_, 0.0f);
+    std::vector<float> v_cache(tokens.size() * kv_dim_, 0.0f);
+    std::vector<float> scores(tokens.size(), 0.0f);
+    std::vector<float> probs(tokens.size(), 0.0f);
 
     const float attn_scale = 1.0f / std::sqrt(static_cast<float>(head_dim_));
     const uint32_t gqa_ratio = head_count_ / kv_head_count_;
+    auto apply_rope = [&](float* vec, uint32_t p) noexcept {
+        if (interleaved_rope_) {
+            backends::cpu_rope_apply_table_interleaved(vec, head_dim_, p, rope_cos_.data(), rope_sin_.data());
+        } else {
+            backends::cpu_rope_apply_table(vec, head_dim_, p, rope_cos_.data(), rope_sin_.data());
+        }
+    };
 
     for (size_t pos = common; pos < tokens.size(); ++pos) {
         if (cancelled && cancelled->load(std::memory_order_relaxed)) {
@@ -363,7 +456,8 @@ ditch_status_t ModelRunner::eval_prompt(
             const LayerWeights& lw = layers_[l];
 
             const uint64_t t_n0 = core::now_ns();
-            backends::cpu_rmsnorm(x.data(), reinterpret_cast<const float*>(lw.attn_norm.ptr), xn.data(), dim_, rms_eps_);
+            decode_norm_to_f32(lw.attn_norm.ptr, lw.attn_norm.dtype, dim_, norm_w.data());
+            backends::cpu_rmsnorm(x.data(), norm_w.data(), xn.data(), dim_, rms_eps_);
             local_t.norm_ns += core::now_ns() - t_n0;
 
             const uint64_t t_attn = core::now_ns();
@@ -372,14 +466,10 @@ ditch_status_t ModelRunner::eval_prompt(
             matvec(lw.attn_v, xn.data(), v.data());
 
             for (uint32_t h = 0; h < head_count_; ++h) {
-                backends::cpu_rope_apply_table(
-                    q.data() + static_cast<size_t>(h) * head_dim_,
-                    head_dim_, static_cast<uint32_t>(pos), rope_cos_.data(), rope_sin_.data());
+                apply_rope(q.data() + static_cast<size_t>(h) * head_dim_, static_cast<uint32_t>(pos));
             }
             for (uint32_t h = 0; h < kv_head_count_; ++h) {
-                backends::cpu_rope_apply_table(
-                    k.data() + static_cast<size_t>(h) * head_dim_,
-                    head_dim_, static_cast<uint32_t>(pos), rope_cos_.data(), rope_sin_.data());
+                apply_rope(k.data() + static_cast<size_t>(h) * head_dim_, static_cast<uint32_t>(pos));
             }
 
             LayerKvSlot slot;
@@ -387,12 +477,8 @@ ditch_status_t ModelRunner::eval_prompt(
             session.layers[l].push_back(std::move(slot));
 
             const size_t seq_len = pos + 1;
-            scores.resize(seq_len);
-            probs.resize(seq_len);
             std::fill(attn_ctx.begin(), attn_ctx.end(), 0.0f);
 
-            std::vector<float> k_cache(seq_len * kv_dim_, 0.0f);
-            std::vector<float> v_cache(seq_len * kv_dim_, 0.0f);
             for (size_t t = 0; t < seq_len; ++t) {
                 unpack_kv(
                     session.layers[l][t],
@@ -427,7 +513,8 @@ ditch_status_t ModelRunner::eval_prompt(
             local_t.attn_ns += core::now_ns() - t_attn;
 
             const uint64_t t_n1 = core::now_ns();
-            backends::cpu_rmsnorm(x.data(), reinterpret_cast<const float*>(lw.ffn_norm.ptr), xn.data(), dim_, rms_eps_);
+            decode_norm_to_f32(lw.ffn_norm.ptr, lw.ffn_norm.dtype, dim_, norm_w.data());
+            backends::cpu_rmsnorm(x.data(), norm_w.data(), xn.data(), dim_, rms_eps_);
             local_t.norm_ns += core::now_ns() - t_n1;
 
             const uint64_t t_ffn = core::now_ns();
@@ -454,9 +541,10 @@ ditch_status_t ModelRunner::eval_prompt(
     }
 
     const uint64_t t_lm = core::now_ns();
+    decode_norm_to_f32(output_norm_.ptr, output_norm_.dtype, dim_, norm_w.data());
     backends::cpu_rmsnorm(
         session.last_hidden.data(),
-        reinterpret_cast<const float*>(output_norm_.ptr),
+        norm_w.data(),
         xn.data(),
         dim_,
         rms_eps_

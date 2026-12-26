@@ -31,14 +31,33 @@ pub enum Approval {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "tool", rename_all = "snake_case")]
 pub enum ToolAction {
-    ListDirectory { path: String },
-    ReadFile { path: String },
-    SearchFiles { path: String, query: String, max_results: usize },
-    CreateFile { path: String, content: String },
-    PatchFile { path: String, old_text: String, new_text: String },
+    ListDirectory {
+        path: String,
+    },
+    ReadFile {
+        path: String,
+    },
+    SearchFiles {
+        path: String,
+        query: String,
+        max_results: usize,
+    },
+    CreateFile {
+        path: String,
+        content: String,
+    },
+    PatchFile {
+        path: String,
+        old_text: String,
+        new_text: String,
+    },
     GitStatus,
-    GitDiff { path: String },
-    RunCommand { command: String },
+    GitDiff {
+        path: String,
+    },
+    RunCommand {
+        command: String,
+    },
 }
 
 impl ToolAction {
@@ -64,13 +83,17 @@ impl ToolAction {
 
     pub fn summary(&self) -> String {
         match self {
-            Self::ListDirectory { path } => format!("List {}", if path.is_empty() { "." } else { path }),
+            Self::ListDirectory { path } => {
+                format!("List {}", if path.is_empty() { "." } else { path })
+            }
             Self::ReadFile { path } => format!("Read {path}"),
             Self::SearchFiles { query, .. } => format!("Search \"{query}\""),
             Self::CreateFile { path, .. } => format!("Create {path}"),
             Self::PatchFile { path, .. } => format!("Patch {path}"),
             Self::GitStatus => "Git status".into(),
-            Self::GitDiff { path } => format!("Git diff {}", if path.is_empty() { "." } else { path }),
+            Self::GitDiff { path } => {
+                format!("Git diff {}", if path.is_empty() { "." } else { path })
+            }
             Self::RunCommand { command } => {
                 let short: String = command.chars().take(80).collect();
                 format!("Run `{short}`")
@@ -81,27 +104,48 @@ impl ToolAction {
     pub fn parse(name: &str, args_json: &str) -> Result<Self> {
         let v: serde_json::Value =
             serde_json::from_str(args_json).context("tool arguments must be valid JSON")?;
-        let str_field = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_owned();
+        let req_str = |k: &str| -> Result<String> {
+            match v.get(k) {
+                Some(serde_json::Value::String(s)) => Ok(s.clone()),
+                Some(_) => bail!("tool argument '{k}' must be a string"),
+                None => bail!("missing required tool argument '{k}'"),
+            }
+        };
+        let opt_str = |k: &str| -> Result<String> {
+            match v.get(k) {
+                Some(serde_json::Value::String(s)) => Ok(s.clone()),
+                Some(serde_json::Value::Null) | None => Ok(String::new()),
+                Some(_) => bail!("tool argument '{k}' must be a string"),
+            }
+        };
         Ok(match name {
-            "list_directory" => Self::ListDirectory { path: str_field("path") },
-            "read_file" => Self::ReadFile { path: str_field("path") },
+            "list_directory" => Self::ListDirectory {
+                path: opt_str("path")?,
+            },
+            "read_file" => Self::ReadFile {
+                path: req_str("path")?,
+            },
             "search_files" => Self::SearchFiles {
-                path: str_field("path"),
-                query: str_field("query"),
+                path: opt_str("path")?,
+                query: req_str("query")?,
                 max_results: v.get("max_results").and_then(|x| x.as_u64()).unwrap_or(50) as usize,
             },
             "create_file" => Self::CreateFile {
-                path: str_field("path"),
-                content: str_field("content"),
+                path: req_str("path")?,
+                content: req_str("content")?,
             },
             "patch_file" => Self::PatchFile {
-                path: str_field("path"),
-                old_text: str_field("old_text"),
-                new_text: str_field("new_text"),
+                path: req_str("path")?,
+                old_text: req_str("old_text")?,
+                new_text: req_str("new_text")?,
             },
             "git_status" => Self::GitStatus,
-            "git_diff" => Self::GitDiff { path: str_field("path") },
-            "run_command" => Self::RunCommand { command: str_field("command") },
+            "git_diff" => Self::GitDiff {
+                path: opt_str("path")?,
+            },
+            "run_command" => Self::RunCommand {
+                command: req_str("command")?,
+            },
             other => bail!("unknown tool: {other}"),
         })
     }
@@ -220,8 +264,9 @@ pub struct ToolExecutor {
 
 impl ToolExecutor {
     pub fn new(project_root: impl AsRef<Path>) -> Result<Self> {
-        let root = fs::canonicalize(project_root.as_ref())
-            .with_context(|| format!("resolving project root {}", project_root.as_ref().display()))?;
+        let root = fs::canonicalize(project_root.as_ref()).with_context(|| {
+            format!("resolving project root {}", project_root.as_ref().display())
+        })?;
         anyhow::ensure!(root.is_dir(), "project root must be a directory");
         Ok(Self { root })
     }
@@ -237,7 +282,10 @@ impl ToolExecutor {
             .git_ignore(true)
             .filter_entry(|e| {
                 let name = e.file_name().to_string_lossy();
-                !matches!(name.as_ref(), ".git" | "target" | "node_modules" | ".gradle" | "build")
+                !matches!(
+                    name.as_ref(),
+                    ".git" | "target" | "node_modules" | ".gradle" | "build"
+                )
             })
             .build();
         for entry in walker.flatten() {
@@ -256,10 +304,12 @@ impl ToolExecutor {
 
     pub fn preview_diff(&self, action: &ToolAction) -> Option<String> {
         match action {
-            ToolAction::CreateFile { path, content } => {
-                Some(unified_diff(path, "", content))
-            }
-            ToolAction::PatchFile { path, old_text, new_text } => {
+            ToolAction::CreateFile { path, content } => Some(unified_diff(path, "", content)),
+            ToolAction::PatchFile {
+                path,
+                old_text,
+                new_text,
+            } => {
                 let full = self.resolve_existing(path).ok()?;
                 let existing = fs::read_to_string(full).ok()?;
                 if existing.matches(old_text.as_str()).count() != 1 {
@@ -276,9 +326,11 @@ impl ToolExecutor {
         match action {
             ToolAction::ListDirectory { path } => self.list_directory(&path),
             ToolAction::ReadFile { path } => self.read_file(&path),
-            ToolAction::SearchFiles { path, query, max_results } => {
-                self.search_files(&path, &query, max_results)
-            }
+            ToolAction::SearchFiles {
+                path,
+                query,
+                max_results,
+            } => self.search_files(&path, &query, max_results),
             ToolAction::CreateFile { path, content } => {
                 anyhow::ensure!(
                     approval == Approval::Approved,
@@ -286,7 +338,11 @@ impl ToolExecutor {
                 );
                 self.create_file(&path, content)
             }
-            ToolAction::PatchFile { path, old_text, new_text } => {
+            ToolAction::PatchFile {
+                path,
+                old_text,
+                new_text,
+            } => {
                 anyhow::ensure!(
                     approval == Approval::Approved,
                     "patching files requires explicit user approval"
@@ -346,8 +402,12 @@ impl ToolExecutor {
 
     fn resolve_existing(&self, raw: &str) -> Result<PathBuf> {
         let relative = self.relative_path(raw)?;
-        let resolved = fs::canonicalize(self.root.join(relative)).context("resolving project path")?;
-        anyhow::ensure!(resolved.starts_with(&self.root), "resolved path escapes the project root");
+        let resolved =
+            fs::canonicalize(self.root.join(relative)).context("resolving project path")?;
+        anyhow::ensure!(
+            resolved.starts_with(&self.root),
+            "resolved path escapes the project root"
+        );
         Ok(resolved)
     }
 
@@ -364,7 +424,11 @@ impl ToolExecutor {
                 bail!("directory listing exceeds {MAX_DIRECTORY_ENTRIES} entries");
             }
             let entry = entry?;
-            let kind = if entry.file_type()?.is_dir() { "dir" } else { "file" };
+            let kind = if entry.file_type()?.is_dir() {
+                "dir"
+            } else {
+                "file"
+            };
             entries.push(format!("{kind}\t{}", entry.file_name().to_string_lossy()));
         }
         entries.sort();
@@ -381,8 +445,13 @@ impl ToolExecutor {
         let file = fs::File::open(&path)?;
         let mut limited = file.take(MAX_READ_BYTES as u64 + 1);
         let mut content = String::new();
-        limited.read_to_string(&mut content).context("file is not valid UTF-8 text")?;
-        anyhow::ensure!(content.len() <= MAX_READ_BYTES, "file exceeds the 1 MiB tool read limit");
+        limited
+            .read_to_string(&mut content)
+            .context("file is not valid UTF-8 text")?;
+        anyhow::ensure!(
+            content.len() <= MAX_READ_BYTES,
+            "file exceeds the 1 MiB tool read limit"
+        );
         Ok(ToolOutput {
             summary: format!("Read {} bytes", content.len()),
             content,
@@ -393,7 +462,10 @@ impl ToolExecutor {
     fn search_files(&self, raw_path: &str, query: &str, max_results: usize) -> Result<ToolOutput> {
         let query = query.trim();
         anyhow::ensure!(!query.is_empty(), "search query must not be empty");
-        anyhow::ensure!(query.chars().count() <= 256, "search query exceeds 256 characters");
+        anyhow::ensure!(
+            query.chars().count() <= 256,
+            "search query exceeds 256 characters"
+        );
         anyhow::ensure!(
             (1..=MAX_SEARCH_RESULTS).contains(&max_results),
             "max_results must be between 1 and {MAX_SEARCH_RESULTS}"
@@ -463,7 +535,10 @@ impl ToolExecutor {
                         matches.push(format!("{relative}:{}: {excerpt}", line_number + 1));
                         if matches.len() >= max_results {
                             return Ok(ToolOutput {
-                                summary: format!("Found {} matches (result limit reached)", matches.len()),
+                                summary: format!(
+                                    "Found {} matches (result limit reached)",
+                                    matches.len()
+                                ),
                                 content: matches.join("\n"),
                                 diff: None,
                             });
@@ -485,22 +560,47 @@ impl ToolExecutor {
             "file content exceeds the 1 MiB tool write limit"
         );
         let relative = self.relative_path(raw)?;
-        let file_name = relative.file_name().context("file path must include a filename")?;
+        let file_name = relative
+            .file_name()
+            .context("file path must include a filename")?;
         let parent = relative.parent().unwrap_or_else(|| Path::new(""));
+        let raw_parent = self.root.join(parent);
+        // Create missing nested directories only when every existing ancestor stays inside root.
+        let mut ancestor = raw_parent.as_path();
+        while !ancestor.exists() {
+            ancestor = ancestor
+                .parent()
+                .context("resolving destination ancestor")?;
+        }
+        let canon_ancestor =
+            fs::canonicalize(ancestor).context("resolving destination ancestor")?;
+        anyhow::ensure!(
+            canon_ancestor.starts_with(&self.root),
+            "destination directory escapes the project root"
+        );
+        if !raw_parent.exists() {
+            fs::create_dir_all(&raw_parent).context("creating destination directories")?;
+        }
         let parent_path =
-            fs::canonicalize(self.root.join(parent)).context("resolving destination directory")?;
+            fs::canonicalize(&raw_parent).context("resolving destination directory")?;
         anyhow::ensure!(
             parent_path.starts_with(&self.root),
             "destination directory escapes the project root"
         );
-        anyhow::ensure!(parent_path.is_dir(), "destination parent is not a directory");
+        anyhow::ensure!(
+            parent_path.is_dir(),
+            "destination parent is not a directory"
+        );
         let destination = parent_path.join(file_name);
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&destination)
             .context("creating new file; existing files are never overwritten by this tool")?;
-        if let Err(error) = file.write_all(content.as_bytes()).and_then(|_| file.sync_all()) {
+        if let Err(error) = file
+            .write_all(content.as_bytes())
+            .and_then(|_| file.sync_all())
+        {
             drop(file);
             let _ = fs::remove_file(&destination);
             return Err(error).context("writing approved project file");
@@ -519,13 +619,29 @@ impl ToolExecutor {
         anyhow::ensure!(path.is_file(), "requested path is not a regular file");
         let existing = fs::read_to_string(&path).context("reading file for patch")?;
         let count = existing.matches(old_text).count();
-        anyhow::ensure!(count == 1, "expected exactly 1 match for old_text, found {count}");
+        anyhow::ensure!(
+            count == 1,
+            "expected exactly 1 match for old_text, found {count}"
+        );
         let updated = existing.replacen(old_text, new_text, 1);
-        anyhow::ensure!(updated.len() <= MAX_READ_BYTES, "patched file exceeds 1 MiB limit");
+        anyhow::ensure!(
+            updated.len() <= MAX_READ_BYTES,
+            "patched file exceeds 1 MiB limit"
+        );
         let diff = unified_diff(raw, &existing, &updated);
-        let tmp = path.with_extension("ditch-tmp");
-        fs::write(&tmp, updated.as_bytes()).context("writing temporary patch file")?;
-        fs::rename(&tmp, &path).context("replacing patched file")?;
+        let name = path
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".into());
+        let tmp = path.with_file_name(format!(".{name}.{}.ditch-tmp", uuid::Uuid::new_v4()));
+        if let Err(err) = fs::write(&tmp, updated.as_bytes()) {
+            let _ = fs::remove_file(&tmp);
+            return Err(err).context("writing temporary patch file");
+        }
+        if let Err(err) = fs::rename(&tmp, &path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(err).context("replacing patched file");
+        }
         Ok(ToolOutput {
             summary: format!("Patched {raw}"),
             content: diff.clone(),
@@ -549,7 +665,11 @@ impl ToolExecutor {
         let truncated = combined.chars().take(MAX_COMMAND_BYTES).collect::<String>();
         let is_diff = args.first() == Some(&"diff") && !truncated.is_empty();
         Ok(ToolOutput {
-            summary: format!("git {} (exit {})", args.join(" "), output.status.code().unwrap_or(-1)),
+            summary: format!(
+                "git {} (exit {})",
+                args.join(" "),
+                output.status.code().unwrap_or(-1)
+            ),
             content: truncated.clone(),
             diff: if is_diff { Some(truncated) } else { None },
         })
@@ -557,16 +677,38 @@ impl ToolExecutor {
 
     async fn run_command(&self, command: &str, cancel: CancellationToken) -> Result<ToolOutput> {
         anyhow::ensure!(!command.trim().is_empty(), "command must not be empty");
-        let mut cmd = tokio::process::Command::new("sh");
-        cmd.arg("-c")
-            .arg(command)
-            .current_dir(&self.root)
+        let mut cmd = if cfg!(windows) {
+            let mut c = tokio::process::Command::new("cmd");
+            c.arg("/C").arg(command);
+            c
+        } else {
+            let mut c = tokio::process::Command::new("sh");
+            c.arg("-c").arg(command);
+            c
+        };
+        cmd.current_dir(&self.root)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         let mut child = cmd.spawn().context("spawning command")?;
         let mut stdout = child.stdout.take();
         let mut stderr = child.stderr.take();
+
+        // Drain stdout and stderr concurrently with wait() to avoid 64 KiB pipe deadlocks.
+        let out_task = tokio::spawn(async move {
+            let mut buf = Vec::new();
+            if let Some(mut s) = stdout.take() {
+                let _ = s.read_to_end(&mut buf).await;
+            }
+            buf
+        });
+        let err_task = tokio::spawn(async move {
+            let mut buf = Vec::new();
+            if let Some(mut s) = stderr.take() {
+                let _ = s.read_to_end(&mut buf).await;
+            }
+            buf
+        });
 
         let status = tokio::select! {
             _ = cancel.cancelled() => {
@@ -580,14 +722,8 @@ impl ToolExecutor {
             res = child.wait() => res.context("waiting for command")?,
         };
 
-        let mut out_buf = Vec::new();
-        if let Some(mut s) = stdout.take() {
-            let _ = s.read_to_end(&mut out_buf).await;
-        }
-        let mut err_buf = Vec::new();
-        if let Some(mut s) = stderr.take() {
-            let _ = s.read_to_end(&mut err_buf).await;
-        }
+        let out_buf = out_task.await.unwrap_or_default();
+        let err_buf = err_task.await.unwrap_or_default();
 
         let mut combined = String::from_utf8_lossy(&out_buf).into_owned();
         if !err_buf.is_empty() {
@@ -597,7 +733,11 @@ impl ToolExecutor {
             combined.push_str(&String::from_utf8_lossy(&err_buf));
         }
         if combined.len() > MAX_COMMAND_BYTES {
-            combined.truncate(MAX_COMMAND_BYTES);
+            let mut cut = MAX_COMMAND_BYTES;
+            while cut > 0 && !combined.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            combined.truncate(cut);
             combined.push_str("\n...[output truncated]");
         }
         Ok(ToolOutput {
@@ -632,7 +772,12 @@ mod tests {
         let root = project();
         let tools = ToolExecutor::new(&root).unwrap();
         assert!(tools
-            .execute(ToolAction::ReadFile { path: "../outside".into() }, Approval::NotRequired)
+            .execute(
+                ToolAction::ReadFile {
+                    path: "../outside".into()
+                },
+                Approval::NotRequired
+            )
             .is_err());
         fs::remove_dir_all(root).unwrap();
     }
@@ -643,7 +788,12 @@ mod tests {
         fs::write(root.join("note.txt"), "safe").unwrap();
         let tools = ToolExecutor::new(&root).unwrap();
         let output = tools
-            .execute(ToolAction::ReadFile { path: "note.txt".into() }, Approval::NotRequired)
+            .execute(
+                ToolAction::ReadFile {
+                    path: "note.txt".into(),
+                },
+                Approval::NotRequired,
+            )
             .unwrap();
         assert_eq!(output.content, "safe");
         fs::remove_dir_all(root).unwrap();
@@ -653,11 +803,19 @@ mod tests {
     fn file_creation_requires_approval_and_never_overwrites() {
         let root = project();
         let tools = ToolExecutor::new(&root).unwrap();
-        let action = ToolAction::CreateFile { path: "new.txt".into(), content: "approved".into() };
-        assert!(tools.execute(action.clone(), Approval::NotRequired).is_err());
+        let action = ToolAction::CreateFile {
+            path: "new.txt".into(),
+            content: "approved".into(),
+        };
+        assert!(tools
+            .execute(action.clone(), Approval::NotRequired)
+            .is_err());
         tools.execute(action.clone(), Approval::Approved).unwrap();
         assert!(tools.execute(action, Approval::Approved).is_err());
-        assert_eq!(fs::read_to_string(root.join("new.txt")).unwrap(), "approved");
+        assert_eq!(
+            fs::read_to_string(root.join("new.txt")).unwrap(),
+            "approved"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -684,12 +842,24 @@ mod tests {
         let root = project();
         fs::create_dir_all(root.join("src")).unwrap();
         fs::create_dir_all(root.join("target")).unwrap();
-        fs::write(root.join("src/lib.rs"), "pub fn hello() {}\n// SearchMarker\n").unwrap();
-        fs::write(root.join("target/generated.rs"), "// SearchMarker should be skipped").unwrap();
+        fs::write(
+            root.join("src/lib.rs"),
+            "pub fn hello() {}\n// SearchMarker\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("target/generated.rs"),
+            "// SearchMarker should be skipped",
+        )
+        .unwrap();
         let tools = ToolExecutor::new(&root).unwrap();
         let output = tools
             .execute(
-                ToolAction::SearchFiles { path: String::new(), query: "searchmarker".into(), max_results: 10 },
+                ToolAction::SearchFiles {
+                    path: String::new(),
+                    query: "searchmarker".into(),
+                    max_results: 10,
+                },
                 Approval::NotRequired,
             )
             .unwrap();
@@ -704,13 +874,21 @@ mod tests {
         let tools = ToolExecutor::new(&root).unwrap();
         assert!(tools
             .execute(
-                ToolAction::SearchFiles { path: String::new(), query: " ".into(), max_results: 10 },
+                ToolAction::SearchFiles {
+                    path: String::new(),
+                    query: " ".into(),
+                    max_results: 10
+                },
                 Approval::NotRequired
             )
             .is_err());
         assert!(tools
             .execute(
-                ToolAction::SearchFiles { path: String::new(), query: "x".into(), max_results: 101 },
+                ToolAction::SearchFiles {
+                    path: String::new(),
+                    query: "x".into(),
+                    max_results: 101
+                },
                 Approval::NotRequired
             )
             .is_err());

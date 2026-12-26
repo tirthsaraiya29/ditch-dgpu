@@ -49,55 +49,108 @@ impl WorkspaceStore {
     /// callers should keep one open store per journal in a process.
     pub fn open(path: impl Into<PathBuf>) -> Result<Self> {
         let path = path.into();
-        if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("creating workspace data directory {}", parent.display()))?;
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent).with_context(|| {
+                format!("creating workspace data directory {}", parent.display())
+            })?;
         }
-        let journal = OpenOptions::new().create(true).append(true).read(true).open(&path)
+        let journal = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .read(true)
+            .open(&path)
             .with_context(|| format!("opening workspace journal {}", path.display()))?;
-        let store = Self { path, journal: Arc::new(Mutex::new(journal)) };
+        let store = Self {
+            path,
+            journal: Arc::new(Mutex::new(journal)),
+        };
         store.snapshot()?;
         Ok(store)
     }
 
-    pub fn path(&self) -> &Path { &self.path }
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
 
     fn append(&self, record: &WorkspaceRecord) -> Result<()> {
-        let mut journal = self.journal.lock()
+        let mut journal = self
+            .journal
+            .lock()
             .map_err(|_| anyhow::anyhow!("workspace journal lock is poisoned"))?;
         let mut bytes = serde_json::to_vec(record).context("serializing workspace record")?;
-        anyhow::ensure!(bytes.len() <= 4 * 1024 * 1024, "workspace record exceeds 4 MiB");
+        anyhow::ensure!(
+            bytes.len() <= 4 * 1024 * 1024,
+            "workspace record exceeds 4 MiB"
+        );
         bytes.push(b'\n');
-        journal.write_all(&bytes).context("appending workspace journal record")?;
-        journal.sync_data().context("flushing workspace journal record")
+        journal
+            .write_all(&bytes)
+            .context("appending workspace journal record")?;
+        journal
+            .sync_data()
+            .context("flushing workspace journal record")
     }
 
     fn snapshot(&self) -> Result<WorkspaceSnapshot> {
-        let _guard = self.journal.lock()
+        let _guard = self
+            .journal
+            .lock()
             .map_err(|_| anyhow::anyhow!("workspace journal lock is poisoned"))?;
         let file = File::open(&self.path)
             .with_context(|| format!("reading workspace journal {}", self.path.display()))?;
         let reader = BufReader::new(file);
         let mut snapshot = WorkspaceSnapshot::default();
         for (index, line) in reader.lines().enumerate() {
-            let line = line.with_context(|| format!("reading workspace journal line {}", index + 1))?;
-            if line.trim().is_empty() { continue; }
-            anyhow::ensure!(line.len() <= 4 * 1024 * 1024,
-                "workspace journal line {} exceeds 4 MiB", index + 1);
-            let record: WorkspaceRecord = serde_json::from_str(&line)
-                .with_context(|| format!("corrupt workspace journal record at line {}", index + 1))?;
+            let line =
+                line.with_context(|| format!("reading workspace journal line {}", index + 1))?;
+            if line.trim().is_empty() {
+                continue;
+            }
+            anyhow::ensure!(
+                line.len() <= 4 * 1024 * 1024,
+                "workspace journal line {} exceeds 4 MiB",
+                index + 1
+            );
+            let record: WorkspaceRecord = serde_json::from_str(&line).with_context(|| {
+                format!("corrupt workspace journal record at line {}", index + 1)
+            })?;
             match record {
-                WorkspaceRecord::Task(value) => { snapshot.tasks.insert(value.id, value); }
-                WorkspaceRecord::Plan(value) => { snapshot.plans.insert(value.id, value); }
-                WorkspaceRecord::Approval(value) => { snapshot.approvals.insert(value.id, value); }
-                WorkspaceRecord::Verification(value) => { snapshot.verifications.insert(value.id, value); }
-                WorkspaceRecord::Project(value) => { snapshot.projects.insert(value.id, value); }
-                WorkspaceRecord::Audit(value) => { snapshot.audit_events.push(value); }
-                WorkspaceRecord::DeleteTask(id) => { snapshot.tasks.remove(&id); }
-                WorkspaceRecord::DeletePlan(id) => { snapshot.plans.remove(&id); }
-                WorkspaceRecord::DeleteApproval(id) => { snapshot.approvals.remove(&id); }
-                WorkspaceRecord::DeleteVerification(id) => { snapshot.verifications.remove(&id); }
-                WorkspaceRecord::DeleteProject(id) => { snapshot.projects.remove(&id); }
+                WorkspaceRecord::Task(value) => {
+                    snapshot.tasks.insert(value.id, value);
+                }
+                WorkspaceRecord::Plan(value) => {
+                    snapshot.plans.insert(value.id, value);
+                }
+                WorkspaceRecord::Approval(value) => {
+                    snapshot.approvals.insert(value.id, value);
+                }
+                WorkspaceRecord::Verification(value) => {
+                    snapshot.verifications.insert(value.id, value);
+                }
+                WorkspaceRecord::Project(value) => {
+                    snapshot.projects.insert(value.id, value);
+                }
+                WorkspaceRecord::Audit(value) => {
+                    snapshot.audit_events.push(value);
+                }
+                WorkspaceRecord::DeleteTask(id) => {
+                    snapshot.tasks.remove(&id);
+                }
+                WorkspaceRecord::DeletePlan(id) => {
+                    snapshot.plans.remove(&id);
+                }
+                WorkspaceRecord::DeleteApproval(id) => {
+                    snapshot.approvals.remove(&id);
+                }
+                WorkspaceRecord::DeleteVerification(id) => {
+                    snapshot.verifications.remove(&id);
+                }
+                WorkspaceRecord::DeleteProject(id) => {
+                    snapshot.projects.remove(&id);
+                }
             }
         }
         Ok(snapshot)
@@ -116,7 +169,9 @@ impl WorkspaceStore {
         values.sort_by_key(|value| std::cmp::Reverse(value.updated_at_unix_ms));
         Ok(values)
     }
-    pub fn delete_task(&self, id: Uuid) -> Result<()> { self.append(&WorkspaceRecord::DeleteTask(id)) }
+    pub fn delete_task(&self, id: Uuid) -> Result<()> {
+        self.append(&WorkspaceRecord::DeleteTask(id))
+    }
 
     pub fn save_plan(&self, value: &AgentPlan) -> Result<()> {
         value.validate()?;
@@ -129,21 +184,41 @@ impl WorkspaceStore {
     pub fn plans(&self) -> Result<Vec<AgentPlan>> {
         Ok(self.snapshot()?.plans.into_values().collect())
     }
-    pub fn delete_plan(&self, id: Uuid) -> Result<()> { self.append(&WorkspaceRecord::DeletePlan(id)) }
+    pub fn delete_plan(&self, id: Uuid) -> Result<()> {
+        self.append(&WorkspaceRecord::DeletePlan(id))
+    }
 
     pub fn save_approval(&self, value: &ApprovalRequest) -> Result<()> {
-        anyhow::ensure!(!value.tool_name.trim().is_empty(), "approval tool name must not be empty");
-        anyhow::ensure!(!value.summary.trim().is_empty(), "approval summary must not be empty");
+        anyhow::ensure!(
+            !value.tool_name.trim().is_empty(),
+            "approval tool name must not be empty"
+        );
+        anyhow::ensure!(
+            !value.summary.trim().is_empty(),
+            "approval summary must not be empty"
+        );
         match value.decision {
             crate::ApprovalDecision::Pending => {
-                anyhow::ensure!(value.decided_at_unix_ms.is_none() && value.decided_by.is_none(),
-                    "pending approval cannot contain decision metadata");
+                anyhow::ensure!(
+                    value.decided_at_unix_ms.is_none() && value.decided_by.is_none(),
+                    "pending approval cannot contain decision metadata"
+                );
             }
-            crate::ApprovalDecision::Approved | crate::ApprovalDecision::Denied
-            | crate::ApprovalDecision::Expired | crate::ApprovalDecision::Revoked => {
-                anyhow::ensure!(value.decided_at_unix_ms.is_some(), "resolved approval requires a decision timestamp");
-                anyhow::ensure!(value.decided_by.as_deref().is_some_and(|actor| !actor.trim().is_empty()),
-                    "resolved approval requires a decision actor");
+            crate::ApprovalDecision::Approved
+            | crate::ApprovalDecision::Denied
+            | crate::ApprovalDecision::Expired
+            | crate::ApprovalDecision::Revoked => {
+                anyhow::ensure!(
+                    value.decided_at_unix_ms.is_some(),
+                    "resolved approval requires a decision timestamp"
+                );
+                anyhow::ensure!(
+                    value
+                        .decided_by
+                        .as_deref()
+                        .is_some_and(|actor| !actor.trim().is_empty()),
+                    "resolved approval requires a decision actor"
+                );
             }
         }
         self.append(&WorkspaceRecord::Approval(value.clone()))
@@ -174,26 +249,41 @@ impl WorkspaceStore {
         values.sort_by_key(|value| std::cmp::Reverse(value.created_at_unix_ms));
         Ok(values)
     }
-    pub fn delete_verification(&self, id: Uuid) -> Result<()> { self.append(&WorkspaceRecord::DeleteVerification(id)) }
-    pub fn save_project(&self, value:&Project)->Result<()> {
-        anyhow::ensure!(!value.name.trim().is_empty(),"project name must not be empty");
-        anyhow::ensure!(value.name.len()<=120,"project name exceeds 120 bytes");
-        let path=Path::new(&value.root_path);
-        anyhow::ensure!(path.is_absolute(),"project root must be an absolute path");
-        anyhow::ensure!(path.is_dir(),"project root must exist and be a directory");
-        let canonical=std::fs::canonicalize(path).context("canonicalizing project root")?;
-        let mut project=value.clone(); project.root_path=canonical.to_string_lossy().into_owned(); project.updated_at_unix_ms=now_ms();
+    pub fn delete_verification(&self, id: Uuid) -> Result<()> {
+        self.append(&WorkspaceRecord::DeleteVerification(id))
+    }
+    pub fn save_project(&self, value: &Project) -> Result<()> {
+        anyhow::ensure!(
+            !value.name.trim().is_empty(),
+            "project name must not be empty"
+        );
+        anyhow::ensure!(value.name.len() <= 120, "project name exceeds 120 bytes");
+        let path = Path::new(&value.root_path);
+        anyhow::ensure!(path.is_absolute(), "project root must be an absolute path");
+        anyhow::ensure!(path.is_dir(), "project root must exist and be a directory");
+        let canonical = std::fs::canonicalize(path).context("canonicalizing project root")?;
+        let mut project = value.clone();
+        project.root_path = canonical.to_string_lossy().into_owned();
+        project.updated_at_unix_ms = now_ms();
         self.append(&WorkspaceRecord::Project(project))
     }
-    pub fn projects(&self)->Result<Vec<Project>> {
-        let mut values:Vec<_>=self.snapshot()?.projects.into_values().collect();
-        values.sort_by(|a,b|a.name.to_lowercase().cmp(&b.name.to_lowercase())); Ok(values)
+    pub fn projects(&self) -> Result<Vec<Project>> {
+        let mut values: Vec<_> = self.snapshot()?.projects.into_values().collect();
+        values.sort_by_key(|a| a.name.to_lowercase());
+        Ok(values)
     }
-    pub fn delete_project(&self,id:Uuid)->Result<()> { self.append(&WorkspaceRecord::DeleteProject(id)) }
-    pub fn record_event(&self,event:&AuditEvent)->Result<()> { event.validate()?; self.append(&WorkspaceRecord::Audit(event.clone())) }
-    pub fn audit_events(&self,limit:usize)->Result<Vec<AuditEvent>> {
-        let mut events=self.snapshot()?.audit_events;
-        events.sort_by_key(|event|std::cmp::Reverse(event.timestamp_unix_ms)); events.truncate(limit.min(1000)); Ok(events)
+    pub fn delete_project(&self, id: Uuid) -> Result<()> {
+        self.append(&WorkspaceRecord::DeleteProject(id))
+    }
+    pub fn record_event(&self, event: &AuditEvent) -> Result<()> {
+        event.validate()?;
+        self.append(&WorkspaceRecord::Audit(event.clone()))
+    }
+    pub fn audit_events(&self, limit: usize) -> Result<Vec<AuditEvent>> {
+        let mut events = self.snapshot()?.audit_events;
+        events.sort_by_key(|event| std::cmp::Reverse(event.timestamp_unix_ms));
+        events.truncate(limit.min(1000));
+        Ok(events)
     }
 }
 
@@ -210,7 +300,7 @@ mod tests {
     use crate::{CheckResult, EvidenceKind, StepStatus, VerificationCheck, VerificationEvidence};
     use std::fs;
 
-fn journal() -> PathBuf {
+    fn journal() -> PathBuf {
         std::env::temp_dir().join(format!("ditch-workspace-{}.jsonl", Uuid::new_v4()))
     }
 
@@ -237,23 +327,35 @@ fn journal() -> PathBuf {
         let store = WorkspaceStore::open(&path).unwrap();
         let task_id = Uuid::new_v4();
         let plan = AgentPlan {
-            id: Uuid::new_v4(), task_id, objective: "Verify".into(),
+            id: Uuid::new_v4(),
+            task_id,
+            objective: "Verify".into(),
             steps: vec![crate::PlanStep {
-                id: Uuid::new_v4(), title: "Run tests".into(), action: "cargo test".into(),
-                expected_outcome: "All tests pass".into(), depends_on: vec![],
+                id: Uuid::new_v4(),
+                title: "Run tests".into(),
+                action: "cargo test".into(),
+                expected_outcome: "All tests pass".into(),
+                depends_on: vec![],
                 risk: crate::StepRisk::ReadOnly,
             }],
         };
         store.save_plan(&plan).unwrap();
         let approval = ApprovalRequest::new(task_id, "filesystem.write", "Create generated file");
         store.save_approval(&approval).unwrap();
-        let report = VerificationReport::new(task_id, vec![VerificationCheck {
-            id: Uuid::new_v4(), name: "Unit tests".into(), result: CheckResult::Passed,
-            evidence: vec![VerificationEvidence {
-                kind: EvidenceKind::TestResult, description: "Test suite passed".into(),
-                locator: Some("local run".into()), content_digest: None,
+        let report = VerificationReport::new(
+            task_id,
+            vec![VerificationCheck {
+                id: Uuid::new_v4(),
+                name: "Unit tests".into(),
+                result: CheckResult::Passed,
+                evidence: vec![VerificationEvidence {
+                    kind: EvidenceKind::TestResult,
+                    description: "Test suite passed".into(),
+                    locator: Some("local run".into()),
+                    content_digest: None,
+                }],
             }],
-        }]);
+        );
         store.save_verification(&report).unwrap();
 
         let reopened = WorkspaceStore::open(&path).unwrap();
@@ -274,8 +376,12 @@ fn journal() -> PathBuf {
         store.delete_task(task.id).unwrap();
         assert!(store.task(task.id).unwrap().is_none());
         drop(store);
-        OpenOptions::new().append(true).open(&path).unwrap()
-            .write_all(b"{invalid-json}\n").unwrap();
+        OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"{invalid-json}\n")
+            .unwrap();
         assert!(WorkspaceStore::open(&path).is_err());
         fs::remove_file(path).unwrap();
     }
@@ -287,7 +393,13 @@ fn journal() -> PathBuf {
         let project = Project::new("Temporary project", std::env::temp_dir().to_string_lossy());
         store.save_project(&project).unwrap();
         assert_eq!(store.projects().unwrap().len(), 1);
-        let event = AuditEvent::new("local-user", "project.registered", "project", Some(project.id), "registered temporary project");
+        let event = AuditEvent::new(
+            "local-user",
+            "project.registered",
+            "project",
+            Some(project.id),
+            "registered temporary project",
+        );
         store.record_event(&event).unwrap();
         let reopened = WorkspaceStore::open(&path).unwrap();
         assert_eq!(reopened.audit_events(10).unwrap(), vec![event]);
@@ -302,7 +414,8 @@ fn journal() -> PathBuf {
     fn resolved_approval_requires_decision_metadata() {
         let path = journal();
         let store = WorkspaceStore::open(&path).unwrap();
-        let mut approval = ApprovalRequest::new(Uuid::new_v4(), "filesystem.write", "Create a file");
+        let mut approval =
+            ApprovalRequest::new(Uuid::new_v4(), "filesystem.write", "Create a file");
         approval.decision = crate::ApprovalDecision::Approved;
         assert!(store.save_approval(&approval).is_err());
         approval.decided_at_unix_ms = Some(1);
@@ -320,7 +433,8 @@ fn journal() -> PathBuf {
         assert!(store.save_task(&task).is_err());
         let mut task = Task::new(Uuid::new_v4(), "valid", "description");
         let step = task.add_step("not passed", vec![]);
-        task.record_step_result(step, StepStatus::Failed, vec![]).unwrap();
+        task.record_step_result(step, StepStatus::Failed, vec![])
+            .unwrap();
         assert!(task.transition(crate::TaskStatus::Completed).is_err());
         drop(store);
         fs::remove_file(path).unwrap();

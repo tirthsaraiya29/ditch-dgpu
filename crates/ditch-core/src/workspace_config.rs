@@ -51,6 +51,8 @@ pub struct WorkspaceConfig {
     #[serde(default)]
     pub mcp_servers: BTreeMap<String, McpServerConfig>,
     #[serde(default)]
+    pub lsp_servers: BTreeMap<String, McpServerConfig>,
+    #[serde(default)]
     pub plugins: Vec<String>,
     #[serde(default)]
     pub providers: Vec<ProviderEntry>,
@@ -125,7 +127,10 @@ pub fn load_workspace_config(root: &Path) -> (Option<PathBuf>, WorkspaceConfig) 
 pub fn load_agents_md(root: &Path) -> Option<String> {
     let path = root.join("AGENTS.md");
     if path.is_file() {
-        fs::read_to_string(path).ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
+        fs::read_to_string(path)
+            .ok()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
     } else {
         None
     }
@@ -133,16 +138,25 @@ pub fn load_agents_md(root: &Path) -> Option<String> {
 
 pub fn write_agents_md(root: &Path) -> Result<(PathBuf, String)> {
     let path = root.join("AGENTS.md");
-    let project_name = root.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "project".into());
+    let project_name = root
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "project".into());
     let git = git_info(root);
     let mut top_entries = Vec::new();
     if let Ok(rd) = fs::read_dir(root) {
         for entry in rd.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') || matches!(name.as_str(), "target" | "node_modules" | "dist" | "build") {
+            if name.starts_with('.')
+                || matches!(name.as_str(), "target" | "node_modules" | "dist" | "build")
+            {
                 continue;
             }
-            let kind = if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) { "/" } else { "" };
+            let kind = if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                "/"
+            } else {
+                ""
+            };
             top_entries.push(format!("- `{name}{kind}`"));
         }
     }
@@ -162,7 +176,7 @@ pub fn write_agents_md(root: &Path) -> Result<(PathBuf, String)> {
     };
 
     let content = format!(
-        "# AGENTS.md — {project_name}\n\n\
+        "# AGENTS.md - {project_name}\n\n\
          ## Project Context\n\
          - Root: `{}`\n\
          - Git: {}\n\n\
@@ -173,8 +187,14 @@ pub fn write_agents_md(root: &Path) -> Result<(PathBuf, String)> {
          - Verify changes with tests or builds before finishing.\n\
          - Respect approval boundaries for file writes and shell commands.\n",
         root.display(),
-        git.branch.as_deref().unwrap_or(if git.is_repo { "detached" } else { "No Git" }),
-        if top_entries.is_empty() { "- (empty)".into() } else { top_entries.join("\n") },
+        git.branch
+            .as_deref()
+            .unwrap_or(if git.is_repo { "detached" } else { "No Git" }),
+        if top_entries.is_empty() {
+            "- (empty)".into()
+        } else {
+            top_entries.join("\n")
+        },
         build_hint,
     );
     fs::write(&path, &content).with_context(|| format!("writing {}", path.display()))?;
@@ -203,7 +223,11 @@ pub fn discover_skills(root: &Path) -> Vec<SkillInfo> {
                 .strip_prefix(root)
                 .map(|p| p.to_string_lossy().replace('\\', "/"))
                 .unwrap_or_else(|_| skill_file.display().to_string());
-            skills.push(SkillInfo { name, description, path: rel });
+            skills.push(SkillInfo {
+                name,
+                description,
+                path: rel,
+            });
         }
     }
     skills.sort_by(|a, b| a.name.cmp(&b.name));
@@ -232,6 +256,32 @@ fn parse_skill_frontmatter(raw: &str, fallback_name: &str) -> (String, String) {
     (name, description)
 }
 
+fn command_exists(cmd: &str) -> bool {
+    let trimmed = cmd.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let path = Path::new(trimmed);
+    if path.components().count() > 1 {
+        return path.is_file();
+    }
+    let Some(paths) = std::env::var_os("PATH") else {
+        return false;
+    };
+    for dir in std::env::split_paths(&paths) {
+        if dir.join(trimmed).is_file() {
+            return true;
+        }
+        #[cfg(windows)]
+        {
+            if dir.join(format!("{trimmed}.exe")).is_file() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub fn workspace_status(root: &Path) -> WorkspaceStatus {
     let (config_path, cfg) = load_workspace_config(root);
     let agents_md_present = root.join("AGENTS.md").is_file();
@@ -255,7 +305,45 @@ pub fn workspace_status(root: &Path) -> WorkspaceStatus {
                 transport,
                 target,
                 enabled: server.enabled,
-                status: if server.enabled { "configured".into() } else { "disabled".into() },
+                status: if server.enabled {
+                    "configured".into()
+                } else {
+                    "disabled".into()
+                },
+            }
+        })
+        .collect();
+
+    let lsp_servers = cfg
+        .lsp_servers
+        .into_iter()
+        .map(|(name, server)| {
+            let (transport, target, available) = if let Some(url) = server.url {
+                let ok = !url.trim().is_empty();
+                (server.kind.unwrap_or_else(|| "remote".into()), url, ok)
+            } else {
+                let cmd = server.command.unwrap_or_default();
+                let ok = command_exists(&cmd);
+                let target = if server.args.is_empty() {
+                    cmd
+                } else {
+                    format!("{cmd} {}", server.args.join(" "))
+                };
+                ("stdio".into(), target, ok)
+            };
+            let status = if !server.enabled {
+                "disabled"
+            } else if available {
+                "available"
+            } else {
+                "missing"
+            };
+            McpServerStatus {
+                name,
+                transport,
+                target,
+                enabled: server.enabled,
+                status: status.into(),
             }
         })
         .collect();
@@ -267,7 +355,7 @@ pub fn workspace_status(root: &Path) -> WorkspaceStatus {
         config_path: config_path.map(|p| p.display().to_string()),
         agents_md_present,
         mcp_servers,
-        lsp_servers: Vec::new(),
+        lsp_servers,
         plugins: cfg.plugins,
         skills,
         loaded_at_unix_ms: now,
@@ -281,7 +369,11 @@ pub fn git_info(root: &Path) -> GitInfo {
         .output();
     let is_repo = matches!(probe, Ok(ref out) if out.status.success());
     if !is_repo {
-        return GitInfo { is_repo: false, branch: None, changes: Vec::new() };
+        return GitInfo {
+            is_repo: false,
+            branch: None,
+            changes: Vec::new(),
+        };
     }
 
     let branch = Command::new("git")
@@ -309,7 +401,12 @@ pub fn git_info(root: &Path) -> GitInfo {
         }
         let xy = &line[..2];
         let raw_path = line[3..].trim();
-        let path = raw_path.split(" -> ").last().unwrap_or(raw_path).trim_matches('"').to_owned();
+        let path = raw_path
+            .split(" -> ")
+            .last()
+            .unwrap_or(raw_path)
+            .trim_matches('"')
+            .to_owned();
         let status = if xy.contains('D') {
             "D"
         } else if xy.contains('A') || xy == "??" {
@@ -317,10 +414,17 @@ pub fn git_info(root: &Path) -> GitInfo {
         } else {
             "M"
         };
-        changes.push(GitChange { status: status.into(), path });
+        changes.push(GitChange {
+            status: status.into(),
+            path,
+        });
     }
 
-    GitInfo { is_repo: true, branch, changes }
+    GitInfo {
+        is_repo: true,
+        branch,
+        changes,
+    }
 }
 
 pub fn git_init(root: &Path) -> Result<String> {
@@ -346,13 +450,25 @@ pub fn git_diff_path(root: &Path, path: Option<&str>) -> Result<String> {
     }
     let out = cmd.output().context("running git diff")?;
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-    if text.trim().is_empty() && path.is_some() {
-        // Fallback for untracked files: show diff against /dev/null equivalent via unified_diff
-        let rel = path.unwrap();
-        let full = root.join(rel);
-        if full.is_file() {
-            if let Ok(content) = fs::read_to_string(&full) {
-                text = crate::unified_diff(rel, "", &content);
+    if text.trim().is_empty() {
+        if let Some(rel) = path.filter(|s| !s.trim().is_empty()) {
+            // Canonicalize and confine untracked fallback strictly inside root.
+            let candidate = Path::new(rel);
+            if !candidate.is_absolute()
+                && candidate
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_)))
+            {
+                if let (Ok(canon_root), Ok(canon_file)) = (
+                    fs::canonicalize(root),
+                    fs::canonicalize(root.join(candidate)),
+                ) {
+                    if canon_file.starts_with(&canon_root) && canon_file.is_file() {
+                        if let Ok(content) = fs::read_to_string(&canon_file) {
+                            text = crate::unified_diff(rel, "", &content);
+                        }
+                    }
+                }
             }
         }
     }
@@ -401,5 +517,19 @@ mod tests {
         assert_eq!(status.mcp_servers[0].transport, "stdio");
         assert_eq!(status.plugins, vec!["audit"]);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn git_diff_path_blocks_traversal() {
+        let dir = std::env::temp_dir().join(format!("ditch-diff-root-{}", Uuid::new_v4()));
+        let outside =
+            std::env::temp_dir().join(format!("ditch-diff-secret-{}.txt", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&outside, "TOP_SECRET_VALUE").unwrap();
+        let rel = format!("../{}", outside.file_name().unwrap().to_string_lossy());
+        let diff = git_diff_path(&dir, Some(&rel)).unwrap();
+        assert!(!diff.contains("TOP_SECRET_VALUE"));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_file(&outside);
     }
 }

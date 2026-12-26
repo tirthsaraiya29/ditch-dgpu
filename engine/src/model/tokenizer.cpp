@@ -4,6 +4,66 @@
 
 namespace ditch::model {
 
+namespace {
+
+int hex_digit(char c) noexcept {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+// Reverse GPT-2 byte-level unicode mapping for non-identity codepoints (U+0100..U+0143).
+int gpt2_unicode_to_byte(uint32_t cp) noexcept {
+    if (cp < 0x100u || cp > 0x143u) return -1;
+    // Order matches GPT-2 bytes_to_unicode(): 0..32, 127..160, 173.
+    const uint32_t idx = cp - 0x100u;
+    if (idx <= 32u) return static_cast<int>(idx);
+    if (idx <= 66u) return static_cast<int>(127u + (idx - 33u));
+    if (idx == 67u) return 173;
+    return -1;
+}
+
+std::string decode_token_piece(const std::string& raw) {
+    if (raw.size() == 6 && raw[0] == '<' && raw[1] == '0' && (raw[2] == 'x' || raw[2] == 'X') && raw[5] == '>') {
+        int hi = hex_digit(raw[3]);
+        int lo = hex_digit(raw[4]);
+        if (hi >= 0 && lo >= 0) {
+            return std::string(1, static_cast<char>((hi << 4) | lo));
+        }
+    }
+
+    std::string out;
+    out.reserve(raw.size());
+    for (size_t i = 0; i < raw.size();) {
+        const unsigned char b0 = static_cast<unsigned char>(raw[i]);
+        // SentencePiece word-boundary marker U+2581 (\xE2\x96\x81).
+        if (b0 == 0xE2 && i + 2 < raw.size() &&
+            static_cast<unsigned char>(raw[i + 1]) == 0x96 &&
+            static_cast<unsigned char>(raw[i + 2]) == 0x81) {
+            out.push_back(' ');
+            i += 3;
+            continue;
+        }
+        // 2-byte UTF-8 covering GPT-2 byte-level remapped codepoints (U+0100..U+0143).
+        if ((b0 == 0xC4 || b0 == 0xC5) && i + 1 < raw.size()) {
+            const unsigned char b1 = static_cast<unsigned char>(raw[i + 1]);
+            const uint32_t cp = (static_cast<uint32_t>(b0 & 0x1Fu) << 6) | static_cast<uint32_t>(b1 & 0x3Fu);
+            const int mapped = gpt2_unicode_to_byte(cp);
+            if (mapped >= 0) {
+                out.push_back(static_cast<char>(mapped));
+                i += 2;
+                continue;
+            }
+        }
+        out.push_back(static_cast<char>(b0));
+        ++i;
+    }
+    return out;
+}
+
+} // namespace
+
 Tokenizer::Tokenizer(SpecialTokens specials) noexcept : specials_(specials) {
     auto register_special = [&](int32_t id, const std::string& text) {
         add_token(id, text);
@@ -29,8 +89,12 @@ void Tokenizer::add_token(int32_t id, const std::string& text) {
 void Tokenizer::load_vocab(
     const std::vector<std::string>& tokens,
     const std::vector<float>& scores,
-    const std::vector<std::string>& merges
+    const std::vector<std::string>& merges,
+    const SpecialTokens* specials_override
 ) {
+    if (specials_override) {
+        specials_ = *specials_override;
+    }
     token_to_id_.clear();
     id_to_token_.clear();
     token_scores_.clear();
@@ -212,7 +276,7 @@ std::string Tokenizer::decode(const std::vector<int32_t>& ids) const {
     for (int32_t id : ids) {
         auto it = id_to_token_.find(id);
         if (it != id_to_token_.end()) {
-            out += it->second;
+            out += has_vocab_ ? decode_token_piece(it->second) : it->second;
         } else if (id >= kByteOffset && id < kByteOffset + 256) {
             out.push_back(static_cast<char>(id - kByteOffset));
         }

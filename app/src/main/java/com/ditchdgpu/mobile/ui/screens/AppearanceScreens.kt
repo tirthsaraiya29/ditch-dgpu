@@ -124,7 +124,7 @@ fun ThemesPickerScreen(
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
                     Text(
-                        "Add an Equatable summary struct for sessions.",
+                        "Add a summary data class for sessions.",
                         color = preview.previewText,
                         fontSize = 12.sp,
                     )
@@ -137,7 +137,7 @@ fun ThemesPickerScreen(
                     buildAnnotatedString {
                         append("1. Define the model in ")
                         withStyle(SpanStyle(background = preview.inlineCodeBg, color = preview.inlineCodeText, fontFamily = FontFamily.Monospace)) {
-                            append(" SessionView.swift ")
+                            append(" Models.kt ")
                         }
                         append("\n2. Keep equality checks minimal and deterministic.")
                     },
@@ -160,7 +160,7 @@ fun ThemesPickerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("swift", color = preview.previewMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                    Text("kotlin", color = preview.previewMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
@@ -175,31 +175,31 @@ fun ThemesPickerScreen(
                 }
                 Text(
                     buildAnnotatedString {
-                        withStyle(SpanStyle(color = preview.keyword)) { append("struct ") }
+                        withStyle(SpanStyle(color = preview.keyword)) { append("data class ") }
                         withStyle(SpanStyle(color = preview.type)) { append("SessionSummary") }
-                        append(": ")
-                        withStyle(SpanStyle(color = preview.type)) { append("Equatable") }
-                        append(" {\n")
+                        append("(\n")
                         append("    ")
-                        withStyle(SpanStyle(color = preview.keyword)) { append("let ") }
+                        withStyle(SpanStyle(color = preview.keyword)) { append("val ") }
                         withStyle(SpanStyle(color = preview.property)) { append("id") }
                         append(": ")
-                        withStyle(SpanStyle(color = preview.type)) { append("String\n") }
+                        withStyle(SpanStyle(color = preview.type)) { append("String") }
+                        append(",\n")
                         append("    ")
-                        withStyle(SpanStyle(color = preview.keyword)) { append("let ") }
+                        withStyle(SpanStyle(color = preview.keyword)) { append("val ") }
                         withStyle(SpanStyle(color = preview.property)) { append("title") }
                         append(": ")
                         withStyle(SpanStyle(color = preview.type)) { append("String") }
                         append(" = ")
                         withStyle(SpanStyle(color = preview.string)) { append("\"New Session\"") }
-                        append("\n    ")
-                        withStyle(SpanStyle(color = preview.keyword)) { append("let ") }
+                        append(",\n")
+                        append("    ")
+                        withStyle(SpanStyle(color = preview.keyword)) { append("val ") }
                         withStyle(SpanStyle(color = preview.property)) { append("count") }
                         append(": ")
                         withStyle(SpanStyle(color = preview.type)) { append("Int") }
                         append(" = ")
-                        withStyle(SpanStyle(color = preview.number)) { append("3\n") }
-                        append("}")
+                        withStyle(SpanStyle(color = preview.number)) { append("3") }
+                        append(",\n)")
                     },
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,

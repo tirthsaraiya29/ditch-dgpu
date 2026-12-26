@@ -276,5 +276,16 @@ int main() {
     assert(bpe_ids.front() == 4); /* <think> */
     assert(bpe_ids[1] == 12);     /* merged "he" */
     assert(bpe_ids[2] == 5);      /* </think> */
+
+    // SentencePiece, hex byte, and GPT-2 byte-level decode support.
+    ditch::model::Tokenizer sp;
+    sp.load_vocab({"<unk>", "\xe2\x96\x81hello", "<0x21>", "\xc4\xa0world", "\xc4\x8a"});
+    assert(sp.decode({1, 2, 3, 4}) == " hello! world\n");
+
+    // GGUF tokenizer array loading honors load_tokenizer_arrays flag.
+    ditch::model::ModelManifest mf_tok;
+    assert(ditch::model::parse_gguf_bytes(rich.data(), rich.size(), mf_tok, err, true) == DITCH_OK);
+    assert(mf_tok.tokenizer_tokens.size() == 3);
+    assert(mf_tok.tokenizer_tokens[0] == "a" && mf_tok.tokenizer_tokens[2] == "c");
     return 0;
 }

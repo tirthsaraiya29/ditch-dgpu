@@ -2,7 +2,13 @@
 set -euo pipefail
 
 OUT="${1:-engine-benchmarks.json}"
-BUILD_DIR="${DITCH_ENGINE_BUILD:-build-engine}"
+if [[ -n "${DITCH_ENGINE_BUILD:-}" ]]; then
+  BUILD_DIR="$DITCH_ENGINE_BUILD"
+elif [[ -x "engine/build/ditch-infer" ]]; then
+  BUILD_DIR="engine/build"
+else
+  BUILD_DIR="build-engine"
+fi
 BIN="$BUILD_DIR/ditch-infer"
 
 if [[ ! -x "$BIN" ]]; then

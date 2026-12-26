@@ -162,7 +162,7 @@ fun ModelsSettingsScreen(
             GroupedCard {
                 SettingRow(
                     title = "Show Every Model",
-                    leadingIcon = "sparkles",
+                    leadingIcon = "check",
                     showChevron = false,
                     onClick = onShowEveryModel,
                 )
@@ -229,13 +229,16 @@ fun VoiceScreen(
             GroupedCard {
                 ToggleRow("Enable Voice", state.enableVoice, onToggleVoice)
             }
-            HelperText("Calls use your server's OpenAI key.")
+            HelperText("Uses on-device Android speech and text-to-speech. Audio stays on your device.")
 
             SectionHeader("Calls")
             GroupedCard {
                 SettingRow(
                     title = "Call History",
-                    subtitle = if (showHistoryMsg) "No calls recorded yet." else null,
+                    subtitle = if (showHistoryMsg) {
+                        if (state.callHistory.isEmpty()) "No calls recorded yet."
+                        else state.callHistory.takeLast(5).joinToString("\n")
+                    } else null,
                     leadingIcon = "wave",
                     onClick = { showHistoryMsg = !showHistoryMsg },
                 )

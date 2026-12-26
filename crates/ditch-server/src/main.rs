@@ -8,17 +8,15 @@ use auth::AuthStore;
 use clap::Parser;
 use ditch_core::{NativeEngine, SessionStore, TelemetryCollector, ToolExecutor};
 use state::{AppState, RuntimeConfig};
-use std::{
-    collections::HashMap,
-    net::SocketAddr,
-    path::PathBuf,
-    sync::Arc,
-    time::Instant,
-};
+use std::{collections::HashMap, net::SocketAddr, path::PathBuf, sync::Arc, time::Instant};
 use tokio::sync::{broadcast, Mutex, RwLock};
 
 #[derive(Parser)]
-#[command(name = "ditchd", version, about = "Ditch dGPU local control-plane daemon")]
+#[command(
+    name = "ditchd",
+    version,
+    about = "Ditch dGPU local control-plane daemon"
+)]
 struct Args {
     #[arg(long, default_value = "127.0.0.1:4190")]
     listen: String,
@@ -37,7 +35,9 @@ struct Args {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
-    let project = args.project.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let project = args
+        .project
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     let store = SessionStore::default_location()?;
     let tools = ToolExecutor::new(&project)?;
     let config_path = config_store::config_path(store.root());
@@ -49,22 +49,51 @@ async fn main() -> Result<()> {
         let canonical = std::fs::canonicalize(&models_dir).unwrap_or(models_dir);
         cfg.models_dir = Some(canonical.display().to_string());
     }
-    let engine = NativeEngine::new(
+    let engine = NativeEngine::new_with_options(
         cfg.dory_loops,
         &cfg.power_mode,
         &cfg.engine_backend,
         Some(cfg.memory_reserve_mb),
+        cfg.ssd_offload,
     )
-    .ok();
+    .ok()
+    .map(Arc::new);
 
-    let auth_path = store.root().parent().unwrap_or(store.root()).join("devices.json");
+    if let (Some(ref eng), Some(selected)) = (&engine, cfg.selected_model_path.clone()) {
+        let eng_bg = Arc::clone(eng);
+        let path_bg = selected.clone();
+        let max_ctx = cfg.context_limit.min(4096) as u32;
+        let kv_quant = cfg.kv_quant.clone();
+        tokio::spawn(async move {
+            let res = tokio::task::spawn_blocking(move || {
+                eng_bg.load_model(&path_bg, max_ctx, &kv_quant)
+            })
+            .await;
+            match res {
+                Ok(Ok(())) => {}
+                Ok(Err(err)) => {
+                    eprintln!("warning: failed to auto-load model '{selected}': {err:#}")
+                }
+                Err(err) => eprintln!("warning: model auto-load task failed: {err}"),
+            }
+        });
+    }
+
+    let auth_path = store
+        .root()
+        .parent()
+        .unwrap_or(store.root())
+        .join("devices.json");
     let mut auth = AuthStore::open(auth_path)?;
     if args.print_pair_code {
         let pair = auth.start_pairing(&args.listen, None);
         if !pair.qr_terminal.is_empty() {
             println!("{}", pair.qr_terminal);
         }
-        println!("PAIR_CODE={} URL={} EXPIRES_MS={}", pair.code, pair.suggested_url, pair.expires_at_unix_ms);
+        println!(
+            "PAIR_CODE={} URL={} EXPIRES_MS={}",
+            pair.code, pair.suggested_url, pair.expires_at_unix_ms
+        );
     }
 
     let (events, _) = broadcast::channel(256);
@@ -100,14 +129,17 @@ async fn main() -> Result<()> {
     let addr: SocketAddr = args.listen.parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     println!("ditchd listening on http://{addr}");
-    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
-        .with_graceful_shutdown(async move {
-            let _ = tokio::signal::ctrl_c().await;
-            let runs = state.active_runs.lock().await;
-            for tok in runs.values() {
-                tok.cancel();
-            }
-        })
-        .await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async move {
+        let _ = tokio::signal::ctrl_c().await;
+        let runs = state.active_runs.lock().await;
+        for tok in runs.values() {
+            tok.cancel();
+        }
+    })
+    .await?;
     Ok(())
 }

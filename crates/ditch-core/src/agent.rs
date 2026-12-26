@@ -20,6 +20,7 @@ pub trait AgentHost: Send + Sync {
     ) -> impl std::future::Future<Output = bool> + Send;
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn run_agent_turn<H: AgentHost>(
     host: &H,
     store: &SessionStore,
@@ -47,7 +48,10 @@ pub async fn run_agent_turn<H: AgentHost>(
     if !skills.is_empty() {
         system_prompt.push_str("\n\n--- Available Skills ---\n");
         for sk in skills {
-            system_prompt.push_str(&format!("- {} ({}): {}\n", sk.name, sk.path, sk.description));
+            system_prompt.push_str(&format!(
+                "- {} ({}): {}\n",
+                sk.name, sk.path, sk.description
+            ));
         }
     }
 
@@ -60,7 +64,9 @@ pub async fn run_agent_turn<H: AgentHost>(
             break;
         }
 
-        let session = store.load(session_id).context("loading session for agent step")?;
+        let session = store
+            .load(session_id)
+            .context("loading session for agent step")?;
         let mut history = Vec::with_capacity(session.messages.len() + 1);
         history.push(Message::new(MessageRole::System, system_prompt.as_str()));
         history.extend(session.messages.clone());
@@ -72,19 +78,25 @@ pub async fn run_agent_turn<H: AgentHost>(
             .unwrap_or_else(|| client.config().model.clone());
 
         let summary = match client
-            .stream_complete(&history, Some(&active_model), &schemas, cancel.clone(), |ev| match ev {
-                StreamEvent::TextDelta(delta) => host.emit(ServerEvent::MessageDelta {
-                    session_id,
-                    message_id: assistant_id,
-                    delta,
-                }),
-                StreamEvent::ReasoningDelta(delta) => host.emit(ServerEvent::ReasoningDelta {
-                    session_id,
-                    message_id: assistant_id,
-                    delta,
-                }),
-                StreamEvent::Usage(_) => {}
-            })
+            .stream_complete(
+                &history,
+                Some(&active_model),
+                &schemas,
+                cancel.clone(),
+                |ev| match ev {
+                    StreamEvent::TextDelta(delta) => host.emit(ServerEvent::MessageDelta {
+                        session_id,
+                        message_id: assistant_id,
+                        delta,
+                    }),
+                    StreamEvent::ReasoningDelta(delta) => host.emit(ServerEvent::ReasoningDelta {
+                        session_id,
+                        message_id: assistant_id,
+                        delta,
+                    }),
+                    StreamEvent::Usage(_) => {}
+                },
+            )
             .await
         {
             Ok(s) => s,
@@ -92,12 +104,20 @@ pub async fn run_agent_turn<H: AgentHost>(
                 let msg = format!("{err:#}");
                 let mut session = store.load(session_id)?;
                 let error_msg = Message::assistant_with_parts(
-                    vec![MessagePart::Error { message: msg.clone() }],
-                    MessageMeta { model: Some(active_model), ..Default::default() },
+                    vec![MessagePart::Error {
+                        message: msg.clone(),
+                    }],
+                    MessageMeta {
+                        model: Some(active_model),
+                        ..Default::default()
+                    },
                 );
                 session.push(error_msg);
                 store.save(&session)?;
-                host.emit(ServerEvent::Error { session_id: Some(session_id), message: msg });
+                host.emit(ServerEvent::Error {
+                    session_id: Some(session_id),
+                    message: msg,
+                });
                 return Ok(());
             }
         };
@@ -105,7 +125,9 @@ pub async fn run_agent_turn<H: AgentHost>(
         let mut parts = Vec::new();
         let reasoning_len = summary.reasoning.len();
         if !summary.reasoning.is_empty() {
-            parts.push(MessagePart::Reasoning { text: summary.reasoning });
+            parts.push(MessagePart::Reasoning {
+                text: summary.reasoning,
+            });
         }
         if !summary.text.is_empty() {
             parts.push(MessagePart::Text { text: summary.text });
@@ -113,7 +135,11 @@ pub async fn run_agent_turn<H: AgentHost>(
 
         let mut tool_results: Vec<(String, String)> = Vec::new();
         for tc in &summary.tool_calls {
-            let call_id = if tc.id.is_empty() { Uuid::new_v4().to_string() } else { tc.id.clone() };
+            let call_id = if tc.id.is_empty() {
+                Uuid::new_v4().to_string()
+            } else {
+                tc.id.clone()
+            };
             let parsed = ToolAction::parse(&tc.name, &tc.arguments);
             let started = Instant::now();
 
@@ -208,7 +234,11 @@ pub async fn run_agent_turn<H: AgentHost>(
             model: Some(active_model),
             prompt_tokens: summary.usage.prompt_tokens,
             completion_tokens: summary.usage.completion_tokens,
-            reasoning_tokens: if reasoning_len > 0 { Some((reasoning_len as u64 + 3) / 4) } else { None },
+            reasoning_tokens: if reasoning_len > 0 {
+                Some((reasoning_len as u64).div_ceil(4))
+            } else {
+                None
+            },
             tokens_per_sec: summary.tokens_per_sec,
             duration_ms: Some(summary.duration_ms),
             ..Default::default()

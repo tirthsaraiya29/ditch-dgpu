@@ -32,6 +32,7 @@ void cpu_softmax_f32(const float* x, float* out, size_t n) noexcept;
 void cpu_rope(float* qk, size_t head_dim, uint32_t pos, float theta_base) noexcept;
 void cpu_rope_precompute(size_t head_dim, uint32_t max_pos, float theta_base, float* cos_table, float* sin_table) noexcept;
 void cpu_rope_apply_table(float* qk, size_t head_dim, uint32_t pos, const float* cos_table, const float* sin_table) noexcept;
+void cpu_rope_apply_table_interleaved(float* qk, size_t head_dim, uint32_t pos, const float* cos_table, const float* sin_table) noexcept;
 void cpu_swiglu(const float* gate, const float* up, float* out, size_t n) noexcept;
 void cpu_geglu(const float* gate, const float* up, float* out, size_t n) noexcept;
 void cpu_conv1d_step(const float* input, float* state, const float* weight, const float* bias, float* out, size_t channels, size_t kernel_size) noexcept;

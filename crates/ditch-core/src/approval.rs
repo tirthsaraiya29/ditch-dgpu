@@ -38,12 +38,22 @@ impl ApprovalRequest {
         }
     }
 
-    pub fn decide(&mut self, decision: ApprovalDecision, actor: impl Into<String>) -> anyhow::Result<()> {
+    pub fn decide(
+        &mut self,
+        decision: ApprovalDecision,
+        actor: impl Into<String>,
+    ) -> anyhow::Result<()> {
         anyhow::ensure!(
-            matches!(decision, ApprovalDecision::Approved | ApprovalDecision::Denied | ApprovalDecision::Revoked),
+            matches!(
+                decision,
+                ApprovalDecision::Approved | ApprovalDecision::Denied | ApprovalDecision::Revoked
+            ),
             "approval decision must be approved, denied, or revoked"
         );
-        anyhow::ensure!(self.decision == ApprovalDecision::Pending, "approval request is already resolved");
+        anyhow::ensure!(
+            self.decision == ApprovalDecision::Pending,
+            "approval request is already resolved"
+        );
         self.decision = decision;
         self.decided_at_unix_ms = Some(now_ms());
         self.decided_by = Some(actor.into());
@@ -68,17 +78,24 @@ mod tests {
 
     #[test]
     fn approval_is_single_use_and_auditable() {
-        let mut request = ApprovalRequest::new(Uuid::new_v4(), "filesystem.write", "Create src/lib.rs");
+        let mut request =
+            ApprovalRequest::new(Uuid::new_v4(), "filesystem.write", "Create src/lib.rs");
         assert!(!request.permits_execution());
-        request.decide(ApprovalDecision::Approved, "local-user").unwrap();
+        request
+            .decide(ApprovalDecision::Approved, "local-user")
+            .unwrap();
         assert!(request.permits_execution());
         assert_eq!(request.decided_by.as_deref(), Some("local-user"));
-        assert!(request.decide(ApprovalDecision::Denied, "local-user").is_err());
+        assert!(request
+            .decide(ApprovalDecision::Denied, "local-user")
+            .is_err());
     }
 
     #[test]
     fn pending_cannot_be_used_as_a_decision() {
         let mut request = ApprovalRequest::new(Uuid::new_v4(), "shell.execute", "Run tests");
-        assert!(request.decide(ApprovalDecision::Pending, "local-user").is_err());
+        assert!(request
+            .decide(ApprovalDecision::Pending, "local-user")
+            .is_err());
     }
 }

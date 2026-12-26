@@ -59,22 +59,38 @@ impl VerificationReport {
     /// and every passing check has traceable evidence.
     pub fn is_successful(&self) -> bool {
         !self.checks.is_empty()
-            && self.checks.iter().all(|check| {
-                check.result == CheckResult::Passed && !check.evidence.is_empty()
-            })
+            && self
+                .checks
+                .iter()
+                .all(|check| check.result == CheckResult::Passed && !check.evidence.is_empty())
     }
 
     pub fn validate(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(!self.checks.is_empty(), "verification report must contain checks");
+        anyhow::ensure!(
+            !self.checks.is_empty(),
+            "verification report must contain checks"
+        );
         for check in &self.checks {
-            anyhow::ensure!(!check.name.trim().is_empty(), "verification check name must not be empty");
+            anyhow::ensure!(
+                !check.name.trim().is_empty(),
+                "verification check name must not be empty"
+            );
             if check.result == CheckResult::Passed {
-                anyhow::ensure!(!check.evidence.is_empty(), "passing checks require evidence");
+                anyhow::ensure!(
+                    !check.evidence.is_empty(),
+                    "passing checks require evidence"
+                );
             }
             for evidence in &check.evidence {
-                anyhow::ensure!(!evidence.description.trim().is_empty(), "evidence description must not be empty");
+                anyhow::ensure!(
+                    !evidence.description.trim().is_empty(),
+                    "evidence description must not be empty"
+                );
                 if let Some(digest) = &evidence.content_digest {
-                    anyhow::ensure!(!digest.trim().is_empty(), "evidence digest must not be empty");
+                    anyhow::ensure!(
+                        !digest.trim().is_empty(),
+                        "evidence digest must not be empty"
+                    );
                 }
             }
         }
@@ -96,30 +112,40 @@ mod tests {
     #[test]
     fn successful_report_requires_evidence_for_every_check() {
         let task_id = Uuid::new_v4();
-        let report = VerificationReport::new(task_id, vec![VerificationCheck {
-            id: Uuid::new_v4(),
-            name: "Unit tests".into(),
-            result: CheckResult::Passed,
-            evidence: vec![VerificationEvidence {
-                kind: EvidenceKind::TestResult,
-                description: "cargo test completed successfully".into(),
-                locator: Some("CI run 123".into()),
-                content_digest: None,
+        let report = VerificationReport::new(
+            task_id,
+            vec![VerificationCheck {
+                id: Uuid::new_v4(),
+                name: "Unit tests".into(),
+                result: CheckResult::Passed,
+                evidence: vec![VerificationEvidence {
+                    kind: EvidenceKind::TestResult,
+                    description: "cargo test completed successfully".into(),
+                    locator: Some("CI run 123".into()),
+                    content_digest: None,
+                }],
             }],
-        }]);
+        );
         assert!(report.validate().is_ok());
         assert!(report.is_successful());
     }
 
     #[test]
     fn skipped_failed_or_unsubstantiated_checks_never_pass() {
-        for result in [CheckResult::Failed, CheckResult::Skipped, CheckResult::Passed] {
-            let report = VerificationReport::new(Uuid::new_v4(), vec![VerificationCheck {
-                id: Uuid::new_v4(),
-                name: "Required check".into(),
-                result,
-                evidence: vec![],
-            }]);
+        for result in [
+            CheckResult::Failed,
+            CheckResult::Skipped,
+            CheckResult::Passed,
+        ] {
+            let report = VerificationReport::new(
+                Uuid::new_v4(),
+                vec![VerificationCheck {
+                    id: Uuid::new_v4(),
+                    name: "Required check".into(),
+                    result,
+                    evidence: vec![],
+                }],
+            );
             assert!(!report.is_successful());
             if result == CheckResult::Passed {
                 assert!(report.validate().is_err());

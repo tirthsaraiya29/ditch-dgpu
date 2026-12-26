@@ -13,6 +13,16 @@
 #if defined(__linux__) || defined(__APPLE__)
 #include <unistd.h>
 #endif
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#include <sys/sysctl.h>
+#endif
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 #if defined(__x86_64__) || defined(_M_X64)
 #if defined(__GNUC__) || defined(__clang__)
 #include <cpuid.h>
@@ -57,7 +67,16 @@ size_t dtype_block_size(DType dtype) noexcept {
         case DType::IQ2_XXS:
         case DType::IQ3_S:
         case DType::IQ4_XS:
+        case DType::Q2_K:
+        case DType::Q3_K:
+        case DType::IQ2_XS:
+        case DType::IQ3_XXS:
+        case DType::IQ1_S:
+        case DType::IQ2_S:
+        case DType::IQ1_M:
             return 256;
+        case DType::IQ4_NL:
+            return 32;
     }
     return 1;
 }
@@ -80,6 +99,14 @@ size_t dtype_block_bytes(DType dtype) noexcept {
         case DType::IQ2_XXS: return 66; /* fp16 d + 64 qs */
         case DType::IQ3_S: return 110;  /* fp16 d + 64 qs + 8 qh + 32 signs + 4 scales */
         case DType::IQ4_XS: return 136; /* fp16 d + u16 scales_h + 4 scales_l + 128 qs */
+        case DType::Q2_K: return 84;    /* 16 scales + 64 qs + fp16 d + fp16 dmin */
+        case DType::Q3_K: return 110;   /* 32 hmask + 64 qs + 12 scales + fp16 d */
+        case DType::IQ2_XS: return 74;  /* fp16 d + 64 qs + 8 scales */
+        case DType::IQ3_XXS: return 98; /* fp16 d + 96 qs */
+        case DType::IQ1_S: return 50;   /* fp16 d + 32 qs + 16 qh */
+        case DType::IQ4_NL: return 18;  /* fp16 d + 16 qs */
+        case DType::IQ2_S: return 82;   /* fp16 d + 64 qs + 8 qh + 8 scales */
+        case DType::IQ1_M: return 56;   /* 32 qs + 16 qh + 8 scales */
     }
     return 0;
 }
@@ -148,18 +175,33 @@ static uint32_t detect_physical_cores(uint32_t logical_cores) noexcept {
     return std::max(1u, logical_cores);
 }
 
+static uint64_t read_xcr0() noexcept {
+#if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
+    uint32_t eax = 0, edx = 0;
+    __asm__ __volatile__("xgetbv" : "=a"(eax), "=d"(edx) : "c"(0));
+    return (static_cast<uint64_t>(edx) << 32) | eax;
+#else
+    return 0;
+#endif
+}
+
 static void detect_simd(HardwareInfo& info) noexcept {
 #if defined(__aarch64__) || defined(_M_ARM64)
     info.has_neon = true;
 #elif (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
     unsigned int eax = 0, ebx = 0, ecx = 0, edx = 0;
+    bool osxsave = false;
     if (__get_cpuid(1, &eax, &ebx, &ecx, &edx)) {
         info.has_sse2 = (edx & (1u << 26)) != 0;
         info.has_f16c = (ecx & (1u << 29)) != 0;
+        osxsave = (ecx & (1u << 27)) != 0;
     }
+    const uint64_t xcr0 = osxsave ? read_xcr0() : 0;
+    const bool avx_os = (xcr0 & 0x6u) == 0x6u;
+    const bool avx512_os = (xcr0 & 0xE6u) == 0xE6u;
     if (__get_cpuid_count(7, 0, &eax, &ebx, &ecx, &edx)) {
-        info.has_avx2 = (ebx & (1u << 5)) != 0;
-        info.has_avx512 = (ebx & (1u << 16)) != 0;
+        info.has_avx2 = avx_os && ((ebx & (1u << 5)) != 0);
+        info.has_avx512 = avx512_os && ((ebx & (1u << 16)) != 0);
     }
 #endif
 }
@@ -170,7 +212,29 @@ HardwareInfo probe_hardware() noexcept {
     info.logical_cores = hw > 0 ? hw : 1u;
     info.physical_cores = detect_physical_cores(info.logical_cores);
 
-#if defined(__linux__) || defined(__APPLE__)
+#if defined(_WIN32)
+    MEMORYSTATUSEX ms{};
+    ms.dwLength = sizeof(ms);
+    if (GlobalMemoryStatusEx(&ms)) {
+        info.total_ram_bytes = static_cast<uint64_t>(ms.ullTotalPhys);
+        info.available_ram_bytes = static_cast<uint64_t>(ms.ullAvailPhys);
+    }
+#elif defined(__APPLE__)
+    uint64_t mem_bytes = 0;
+    size_t mem_len = sizeof(mem_bytes);
+    if (sysctlbyname("hw.memsize", &mem_bytes, &mem_len, nullptr, 0) == 0) {
+        info.total_ram_bytes = mem_bytes;
+    }
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    vm_statistics64_data_t vm_stat{};
+    vm_size_t page_size = 0;
+    if (host_page_size(mach_host_self(), &page_size) == KERN_SUCCESS &&
+        host_statistics64(mach_host_self(), HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&vm_stat), &count) == KERN_SUCCESS) {
+        info.available_ram_bytes = (static_cast<uint64_t>(vm_stat.free_count) +
+                                    static_cast<uint64_t>(vm_stat.inactive_count)) *
+                                   static_cast<uint64_t>(page_size);
+    }
+#elif defined(__linux__)
     long pages = sysconf(_SC_PHYS_PAGES);
     long page_size = sysconf(_SC_PAGESIZE);
     if (pages > 0 && page_size > 0) {

@@ -55,7 +55,7 @@ set "ANDROID_SDK_ROOT=%SDK%"
 if not exist "%GRADLE%" (
   echo Bootstrapping Gradle %GRADLE_VERSION%...
   if not exist "%GRADLE_USER_HOME%\bootstrap" mkdir "%GRADLE_USER_HOME%\bootstrap"
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $zip=Join-Path $env:TEMP 'ditch-gradle-%GRADLE_VERSION%.zip'; Invoke-WebRequest -Uri 'https://services.gradle.org/distributions/gradle-%GRADLE_VERSION%-bin.zip' -OutFile $zip; Expand-Archive -LiteralPath $zip -DestinationPath '%GRADLE_USER_HOME%\bootstrap' -Force; Remove-Item $zip"
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $zip=Join-Path $env:TEMP 'ditch-gradle-%GRADLE_VERSION%.zip'; Invoke-WebRequest -Uri 'https://services.gradle.org/distributions/gradle-%GRADLE_VERSION%-bin.zip' -OutFile $zip; $exp=(Invoke-WebRequest -Uri 'https://services.gradle.org/distributions/gradle-%GRADLE_VERSION%-bin.zip.sha256').Content.Trim(); $act=(Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLower(); if($act -ne $exp.ToLower()){ throw 'Gradle SHA-256 mismatch' }; Expand-Archive -LiteralPath $zip -DestinationPath '%GRADLE_USER_HOME%\bootstrap' -Force; Remove-Item $zip"
   if errorlevel 1 (echo ERROR: Gradle download or extraction failed. & exit /b 1)
 )
 
@@ -95,7 +95,7 @@ if /I "%MODE%"=="debug" (
   copy /Y "%ROOT%\target\debug\ditch.exe" "%INSTALL_BIN%\" >nul
   copy /Y "%ROOT%\target\debug\ditchd.exe" "%INSTALL_BIN%\" >nul
   copy /Y "%ROOT%\target\debug\ditch-desktop.exe" "%INSTALL_BIN%\" >nul
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws=New-Object -ComObject WScript.Shell; $sc=$ws.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'ditchd.lnk')); $sc.TargetPath='%INSTALL_BIN%\ditchd.exe'; $sc.Arguments='--listen 0.0.0.0:4190'; $sc.WindowStyle=7; $sc.Save()"
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws=New-Object -ComObject WScript.Shell; $sc=$ws.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'ditchd.lnk')); $sc.TargetPath='%INSTALL_BIN%\ditchd.exe'; $sc.Arguments='--listen 127.0.0.1:4190'; $sc.WindowStyle=7; $sc.Save()"
 ) else (
   echo Building Rust workspace (release)...
   cargo build --workspace --release
@@ -113,6 +113,6 @@ if /I "%MODE%"=="debug" (
   copy /Y "%ROOT%\target\release\ditch.exe" "%INSTALL_BIN%\" >nul
   copy /Y "%ROOT%\target\release\ditchd.exe" "%INSTALL_BIN%\" >nul
   copy /Y "%ROOT%\target\release\ditch-desktop.exe" "%INSTALL_BIN%\" >nul
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws=New-Object -ComObject WScript.Shell; $sc=$ws.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'ditchd.lnk')); $sc.TargetPath='%INSTALL_BIN%\ditchd.exe'; $sc.Arguments='--listen 0.0.0.0:4190'; $sc.WindowStyle=7; $sc.Save()"
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws=New-Object -ComObject WScript.Shell; $sc=$ws.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'ditchd.lnk')); $sc.TargetPath='%INSTALL_BIN%\ditchd.exe'; $sc.Arguments='--listen 127.0.0.1:4190'; $sc.WindowStyle=7; $sc.Save()"
 )
 endlocal

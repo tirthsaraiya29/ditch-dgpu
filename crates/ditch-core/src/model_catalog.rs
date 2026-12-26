@@ -121,7 +121,9 @@ impl<'a> Reader<'a> {
 
     fn read_u64(&mut self) -> Option<u64> {
         let b = self.read_bytes(8)?;
-        Some(u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]))
+        Some(u64::from_le_bytes([
+            b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+        ]))
     }
 
     fn read_string(&mut self) -> Option<String> {
@@ -144,14 +146,22 @@ fn ggml_type_name(raw: u32) -> &'static str {
         6 => "Q5_0",
         7 => "Q5_1",
         8 => "Q8_0",
+        10 => "Q2_K",
+        11 => "Q3_K",
         12 => "Q4_K",
         13 => "Q5_K",
         14 => "Q6_K",
         15 => "Q8_K",
         16 => "IQ2_XXS",
+        17 => "IQ2_XS",
+        18 => "IQ3_XXS",
+        19 => "IQ1_S",
+        20 => "IQ4_NL",
         21 => "IQ3_S",
+        22 => "IQ2_S",
         23 => "IQ4_XS",
         24 => "I8",
+        29 => "IQ1_M",
         30 => "BF16",
         _ => "UNKNOWN",
     }
@@ -282,7 +292,8 @@ fn parse_gguf_header_prefix(data: &[u8], file_size_bytes: u64) -> Result<ParsedH
         bail!("GGUF header counts exceed safety limits");
     }
 
-    let truncated_by_cap = file_size_bytes > HEADER_PREFIX_CAP as u64 && data.len() >= HEADER_PREFIX_CAP;
+    let truncated_by_cap =
+        file_size_bytes > HEADER_PREFIX_CAP as u64 && data.len() >= HEADER_PREFIX_CAP;
     let mut out = ParsedHeader::default();
 
     for _ in 0..kv_count {
@@ -360,10 +371,8 @@ fn parse_gguf_header_prefix(data: &[u8], file_size_bytes: u64) -> Result<ParsedH
                     out.vocab_size = u;
                 }
             }
-            KvValue::Array(count) => {
-                if key == "tokenizer.ggml.tokens" {
-                    out.vocab_size = count;
-                }
+            KvValue::Array(count) if key == "tokenizer.ggml.tokens" => {
+                out.vocab_size = count;
             }
             _ => {}
         }
@@ -485,10 +494,18 @@ fn assess_engine_support(
     shard_incomplete: bool,
 ) -> (bool, Option<String>) {
     if shard_incomplete {
-        return (false, Some("multi-part GGUF shard set is incomplete".into()));
+        return (
+            false,
+            Some("multi-part GGUF shard set is incomplete".into()),
+        );
     }
     if shard_count > 1 {
-        return (false, Some(format!("multi-part ({shard_count} shards) loading not yet supported")));
+        return (
+            false,
+            Some(format!(
+                "multi-part ({shard_count} shards) loading not yet supported"
+            )),
+        );
     }
     if header.expert_count > 1 {
         return (
@@ -509,10 +526,19 @@ fn assess_engine_support(
         );
     }
     let qu = quant_summary.to_ascii_uppercase();
-    if qu.contains("IQ") || qu.contains("Q3_") || qu == "MIXED" {
+    let unsupported = qu.contains("IQ")
+        || qu.contains("Q2_K")
+        || qu.contains("Q3_")
+        || qu.contains("Q4_1")
+        || qu.contains("Q5_")
+        || qu == "I8"
+        || qu == "MIXED";
+    if unsupported {
         return (
             false,
-            Some(format!("quantization '{quant_summary}' not yet supported by ModelRunner")),
+            Some(format!(
+                "quantization '{quant_summary}' not yet supported by ModelRunner"
+            )),
         );
     }
     (true, None)
@@ -534,12 +560,12 @@ fn compute_memory_plan(
     target_ctx: Option<u32>,
     kv_quant: &str,
 ) -> (u64, u64, &'static str, bool) {
-    let kv_heads = if h.kv_head_count > 0 { h.kv_head_count } else { h.head_count };
-    let head_dim = if h.head_count > 0 {
-        h.embedding_dim / h.head_count
+    let kv_heads = if h.kv_head_count > 0 {
+        h.kv_head_count
     } else {
-        0
+        h.head_count
     };
+    let head_dim = h.embedding_dim.checked_div(h.head_count).unwrap_or(0);
     let capped_ctx = match target_ctx {
         Some(limit) if limit > 0 && h.context_length > 0 => h.context_length.min(limit),
         Some(limit) if limit > 0 => limit,
@@ -586,7 +612,12 @@ fn compute_memory_plan(
     } else {
         "hybrid_kv_budget"
     };
-    (kv_bytes_estimate, recurrent_bytes_estimate, residency_policy, fits_in_ram)
+    (
+        kv_bytes_estimate,
+        recurrent_bytes_estimate,
+        residency_policy,
+        fits_in_ram,
+    )
 }
 
 fn read_header_prefix(path: &Path) -> Result<(Vec<u8>, u64)> {
@@ -686,7 +717,8 @@ pub fn probe_gguf_file(
     available_ram_bytes: u64,
     reserve_bytes: u64,
 ) -> Result<DiscoveredModel> {
-    let canonical = fs::canonicalize(path).with_context(|| format!("resolving {}", path.display()))?;
+    let canonical =
+        fs::canonicalize(path).with_context(|| format!("resolving {}", path.display()))?;
     if !canonical.is_file() {
         bail!("model path is not a file: {}", canonical.display());
     }
@@ -694,7 +726,14 @@ pub fn probe_gguf_file(
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| canonical.display().to_string());
-    probe_with_relative(&canonical, rel, available_ram_bytes, reserve_bytes, None, "f16")
+    probe_with_relative(
+        &canonical,
+        rel,
+        available_ram_bytes,
+        reserve_bytes,
+        None,
+        "f16",
+    )
 }
 
 pub fn scan_models_dir(
@@ -715,7 +754,10 @@ pub fn scan_models_dir_with_opts(
     let canonical_root =
         fs::canonicalize(dir).with_context(|| format!("resolving models dir {}", dir.display()))?;
     if !canonical_root.is_dir() {
-        bail!("models path is not a directory: {}", canonical_root.display());
+        bail!(
+            "models path is not a directory: {}",
+            canonical_root.display()
+        );
     }
 
     let mut seen_canonical = HashSet::new();
@@ -756,7 +798,9 @@ pub fn scan_models_dir_with_opts(
         parts.sort_by_key(|(idx, _, _)| *idx);
         let total = parts[0].1;
         let present = parts.len() as u32;
-        let total_size: u64 = parts.iter().map(|(_, _, m)| m.file_size_bytes).sum();
+        let total_size: u64 = parts
+            .iter()
+            .fold(0u64, |acc, (_, _, m)| acc.saturating_add(m.file_size_bytes));
         let shard_paths: Vec<String> = parts.iter().map(|(_, _, m)| m.path.clone()).collect();
         let (_, _, mut primary) = parts.remove(0);
         primary.file_size_bytes = total_size;
@@ -816,6 +860,7 @@ pub fn scan_models_dir_with_opts(
     Ok(out)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn walk_models(
     root: &Path,
     current: &Path,
@@ -920,6 +965,7 @@ mod tests {
         buf.extend_from_slice(&v.to_le_bytes());
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build_synthetic_gguf(
         arch: &str,
         name: &str,
@@ -957,13 +1003,21 @@ mod tests {
         push_kv_u32(&mut buf, &format!("{arch}.block_count"), layers);
         push_kv_u32(&mut buf, &format!("{arch}.embedding_length"), dim);
         push_kv_u32(&mut buf, &format!("{arch}.attention.head_count"), heads);
-        push_kv_u32(&mut buf, &format!("{arch}.attention.head_count_kv"), kv_heads);
+        push_kv_u32(
+            &mut buf,
+            &format!("{arch}.attention.head_count_kv"),
+            kv_heads,
+        );
         if experts > 0 {
             push_kv_u32(&mut buf, &format!("{arch}.expert_count"), experts);
             push_kv_u32(&mut buf, &format!("{arch}.expert_used_count"), experts_used);
         }
         if sliding_window > 0 {
-            push_kv_u32(&mut buf, &format!("{arch}.attention.sliding_window"), sliding_window);
+            push_kv_u32(
+                &mut buf,
+                &format!("{arch}.attention.sliding_window"),
+                sliding_window,
+            );
         }
         if ssm_state > 0 {
             push_kv_u32(&mut buf, &format!("{arch}.ssm.state_size"), ssm_state);
@@ -989,18 +1043,165 @@ mod tests {
     fn scans_all_supported_families_and_computes_residency_policies() {
         let dir = temp_dir("families");
         let cases = [
-            ("qwen3.8-27b.gguf", "qwen3", "qwen3.8-27b", 32768, 64, 5120, 40, 8, 0, 0, 0, 0, 12u32, "qwen3", "Q4_K"),
-            ("qwen4-35b.gguf", "qwen4_moe", "qwen4-35b", 32768, 40, 2048, 16, 4, 256, 8, 0, 0, 12u32, "qwen4", "Q4_K"),
-            ("gemma4.gguf", "gemma4", "gemma4-9b", 8192, 32, 3584, 16, 8, 0, 0, 1024, 0, 8u32, "gemma4", "Q8_0"),
-            ("mamba2.gguf", "mamba2", "mamba2-7b", 16384, 48, 4096, 1, 1, 0, 0, 0, 128, 1u32, "mamba", "F16"),
-            ("ornith.gguf", "ornith", "ornith-mini", 4096, 24, 2048, 16, 4, 0, 0, 0, 0, 12u32, "ornith", "Q4_K"),
-            ("inkling2-mini.gguf", "inkling2", "inkling2-mini", 4096, 16, 1024, 8, 4, 0, 0, 0, 0, 14u32, "inkling2", "Q6_K"),
-            ("mellum.gguf", "mellum", "mellum-4b", 8192, 32, 3072, 24, 6, 0, 0, 0, 0, 12u32, "mellum", "Q4_K"),
-            ("dory2.gguf", "nemotron_dory", "dory2-12b", 16384, 36, 4096, 32, 8, 0, 0, 0, 0, 12u32, "dory2", "Q4_K"),
+            (
+                "qwen3.8-27b.gguf",
+                "qwen3",
+                "qwen3.8-27b",
+                32768,
+                64,
+                5120,
+                40,
+                8,
+                0,
+                0,
+                0,
+                0,
+                12u32,
+                "qwen3",
+                "Q4_K",
+            ),
+            (
+                "qwen4-35b.gguf",
+                "qwen4_moe",
+                "qwen4-35b",
+                32768,
+                40,
+                2048,
+                16,
+                4,
+                256,
+                8,
+                0,
+                0,
+                12u32,
+                "qwen4",
+                "Q4_K",
+            ),
+            (
+                "gemma4.gguf",
+                "gemma4",
+                "gemma4-9b",
+                8192,
+                32,
+                3584,
+                16,
+                8,
+                0,
+                0,
+                1024,
+                0,
+                8u32,
+                "gemma4",
+                "Q8_0",
+            ),
+            (
+                "mamba2.gguf",
+                "mamba2",
+                "mamba2-7b",
+                16384,
+                48,
+                4096,
+                1,
+                1,
+                0,
+                0,
+                0,
+                128,
+                1u32,
+                "mamba",
+                "F16",
+            ),
+            (
+                "ornith.gguf",
+                "ornith",
+                "ornith-mini",
+                4096,
+                24,
+                2048,
+                16,
+                4,
+                0,
+                0,
+                0,
+                0,
+                12u32,
+                "ornith",
+                "Q4_K",
+            ),
+            (
+                "inkling2-mini.gguf",
+                "inkling2",
+                "inkling2-mini",
+                4096,
+                16,
+                1024,
+                8,
+                4,
+                0,
+                0,
+                0,
+                0,
+                14u32,
+                "inkling2",
+                "Q6_K",
+            ),
+            (
+                "mellum.gguf",
+                "mellum",
+                "mellum-4b",
+                8192,
+                32,
+                3072,
+                24,
+                6,
+                0,
+                0,
+                0,
+                0,
+                12u32,
+                "mellum",
+                "Q4_K",
+            ),
+            (
+                "dory2.gguf",
+                "nemotron_dory",
+                "dory2-12b",
+                16384,
+                36,
+                4096,
+                32,
+                8,
+                0,
+                0,
+                0,
+                0,
+                12u32,
+                "dory2",
+                "Q4_K",
+            ),
         ];
 
-        for (file, arch, name, ctx, layers, dim, heads, kv_heads, exp, exp_used, sw, ssm, dtype, _, _) in cases {
-            let bytes = build_synthetic_gguf(arch, name, ctx, layers, dim, heads, kv_heads, exp, exp_used, sw, ssm, dtype);
+        for (
+            file,
+            arch,
+            name,
+            ctx,
+            layers,
+            dim,
+            heads,
+            kv_heads,
+            exp,
+            exp_used,
+            sw,
+            ssm,
+            dtype,
+            _,
+            _,
+        ) in cases
+        {
+            let bytes = build_synthetic_gguf(
+                arch, name, ctx, layers, dim, heads, kv_heads, exp, exp_used, sw, ssm, dtype,
+            );
             fs::write(dir.join(file), bytes).unwrap();
         }
 
@@ -1008,7 +1209,10 @@ mod tests {
         assert_eq!(found.len(), cases.len());
 
         for (_, _, name, _, _, _, _, _, _, _, _, ssm, _, expected_family, expected_quant) in cases {
-            let m = found.iter().find(|m| m.name == name).expect("model missing");
+            let m = found
+                .iter()
+                .find(|m| m.name == name)
+                .expect("model missing");
             assert_eq!(m.family, expected_family, "family mismatch for {name}");
             assert_eq!(m.quant_summary, expected_quant, "quant mismatch for {name}");
             assert!(m.fits_in_ram);
@@ -1037,7 +1241,20 @@ mod tests {
     fn header_only_read_skips_sparse_payload() {
         let dir = temp_dir("sparse");
         let path = dir.join("big-qwen4.gguf");
-        let header = build_synthetic_gguf("qwen4", "qwen4-sparse", 8192, 16, 1024, 8, 4, 64, 4, 0, 0, 12);
+        let header = build_synthetic_gguf(
+            "qwen4",
+            "qwen4-sparse",
+            8192,
+            16,
+            1024,
+            8,
+            4,
+            64,
+            4,
+            0,
+            0,
+            12,
+        );
         let f = File::create(&path).unwrap();
         // Set logical size to 64 MiB without allocating payload.
         f.set_len(64 * 1024 * 1024).unwrap();
@@ -1067,7 +1284,8 @@ mod tests {
         fs::write(&bad_file, b"NOT_A_GGUF_HEADER_AT_ALL_12345678").unwrap();
         assert!(probe_gguf_file(&bad_file, 1 << 30, 0).is_err());
 
-        let valid_bytes = build_synthetic_gguf("qwen3", "outside-model", 4096, 8, 512, 8, 4, 0, 0, 0, 0, 12);
+        let valid_bytes =
+            build_synthetic_gguf("qwen3", "outside-model", 4096, 8, 512, 8, 4, 0, 0, 0, 0, 12);
         let outside_model = outside.join("outside.gguf");
         fs::write(&outside_model, valid_bytes).unwrap();
 
@@ -1077,7 +1295,10 @@ mod tests {
         }
 
         let found = scan_models_dir(&root, 1 << 30, 0).unwrap();
-        assert!(found.is_empty(), "escaping symlink and corrupt file must not be returned");
+        assert!(
+            found.is_empty(),
+            "escaping symlink and corrupt file must not be returned"
+        );
 
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(outside);
@@ -1085,10 +1306,22 @@ mod tests {
 
     #[test]
     fn infers_quant_and_parses_shard_suffix() {
-        assert_eq!(infer_quant_from_filename("Cyber-Tiel-UD-IQ4_XS.gguf"), Some("UD-IQ4_XS"));
-        assert_eq!(infer_quant_from_filename("North-UD-IQ4_NL.gguf"), Some("UD-IQ4_NL"));
-        assert_eq!(infer_quant_from_filename("Qwen4-IQ3_XXS-00001-of-00002.gguf"), Some("IQ3_XXS"));
-        assert_eq!(infer_quant_from_filename("Inkling-Mix-12G.gguf"), Some("mixed"));
+        assert_eq!(
+            infer_quant_from_filename("Cyber-Tiel-UD-IQ4_XS.gguf"),
+            Some("UD-IQ4_XS")
+        );
+        assert_eq!(
+            infer_quant_from_filename("North-UD-IQ4_NL.gguf"),
+            Some("UD-IQ4_NL")
+        );
+        assert_eq!(
+            infer_quant_from_filename("Qwen4-IQ3_XXS-00001-of-00002.gguf"),
+            Some("IQ3_XXS")
+        );
+        assert_eq!(
+            infer_quant_from_filename("Inkling-Mix-12G.gguf"),
+            Some("mixed")
+        );
         assert_eq!(
             parse_shard_suffix("Qwen4-35B-A3B-UD-Q3_K_XL-00001-of-00002.gguf"),
             Some(("Qwen4-35B-A3B-UD-Q3_K_XL".into(), 1, 2))

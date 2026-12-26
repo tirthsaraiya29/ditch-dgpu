@@ -1,3 +1,4 @@
+#include "ditch_engine.h"
 #include "memory/mmap_file.hpp"
 #include "model/gguf_loader.hpp"
 #include "quant/quant.hpp"
@@ -280,12 +281,51 @@ void test_runner_pipeline(bool use_q8_proj) {
     assert(max_abs_diff(l1, l_f16) < 1e-2f);
     assert(max_abs_diff(l1, l_q8) < 5e-2f);
 
+    // Switching session.mode resets KV storage safely instead of reading wrong slot vector.
+    s_f16.mode = ditch::cache::KvQuantMode::Q8_0;
+    std::vector<float> l_switched;
+    assert(runner_mem.eval_prompt(full_prompt, s_f16, l_switched) == DITCH_OK);
+    assert_all_finite(l_switched);
+    assert(max_abs_diff(l_q8, l_switched) == 0.0f);
+
+    // Unaligned base pointer still evaluates cleanly without alignment UB.
+    std::vector<uint8_t> shifted(gguf.size() + 1, 0);
+    std::memcpy(shifted.data() + 1, gguf.data(), gguf.size());
+    ditch::runtime::ModelRunner runner_unaligned;
+    assert(runner_unaligned.bind(mf_mem, shifted.data() + 1, gguf.size(), cfg, err) == DITCH_OK);
+    ditch::runtime::KvSession s_unaligned;
+    std::vector<float> l_unaligned;
+    assert(runner_unaligned.eval_prompt(full_prompt, s_unaligned, l_unaligned) == DITCH_OK);
+    assert(max_abs_diff(l1, l_unaligned) < 1e-5f);
+
     // Cancellation stops cleanly.
     std::atomic<bool> cancel_flag{true};
     ditch::runtime::KvSession s_cancel;
     std::vector<float> l_cancel;
     assert(runner_mem.eval_prompt(full_prompt, s_cancel, l_cancel, nullptr, &cancel_flag) == DITCH_ERR_CANCELLED);
     assert(s_cancel.tokens.empty());
+
+    // C API clear_cache resets kv_session and committed token count.
+    if (!use_q8_proj) {
+        auto ecfg = ditch_default_config();
+        ditch_engine_t* eng = nullptr;
+        assert(ditch_engine_create(&ecfg, &eng) == DITCH_OK);
+        char err_buf[256]{};
+        assert(ditch_engine_load_model(eng, tmp_path.c_str(), 64, "f32", err_buf, sizeof(err_buf)) == DITCH_OK);
+        ditch_session_t* csess = nullptr;
+        assert(ditch_session_create(eng, 1, 1, &csess) == DITCH_OK);
+        ditch_gen_params_t gp{};
+        gp.temperature = 0.0f;
+        gp.top_p = 1.0f;
+        gp.repeat_penalty = 1.0f;
+        ditch_gen_stats_t gs{};
+        assert(ditch_session_generate_ex(csess, "hi", 2, &gp, nullptr, nullptr, &gs) == DITCH_OK);
+        assert(ditch_session_committed_tokens(csess) > 0);
+        assert(ditch_session_clear_cache(csess) == DITCH_OK);
+        assert(ditch_session_committed_tokens(csess) == 0);
+        ditch_session_destroy(csess);
+        ditch_engine_destroy(eng);
+    }
 
     mm.close();
     std::filesystem::remove(tmp_path);

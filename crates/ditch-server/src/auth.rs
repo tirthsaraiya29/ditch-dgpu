@@ -14,6 +14,9 @@ use uuid::Uuid;
 
 const PAIRING_TTL_MS: u128 = 300_000;
 const MAX_ACTIVE_PAIRINGS: usize = 5;
+const PAIR_MAX_FAILS: u32 = 5;
+const PAIR_LOCKOUT_MS: u128 = 60_000;
+const LAST_SEEN_PERSIST_INTERVAL_MS: u128 = 60_000;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct StoredDevice {
@@ -34,6 +37,10 @@ pub struct AuthStore {
     path: PathBuf,
     devices: Vec<StoredDevice>,
     pending_pairs: Vec<ActivePairing>,
+    failed_pair_attempts: u32,
+    pair_lockout_until_ms: u128,
+    last_fail_ms: u128,
+    last_seen_persisted_ms: u128,
 }
 
 impl AuthStore {
@@ -44,7 +51,15 @@ impl AuthStore {
         } else {
             Vec::new()
         };
-        Ok(Self { path, devices, pending_pairs: Vec::new() })
+        Ok(Self {
+            path,
+            devices,
+            pending_pairs: Vec::new(),
+            failed_pair_attempts: 0,
+            pair_lockout_until_ms: 0,
+            last_fail_ms: 0,
+            last_seen_persisted_ms: 0,
+        })
     }
 
     pub fn start_pairing(
@@ -57,7 +72,10 @@ impl AuthStore {
 
         let code = format!("{:06}", rand::thread_rng().gen_range(0..1_000_000u32));
         let expires_at_unix_ms = now + PAIRING_TTL_MS;
-        self.pending_pairs.push(ActivePairing { code: code.clone(), expires_at_unix_ms });
+        self.pending_pairs.push(ActivePairing {
+            code: code.clone(),
+            expires_at_unix_ms,
+        });
         if self.pending_pairs.len() > MAX_ACTIVE_PAIRINGS {
             let drop_count = self.pending_pairs.len() - MAX_ACTIVE_PAIRINGS;
             self.pending_pairs.drain(0..drop_count);
@@ -89,16 +107,40 @@ impl AuthStore {
         }
     }
 
-    pub fn complete_pairing(&mut self, code: &str, device_name: &str) -> Result<PairingCompleteResponse> {
+    pub fn complete_pairing(
+        &mut self,
+        code: &str,
+        device_name: &str,
+    ) -> Result<PairingCompleteResponse> {
         let now = now_ms();
+        if now < self.pair_lockout_until_ms {
+            let secs = (self.pair_lockout_until_ms - now).div_ceil(1000);
+            anyhow::bail!("too many failed pairing attempts; retry in {secs}s");
+        }
+        if self.last_fail_ms > 0 && now.saturating_sub(self.last_fail_ms) >= PAIR_LOCKOUT_MS {
+            self.failed_pair_attempts = 0;
+        }
         self.pending_pairs.retain(|p| p.expires_at_unix_ms > now);
         if self.pending_pairs.is_empty() {
             anyhow::bail!("no active pairing code (generate a fresh QR with `ditch pair` or Desktop Settings)");
         }
         let cleaned = code.trim();
-        let Some(pos) = self.pending_pairs.iter().position(|p| constant_time_eq(p.code.as_bytes(), cleaned.as_bytes())) else {
+        let Some(pos) = self
+            .pending_pairs
+            .iter()
+            .position(|p| constant_time_eq(p.code.as_bytes(), cleaned.as_bytes()))
+        else {
+            self.failed_pair_attempts = self.failed_pair_attempts.saturating_add(1);
+            self.last_fail_ms = now;
+            if self.failed_pair_attempts >= PAIR_MAX_FAILS {
+                self.pair_lockout_until_ms = now + PAIR_LOCKOUT_MS;
+                self.failed_pair_attempts = 0;
+                anyhow::bail!("too many failed pairing attempts; locked for 60s");
+            }
             anyhow::bail!("invalid or already used pairing code");
         };
+        self.failed_pair_attempts = 0;
+        self.pair_lockout_until_ms = 0;
         self.pending_pairs.remove(pos);
 
         let mut raw_token = [0u8; 32];
@@ -120,19 +162,31 @@ impl AuthStore {
         let id = device.id;
         self.devices.push(device);
         self.persist()?;
-        Ok(PairingCompleteResponse { device_id: id, token, device_name: name })
+        Ok(PairingCompleteResponse {
+            device_id: id,
+            token,
+            device_name: name,
+        })
     }
 
     pub fn verify_token(&mut self, bearer: &str) -> bool {
         let digest = sha256_hex(bearer.trim());
+        let now = now_ms();
+        let mut matched = false;
         for d in &mut self.devices {
             if constant_time_eq(d.token_sha256.as_bytes(), digest.as_bytes()) {
-                d.last_seen_unix_ms = now_ms();
-                let _ = self.persist();
-                return true;
+                d.last_seen_unix_ms = now;
+                matched = true;
+                break;
             }
         }
-        false
+        if matched
+            && now.saturating_sub(self.last_seen_persisted_ms) >= LAST_SEEN_PERSIST_INTERVAL_MS
+        {
+            self.last_seen_persisted_ms = now;
+            let _ = self.persist();
+        }
+        matched
     }
 
     pub fn list_devices(&self) -> Vec<DeviceInfo> {
@@ -162,11 +216,19 @@ impl AuthStore {
             fs::create_dir_all(parent)?;
         }
         let json = serde_json::to_string_pretty(&self.devices)?;
-        fs::write(&self.path, json)?;
+        let tmp = self.path.with_extension(format!("{}.tmp", Uuid::new_v4()));
+        if let Err(err) = fs::write(&tmp, &json) {
+            let _ = fs::remove_file(&tmp);
+            return Err(err.into());
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o600));
+            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+        }
+        if let Err(err) = fs::rename(&tmp, &self.path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(err.into());
         }
         Ok(())
     }
@@ -175,7 +237,9 @@ impl AuthStore {
 fn advertised_url(listen_addr: &str) -> String {
     if let Ok(public_url) = std::env::var("DITCH_PUBLIC_URL") {
         let trimmed = public_url.trim().trim_end_matches('/');
-        if !trimmed.is_empty() && (trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        if !trimmed.is_empty()
+            && (trimmed.starts_with("https://") || trimmed.starts_with("http://"))
+        {
             return trimmed.to_owned();
         }
     }
@@ -185,7 +249,11 @@ fn advertised_url(listen_addr: &str) -> String {
     } else if listen_addr.starts_with("127.0.0.1:") || listen_addr.starts_with("localhost:") {
         detect_lan_ipv4().unwrap_or_else(|| "127.0.0.1".into())
     } else {
-        listen_addr.split(':').next().unwrap_or("127.0.0.1").to_owned()
+        listen_addr
+            .split(':')
+            .next()
+            .unwrap_or("127.0.0.1")
+            .to_owned()
     };
     format!("http://{host}:{port}")
 }
@@ -261,7 +329,10 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 }
 
 fn now_ms() -> u128 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
 }
 
 #[cfg(test)]
@@ -286,6 +357,25 @@ mod tests {
         assert!(!auth.verify_token("wrong"));
         assert!(auth.revoke(paired_first.device_id).unwrap());
         assert!(!auth.verify_token(&paired_first.token));
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn pairing_locks_out_after_repeated_bad_codes() {
+        let path = std::env::temp_dir().join(format!("ditch-auth-lock-{}.json", Uuid::new_v4()));
+        let mut auth = AuthStore::open(path.clone()).unwrap();
+        let pair = auth.start_pairing("127.0.0.1:4190", None);
+        for _ in 0..PAIR_MAX_FAILS {
+            assert!(auth.complete_pairing("000000", "Bad").is_err());
+        }
+        let err = auth
+            .complete_pairing(&pair.code, "Legit")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("too many failed"),
+            "expected lockout error, got: {err}"
+        );
         let _ = fs::remove_file(path);
     }
 }

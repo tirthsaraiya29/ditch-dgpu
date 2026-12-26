@@ -256,11 +256,12 @@ export function engineStatusLine(): string {
     const power = state.config?.power_mode ?? "balanced";
     return `${backend} · ${power}`;
   }
+  const metrics = eng.telemetry;
   const bits = [
-    eng.active_backend || "auto",
-    eng.worker_threads ? `${eng.worker_threads}t` : null,
-    eng.power_mode || "balanced",
-    eng.bottleneck || null,
+    metrics?.active_backend || eng.backend || "auto",
+    metrics?.worker_threads ? `${metrics.worker_threads}t` : null,
+    metrics?.power_mode || eng.power_mode || "balanced",
+    metrics?.bottleneck || null,
   ].filter(Boolean);
   return bits.join(" · ");
 }

@@ -1,18 +1,81 @@
 package com.ditchdgpu.mobile.data
 
 import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import com.ditchdgpu.mobile.ui.theme.ThemeMode
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 class HostStore(context: Context) {
     private val prefs = context.getSharedPreferences("ditch_host", Context.MODE_PRIVATE)
+    private val keyAlias = "ditch_companion_token_key"
+
+    private fun getOrCreateKey(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val existing = ks.getKey(keyAlias, null) as? SecretKey
+        if (existing != null) return existing
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        val spec = KeyGenParameterSpec.Builder(
+            keyAlias,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        gen.init(spec)
+        return gen.generateKey()
+    }
+
+    private fun encryptSecret(plain: String): String {
+        if (plain.isEmpty()) return ""
+        return runCatching {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+            val iv = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+            val ct = Base64.encodeToString(cipher.doFinal(plain.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+            "enc:$iv:$ct"
+        }.getOrElse { "" }
+    }
+
+    private fun decryptSecret(stored: String): String {
+        if (stored.isEmpty()) return ""
+        if (!stored.startsWith("enc:")) {
+            // Migrate legacy plaintext token into encrypted storage on first read.
+            val encrypted = encryptSecret(stored)
+            if (encrypted.isNotEmpty()) {
+                prefs.edit().putString("bearer_token", encrypted).apply()
+            }
+            return stored
+        }
+        val parts = stored.split(":")
+        if (parts.size != 3) return ""
+        return runCatching {
+            val iv = Base64.decode(parts[1], Base64.NO_WRAP)
+            val ct = Base64.decode(parts[2], Base64.NO_WRAP)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(ct), Charsets.UTF_8)
+        }.getOrDefault("")
+    }
 
     var hostUrl: String
         get() = prefs.getString("host_url", "") ?: ""
         set(value) = prefs.edit().putString("host_url", value.trim().trimEnd('/')).apply()
 
     var token: String
-        get() = prefs.getString("bearer_token", "") ?: ""
-        set(value) = prefs.edit().putString("bearer_token", value).apply()
+        get() = decryptSecret(prefs.getString("bearer_token", "") ?: "")
+        set(value) {
+            val encoded = if (value.isEmpty()) "" else encryptSecret(value)
+            prefs.edit().putString("bearer_token", encoded).apply()
+        }
 
     var deviceId: String
         get() = prefs.getString("device_id", "") ?: ""
@@ -89,6 +152,40 @@ class HostStore(context: Context) {
     var soundVolume: Float
         get() = prefs.getFloat("sound_volume", 0.7f)
         set(value) = prefs.edit().putFloat("sound_volume", value).apply()
+
+    var modelToggles: Map<String, Boolean>
+        get() = runCatching {
+            val raw = prefs.getString("model_toggles_json", "{}") ?: "{}"
+            val obj = JSONObject(raw)
+            obj.keys().asSequence().associateWith { obj.optBoolean(it, true) }
+        }.getOrDefault(emptyMap())
+        set(value) {
+            val obj = JSONObject()
+            value.forEach { (k, v) -> obj.put(k, v) }
+            prefs.edit().putString("model_toggles_json", obj.toString()).apply()
+        }
+
+    var openSessionIds: Set<String>
+        get() = runCatching {
+            val arr = JSONArray(prefs.getString("open_session_ids", "[]") ?: "[]")
+            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }.toSet()
+        }.getOrDefault(emptySet())
+        set(value) {
+            val arr = JSONArray()
+            value.forEach { arr.put(it) }
+            prefs.edit().putString("open_session_ids", arr.toString()).apply()
+        }
+
+    var callHistory: List<String>
+        get() = runCatching {
+            val arr = JSONArray(prefs.getString("call_history", "[]") ?: "[]")
+            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
+        }.getOrDefault(emptyList())
+        set(value) {
+            val arr = JSONArray()
+            value.takeLast(50).forEach { arr.put(it) }
+            prefs.edit().putString("call_history", arr.toString()).apply()
+        }
 
     fun getFlag(key: String, default: Boolean = true): Boolean = prefs.getBoolean("flag_$key", default)
     fun setFlag(key: String, value: Boolean) = prefs.edit().putBoolean("flag_$key", value).apply()

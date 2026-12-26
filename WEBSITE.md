@@ -1,9 +1,9 @@
 # Website
 
-Ditch dGPU's website is a lightweight, static site published from the `website` branch.
+Ditch dGPU's website is a lightweight, static site published from the `main` branch.
 
 - Target URL: https://tirthsaraiya29.github.io/ditch-dgpu/
-- Source branch: `website`
+- Source branch: `main`
 - Entry point: `index.html`
 - Styles: `assets/site.css`
 - Interactions: `assets/site.js`
@@ -18,11 +18,11 @@ The hero terminal, memory map, system architecture diagram, benchmark quality ga
 
 ## Publishing from a branch
 
-The intended publishing configuration is GitHub Pages **Deploy from a branch**, using branch `website` and folder `/(root)`. GitHub Pages can publish static files directly when commits are pushed to that branch; a custom workflow is not required.
+The intended publishing configuration is GitHub Pages **Deploy from a branch**, using branch `main` and folder `/(root)`. GitHub Pages can publish static files directly when commits are pushed to that branch; a custom workflow is not required.
 
-A repository administrator must select this once in **Repository Settings > Pages > Build and deployment > Source > Deploy from a branch**, then choose `website` and `/(root)`, and save. This setting is repository configuration, not a file in the branch.
+A repository administrator must select this once in **Repository Settings > Pages > Build and deployment > Source > Deploy from a branch**, then choose `main` and `/(root)`, and save. This setting is repository configuration, not a file in the branch.
 
-GitHub does not run absent workflow files. The previous Actions-based publisher has been removed from this branch; branch-based publishing must be selected in Pages settings before future pushes to `website` will automatically publish.
+GitHub does not run absent workflow files. The previous Actions-based publisher has been removed from this branch; branch-based publishing must be selected in Pages settings before future pushes to `main` will automatically publish.
 
 ## Design direction
 
@@ -33,7 +33,7 @@ The site uses a product-led editorial system: expressive sans-serif display typo
 - A layered system map explains the relationship between interaction surfaces, the agent control plane, the inference engine, project tools and execution backends.
 - A benchmark quality-gates section describes the inference, agent and visual-interaction measurements required before publishing performance claims.
 - Navigation exposes the architecture, workflow, hardware, interfaces, benchmarks and roadmap sections.
-- Responsive breakpoints cover wide desktop, compact desktop/tablet and mobile layouts; theme selection follows the operating-system preference until explicitly changed.
+- Responsive breakpoints cover wide desktop, compact desktop/tablet and mobile layouts using a fixed dark palette.
 - Motion is intentionally restrained and respects the reduced-motion preference.
 
 ## Validation status

@@ -26,11 +26,27 @@ fun SessionDrawerContent(
     serverId: String,
     sessions: List<DitchSession>,
     activeSessionId: String?,
+    openSessionIds: Set<String> = emptySet(),
+    groupBy: String = "None",
+    openSessionsPinned: Boolean = true,
+    showListOptions: Boolean = true,
+    inboxSidebar: Boolean = true,
     onSelectSession: (DitchSession) -> Unit,
     onNewSession: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val c = LocalDitchColors.current
+    val sorted = if (openSessionsPinned) {
+        val (pinned, rest) = sessions.partition { openSessionIds.contains(it.id) || it.id == activeSessionId }
+        pinned + rest
+    } else {
+        sessions
+    }
+    val grouped: List<Pair<String?, List<DitchSession>>> = when (groupBy) {
+        "Project" -> sorted.groupBy { it.project.ifBlank { "Workspace" } }.entries.map { it.key to it.value }
+        "Date" -> sorted.groupBy { it.relativeTime.ifBlank { "Recent" } }.entries.map { it.key to it.value }
+        else -> listOf(null to sorted)
+    }
     Column(
         modifier = Modifier
             .fillMaxHeight()
@@ -69,12 +85,48 @@ fun SessionDrawerContent(
 
         HorizontalDivider(thickness = 0.75.dp, color = c.border)
 
+        if (showListOptions) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (inboxSidebar) "Inbox (${sorted.size})" else "Sessions (${sorted.size})",
+                    color = c.textMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (groupBy != "None") {
+                    Text(
+                        text = "Grouped by $groupBy",
+                        color = c.textMuted,
+                        fontSize = 11.sp,
+                    )
+                }
+            }
+        }
+
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            items(sessions, key = { it.id }) { session ->
+            grouped.forEach { (heading, groupSessions) ->
+                if (heading != null) {
+                    item(key = "hdr-$heading") {
+                        Text(
+                            text = heading,
+                            color = c.textMuted,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+                items(groupSessions, key = { it.id }) { session ->
                 val isSelected = session.id == activeSessionId
                 Column(
                     modifier = Modifier
@@ -122,6 +174,7 @@ fun SessionDrawerContent(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                }
                 }
             }
         }

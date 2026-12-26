@@ -64,14 +64,22 @@ bool map_ggml_type(uint32_t raw, core::DType& out) noexcept {
         case 6: out = core::DType::Q5_0; return true;
         case 7: out = core::DType::Q5_1; return true;
         case 8: out = core::DType::Q8_0; return true;
+        case 10: out = core::DType::Q2_K; return true;
+        case 11: out = core::DType::Q3_K; return true;
         case 12: out = core::DType::Q4_K; return true;
         case 13: out = core::DType::Q5_K; return true;
         case 14: out = core::DType::Q6_K; return true;
         case 15: out = core::DType::Q8_K; return true;
         case 16: out = core::DType::IQ2_XXS; return true;
+        case 17: out = core::DType::IQ2_XS; return true;
+        case 18: out = core::DType::IQ3_XXS; return true;
+        case 19: out = core::DType::IQ1_S; return true;
+        case 20: out = core::DType::IQ4_NL; return true;
         case 21: out = core::DType::IQ3_S; return true;
+        case 22: out = core::DType::IQ2_S; return true;
         case 23: out = core::DType::IQ4_XS; return true;
         case 24: out = core::DType::I8; return true;
+        case 29: out = core::DType::IQ1_M; return true;
         case 30: out = core::DType::BF16; return true;
         default: return false;
     }
@@ -84,6 +92,8 @@ struct KvCapture {
     float* f32 = nullptr;
     uint64_t* u64 = nullptr;
     uint64_t* array_count = nullptr;
+    std::vector<std::string>* str_array = nullptr;
+    std::vector<float>* f32_array = nullptr;
 };
 
 bool skip_kv_value(Reader& r, uint32_t vtype, KvCapture* cap) {
@@ -119,6 +129,26 @@ bool skip_kv_value(Reader& r, uint32_t vtype, KvCapture* cap) {
             uint64_t count = 0;
             if (!r.read_pod(elem_type) || !r.read_pod(count) || count > 1000000u) return false;
             if (cap && cap->array_count) *cap->array_count = count;
+            if (cap && cap->str_array && elem_type == 8) {
+                cap->str_array->clear();
+                cap->str_array->reserve(static_cast<size_t>(count));
+                for (uint64_t i = 0; i < count; ++i) {
+                    std::string s;
+                    if (!r.read_string(s)) return false;
+                    cap->str_array->push_back(std::move(s));
+                }
+                return true;
+            }
+            if (cap && cap->f32_array && elem_type == 6) {
+                cap->f32_array->clear();
+                cap->f32_array->reserve(static_cast<size_t>(count));
+                for (uint64_t i = 0; i < count; ++i) {
+                    float v = 0.0f;
+                    if (!r.read_pod(v)) return false;
+                    cap->f32_array->push_back(v);
+                }
+                return true;
+            }
             for (uint64_t i = 0; i < count; ++i) {
                 if (!skip_kv_value(r, elem_type, nullptr)) return false;
             }
@@ -154,7 +184,13 @@ ModelFamily classify_model_family(const std::string& arch, const std::string& mo
     return ModelFamily::Dense;
 }
 
-ditch_status_t parse_gguf_bytes(const uint8_t* data, size_t size, ModelManifest& out, std::string& err) {
+ditch_status_t parse_gguf_bytes(
+    const uint8_t* data,
+    size_t size,
+    ModelManifest& out,
+    std::string& err,
+    bool load_tokenizer_arrays
+) {
     out = ModelManifest{};
     err.clear();
     if (!data || size < 24) {
@@ -204,7 +240,14 @@ ditch_status_t parse_gguf_bytes(const uint8_t* data, size_t size, ModelManifest&
         else if (vtype == 5) cap.i32 = &ival;
         else if (vtype == 6) cap.f32 = &fval;
         else if (vtype == 10) cap.u64 = &u64val;
-        else if (vtype == 9) cap.array_count = &arr_count;
+        else if (vtype == 9) {
+            cap.array_count = &arr_count;
+            if (load_tokenizer_arrays) {
+                if (key == "tokenizer.ggml.tokens") cap.str_array = &out.tokenizer_tokens;
+                else if (key == "tokenizer.ggml.merges") cap.str_array = &out.tokenizer_merges;
+                else if (key == "tokenizer.ggml.scores") cap.f32_array = &out.tokenizer_scores;
+            }
+        }
 
         if (!skip_kv_value(r, vtype, &cap)) {
             err = "invalid GGUF metadata value for key: " + key;
@@ -218,7 +261,19 @@ ditch_status_t parse_gguf_bytes(const uint8_t* data, size_t size, ModelManifest&
                 out.model_name = sval;
             }
         } else if (vtype == 4) {
-            if (key.ends_with(".context_length")) out.context_length = uval;
+            if (key == "general.alignment") {
+                if (uval == 0 || (uval & (uval - 1u)) != 0 || uval > (1u << 20)) {
+                    err = "invalid general.alignment value";
+                    return DITCH_ERR_PARSE;
+                }
+                out.alignment = uval;
+            } else if (key == "tokenizer.ggml.bos_token_id" && uval <= static_cast<uint32_t>(INT32_MAX)) {
+                out.bos_token_id = static_cast<int32_t>(uval);
+            } else if (key == "tokenizer.ggml.eos_token_id" && uval <= static_cast<uint32_t>(INT32_MAX)) {
+                out.eos_token_id = static_cast<int32_t>(uval);
+            } else if (key == "tokenizer.ggml.eot_token_id" && uval <= static_cast<uint32_t>(INT32_MAX)) {
+                out.eot_token_id = static_cast<int32_t>(uval);
+            } else if (key.ends_with(".context_length")) out.context_length = uval;
             else if (key.ends_with(".block_count")) out.layer_count = uval;
             else if (key.ends_with(".embedding_length")) out.embedding_dim = uval;
             else if (key.ends_with(".attention.head_count")) out.head_count = uval;
@@ -231,7 +286,10 @@ ditch_status_t parse_gguf_bytes(const uint8_t* data, size_t size, ModelManifest&
             else if (key.ends_with(".ssm.inner_size")) out.ssm_inner_size = uval;
             else if (key.ends_with(".ssm.group_count")) out.ssm_group_count = uval;
         } else if (vtype == 5) {
-            if (ival > 0) {
+            if (key == "tokenizer.ggml.bos_token_id" && ival >= 0) out.bos_token_id = ival;
+            else if (key == "tokenizer.ggml.eos_token_id" && ival >= 0) out.eos_token_id = ival;
+            else if (key == "tokenizer.ggml.eot_token_id" && ival >= 0) out.eot_token_id = ival;
+            else if (ival > 0) {
                 uint32_t uv = static_cast<uint32_t>(ival);
                 if (key.ends_with(".attention.sliding_window")) out.sliding_window = uv;
                 else if (key.ends_with(".expert_count")) out.expert_count = uv;
@@ -299,8 +357,8 @@ ditch_status_t parse_gguf_bytes(const uint8_t* data, size_t size, ModelManifest&
         out.tensors.push_back(std::move(ti));
     }
 
-    constexpr size_t kAlign = 32;
-    size_t aligned = ((r.pos + kAlign - 1) / kAlign) * kAlign;
+    const size_t align = out.alignment > 0 ? static_cast<size_t>(out.alignment) : 32u;
+    size_t aligned = ((r.pos + align - 1u) / align) * align;
     out.tensor_data_offset = static_cast<uint64_t>(aligned);
 
     // Ensure tensor byte ranges never overflow or exceed buffer when data is present.

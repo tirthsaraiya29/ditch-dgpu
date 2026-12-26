@@ -41,19 +41,40 @@ impl<T> Envelope<T> {
 pub enum ClientRequest {
     Ping,
     ListSessions,
-    GetSession { session_id: Uuid },
-    CreateTask { session_id: Uuid, title: String, description: String },
-    CancelTask { task_id: Uuid },
-    DecideApproval { approval_id: Uuid, approved: bool },
+    GetSession {
+        session_id: Uuid,
+    },
+    CreateTask {
+        session_id: Uuid,
+        title: String,
+        description: String,
+    },
+    CancelTask {
+        task_id: Uuid,
+    },
+    DecideApproval {
+        approval_id: Uuid,
+        approved: bool,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum HostEvent {
     Pong,
-    TaskUpdated { task_id: Uuid, status: String },
-    ApprovalRequested { approval_id: Uuid, task_id: Uuid, summary: String },
-    Diagnostic { level: String, message: String },
+    TaskUpdated {
+        task_id: Uuid,
+        status: String,
+    },
+    ApprovalRequested {
+        approval_id: Uuid,
+        task_id: Uuid,
+        summary: String,
+    },
+    Diagnostic {
+        level: String,
+        message: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

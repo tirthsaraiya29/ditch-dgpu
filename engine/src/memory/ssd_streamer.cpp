@@ -1,4 +1,5 @@
 #include "memory/ssd_streamer.hpp"
+#include "core/core.hpp"
 #include <algorithm>
 
 namespace ditch::memory {
@@ -21,11 +22,23 @@ std::vector<StreamReadPlan> SsdStreamer::coalesce(const std::vector<StreamReadPl
     for (const auto& r : sorted) {
         if (r.length == 0) continue;
         uint64_t aligned_off = (r.offset / align_bytes_) * align_bytes_;
-        uint64_t end = r.offset + r.length;
-        uint64_t aligned_end = ((end + align_bytes_ - 1) / align_bytes_) * align_bytes_;
+        uint64_t end = 0;
+        if (!core::checked_add_u64(r.offset, r.length, end)) {
+            continue;
+        }
+        uint64_t padded = 0;
+        if (!core::checked_add_u64(end, align_bytes_ - 1, padded)) {
+            padded = UINT64_MAX - (UINT64_MAX % align_bytes_);
+        }
+        uint64_t aligned_end = (padded / align_bytes_) * align_bytes_;
+        if (aligned_end <= aligned_off) {
+            continue;
+        }
         uint64_t aligned_len = aligned_end - aligned_off;
-        if (!out.empty() && aligned_off <= out.back().offset + out.back().length) {
-            uint64_t cur_end = out.back().offset + out.back().length;
+        uint64_t cur_end = 0;
+        if (!out.empty() &&
+            core::checked_add_u64(out.back().offset, out.back().length, cur_end) &&
+            aligned_off <= cur_end) {
             uint64_t new_end = std::max(cur_end, aligned_end);
             out.back().length = new_end - out.back().offset;
             out.back().priority = std::max(out.back().priority, r.priority);

@@ -28,19 +28,19 @@ All families below are classified from GGUF metadata (`general.architecture`, `g
 
 | Type | Parser & Checked Sizing | Reference Dequant/Dot | AVX2 + FMA Kernel |
 |---|---|---|---|
-| `F32`, `F16`, `BF16`, `I8` | Yes | Yes (`f16`/`bf16` exact helpers) | `F32` dot (`hsum_ps` shuffle reduction) |
+| `F32`, `F16`, `BF16`, `I8` | Yes | Yes (`f16`/`bf16` exact helpers; `BF16` weights and alignment-safe `F32`/`F16`/`BF16` rows in `model_runner`) | `F32` dot (`hsum_ps` shuffle reduction) |
 | `Q8_0` (34B GGUF block) | Yes | Yes | Yes (`cpu_dot_gguf_q8_0_f32_avx2`) |
 | `Q4_0` (18B GGUF block) | Yes | Yes | Yes (`cpu_dot_gguf_q4_0_f32_avx2`) |
 | `Q4_K` (144B), `Q6_K` (210B) | Yes | Yes | Yes (`cpu_dot_q4_k_f32_avx2`, `cpu_dot_q6_k_f32_avx2`) |
 | `Q8_K` (292B) | Yes | Yes | Yes (`cpu_dot_q8_k_f32_avx2`) |
-| `Q4_1`, `Q5_0`, `Q5_1`, `Q5_K`, `IQ2_XXS`, `IQ3_S`, `IQ4_XS` | Yes | Planned | Planned |
+| `Q2_K`, `Q3_K`, `Q4_1`, `Q5_0`, `Q5_1`, `Q5_K`, `IQ1_S`, `IQ1_M`, `IQ2_XXS`, `IQ2_XS`, `IQ2_S`, `IQ3_XXS`, `IQ3_S`, `IQ4_NL`, `IQ4_XS` | Yes | Planned (rejected by `assess_engine_support`) | Planned |
 
 ## Runtime Features Added (Synthetic Unit-Tested)
 
 - **Header-only GGUF discovery:** `crates/ditch-core/src/model_catalog.rs` and `ditch_engine_probe_gguf_header()` inspect only header prefixes (4 MiB cap in Rust scanner) without loading model weights into RAM, with symlink-escape and path-traversal rejection.
-- **KV cache compression:** `KvQuantMode` supports `F32` (default), `F16` (~2x smaller), and `Q8_0` (~3.76x smaller per block).
-- **Operator kernels:** AVX2+FMA `cpu_rmsnorm`, `cpu_geglu`, precomputed RoPE cos/sin tables, `cpu_conv1d_step`, `cpu_ssm_selective_scan_step`, `cpu_softmax_f32`, Gemma 4 `logit_softcap`, and O(V) `partial_sort` top-k sampling.
-- **Embedded tokenizer vocab:** `Tokenizer::load_vocab()` supports GGUF token lists, scores, explicit BPE merges, special tokens, and UTF-8 byte fallback.
+- **KV cache compression:** `KvQuantMode` supports `F32` (default), `F16` (~2x smaller), and `Q8_0` (~3.76x smaller per block). `KvSession` resets automatically when `kv_model_path` or `kv_mode` changes.
+- **Operator kernels:** AVX2+FMA `cpu_rmsnorm` (guarded by OSXSAVE/XCR0 checks), `cpu_geglu`, precomputed RoPE cos/sin tables including `cpu_rope_apply_table_interleaved`, `cpu_conv1d_step`, `cpu_ssm_selective_scan_step`, `cpu_softmax_f32`, Gemma 4 `logit_softcap`, persistent-RNG `sample_token(..., rng)`, and O(V) `partial_sort` top-k sampling.
+- **Embedded tokenizer vocab:** `Tokenizer::load_vocab()` supports GGUF token lists, scores, explicit BPE merges, `specials_override`, SentencePiece `▁`, `<0xXX>` hex bytes, GPT-2 byte-level unicode (`U+0100..U+0143`), and UTF-8 byte fallback.
 
 ## Memory Residency Policies
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,13 @@ int32_t sample_token(
     const std::vector<float>& logits,
     const std::vector<int32_t>& recent_tokens,
     const SamplerConfig& cfg
+);
+
+int32_t sample_token(
+    const std::vector<float>& logits,
+    const std::vector<int32_t>& recent_tokens,
+    const SamplerConfig& cfg,
+    std::mt19937_64& rng
 );
 
 // Track output channels without corrupting structured tool-call payloads.

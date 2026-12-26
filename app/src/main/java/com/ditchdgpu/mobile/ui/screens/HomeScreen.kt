@@ -1,14 +1,22 @@
 package com.ditchdgpu.mobile.ui.screens
 
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -19,10 +27,13 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ditchdgpu.mobile.data.ModelFilterMode
 import com.ditchdgpu.mobile.data.SampleData
 import com.ditchdgpu.mobile.data.ServerConnectionState
+import com.ditchdgpu.mobile.data.VerbosityLevel
 import com.ditchdgpu.mobile.ui.UiState
 import com.ditchdgpu.mobile.ui.components.*
 import com.ditchdgpu.mobile.ui.theme.LocalDitchColors
@@ -36,6 +47,10 @@ fun HomeScreen(
     onSelectAgent: (String) -> Unit,
     onSelectModel: (String) -> Unit,
     onOpenModelPicker: () -> Unit,
+    onOpenFilesPicker: () -> Unit,
+    onAddAttachment: (String) -> Unit,
+    onRemoveAttachment: (String) -> Unit,
+    onRecordCallEvent: (String) -> Unit,
     onSend: (String) -> Unit,
     onStop: () -> Unit,
     onOpenConnections: () -> Unit,
@@ -44,10 +59,24 @@ fun HomeScreen(
     var draft by remember { mutableStateOf("") }
     var showModelSheet by remember { mutableStateOf(false) }
     var showProjectsSheet by remember { mutableStateOf(false) }
+    var showFilesSheet by remember { mutableStateOf(false) }
     var showAgentMenu by remember { mutableStateOf(false) }
     var modelQuery by remember { mutableStateOf("") }
     var projectQuery by remember { mutableStateOf("") }
+    var fileQuery by remember { mutableStateOf("") }
     var statusTip by remember { mutableStateOf<String?>(null) }
+
+    val speechLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+        val spoken = matches?.firstOrNull().orEmpty()
+        if (spoken.isNotBlank()) {
+            draft = if (draft.isBlank()) spoken else "$draft $spoken"
+            onRecordCallEvent("Dictation (${spoken.length} chars)")
+            statusTip = null
+        }
+    }
 
     val activeMessages = state.activeSession?.messages.orEmpty()
 
@@ -134,7 +163,51 @@ fun HomeScreen(
                                     .padding(horizontal = 14.dp, vertical = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Text(msg.content, color = c.textPrimary, fontSize = 14.sp, lineHeight = 20.sp)
+                                if (isUser || msg.parts.isEmpty()) {
+                                    Text(msg.content, color = c.textPrimary, fontSize = 14.sp, lineHeight = 20.sp)
+                                } else {
+                                    msg.parts.forEach { part ->
+                                        when (part.kind) {
+                                            "reasoning" -> if (state.showThinking && part.text.isNotBlank()) {
+                                                Text(
+                                                    "Thinking: ${part.text}",
+                                                    color = c.textMuted,
+                                                    fontSize = 12.sp,
+                                                    lineHeight = 16.sp,
+                                                )
+                                            }
+                                            "error" -> Text(
+                                                part.text,
+                                                color = c.error,
+                                                fontSize = 13.sp,
+                                            )
+                                            "tool_call" -> {
+                                                val dur = part.durationMs?.let { " ${it}ms" } ?: ""
+                                                Text(
+                                                    "• ${part.toolName} (${part.status}$dur)",
+                                                    color = c.textSecondary,
+                                                    fontSize = 12.sp,
+                                                    fontFamily = FontFamily.Monospace,
+                                                )
+                                                if (state.verbosity != VerbosityLevel.Low) {
+                                                    val body = part.diff ?: part.output
+                                                    if (!body.isNullOrBlank()) {
+                                                        val shown = if (state.verbosity == VerbosityLevel.High) body else body.lines().take(4).joinToString("\n")
+                                                        Text(
+                                                            shown,
+                                                            color = c.textMuted,
+                                                            fontSize = 11.sp,
+                                                            fontFamily = FontFamily.Monospace,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            else -> if (part.text.isNotBlank()) {
+                                                Text(part.text, color = c.textPrimary, fontSize = 14.sp, lineHeight = 20.sp)
+                                            }
+                                        }
+                                    }
+                                }
                                 if (!isUser && state.showTokenSpeed && msg.tokensPerSec != null) {
                                     Text(
                                         "%.1f tok/s".format(msg.tokensPerSec),
@@ -201,6 +274,28 @@ fun HomeScreen(
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (state.attachments.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    state.attachments.forEach { file ->
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(c.panel)
+                                .clickable { onRemoveAttachment(file) }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(file.substringAfterLast('/'), color = c.textSecondary, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                            Text("×", color = c.textMuted, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+
             Box(modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp)) {
                 if (draft.isEmpty()) {
                     Text("Message", color = c.textMuted, fontSize = 16.sp)
@@ -211,6 +306,19 @@ fun HomeScreen(
                     textStyle = TextStyle(color = c.textPrimary, fontSize = 16.sp, lineHeight = 22.sp),
                     cursorBrush = SolidColor(c.accent),
                     maxLines = 5,
+                    keyboardOptions = KeyboardOptions(
+                        imeAction = if (state.returnKeySends) ImeAction.Send else ImeAction.Default,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onSend = {
+                            if (state.returnKeySends && !state.isBusy && draft.isNotBlank()) {
+                                val text = draft
+                                draft = ""
+                                statusTip = null
+                                onSend(text)
+                            }
+                        },
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -222,10 +330,18 @@ fun HomeScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(c.panel)
-                        .clickable { statusTip = "Context attachment ready when host is paired." },
+                        .clickable {
+                            if (!state.isPaired) {
+                                statusTip = "Pair your laptop host in Settings > Connections to attach workspace files."
+                            } else {
+                                fileQuery = ""
+                                onOpenFilesPicker()
+                                showFilesSheet = true
+                            }
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     UiIcon(name = "plus", tint = c.textPrimary, size = 18.dp)
@@ -291,9 +407,19 @@ fun HomeScreen(
                 if (state.dictation) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
-                            .clickable { statusTip = "Dictation listening preview (enable Voice in Settings)." },
+                            .clickable {
+                                runCatching {
+                                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your prompt")
+                                    }
+                                    speechLauncher.launch(intent)
+                                }.onFailure {
+                                    statusTip = "On-device speech recognizer unavailable."
+                                }
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         UiIcon(name = "mic", tint = c.textSecondary, size = 20.dp)
@@ -351,7 +477,18 @@ fun HomeScreen(
                         CircularProgressIndicator(color = c.accent)
                     }
                 } else {
-                    val filtered = state.availableModels.filter {
+                    val visibleByToggle = if (state.hideUnusedModels) {
+                        state.availableModels.filter { model ->
+                            val on = state.modelToggles[model] ?: true
+                            when (state.modelFilterMode) {
+                                ModelFilterMode.Hide -> on
+                                ModelFilterMode.OnlyShow -> if (state.modelToggles.values.any { it }) on else true
+                            }
+                        }
+                    } else {
+                        state.availableModels
+                    }
+                    val filtered = visibleByToggle.filter {
                         modelQuery.isBlank() || it.contains(modelQuery, ignoreCase = true)
                     }
                     Column(
@@ -436,6 +573,56 @@ fun HomeScreen(
                     value = projectQuery,
                     onValueChange = { projectQuery = it },
                     placeholder = "Search Projects",
+                )
+            }
+        }
+    }
+
+    if (showFilesSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showFilesSheet = false },
+            containerColor = c.surface,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            dragHandle = { SheetHandle() },
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Attach File", color = c.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                val filtered = state.availableFiles.filter {
+                    fileQuery.isBlank() || it.contains(fileQuery, ignoreCase = true)
+                }.take(40)
+                if (filtered.isEmpty()) {
+                    Text("No matching workspace files.", color = c.textMuted, fontSize = 13.sp)
+                } else {
+                    Column(modifier = Modifier.heightIn(max = 260.dp)) {
+                        filtered.forEach { file ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        onAddAttachment(file)
+                                        showFilesSheet = false
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(file, color = c.textPrimary, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+                            }
+                        }
+                    }
+                }
+                SearchPill(
+                    value = fileQuery,
+                    onValueChange = { fileQuery = it },
+                    placeholder = "Search Files",
                 )
             }
         }

@@ -1,17 +1,24 @@
 package com.ditchdgpu.mobile.ui.screens
 
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import com.ditchdgpu.mobile.data.DiagnosticsLog
 import com.ditchdgpu.mobile.data.SlowMotionScale
 import com.ditchdgpu.mobile.ui.UiState
 import com.ditchdgpu.mobile.ui.components.*
@@ -106,13 +113,13 @@ fun ExperimentalScreen(
 
             SectionHeader("In-App Browser")
             GroupedCard {
-                SettingRow(
+                ToggleRow(
                     title = "Preview Links In-App",
-                    subtitle = "Uses secure sandboxed browser sheet when enabled.",
-                    showChevron = true,
-                    onClick = {},
+                    checked = state.previewLinksInApp,
+                    onCheckedChange = { onToggle("previewLinksInApp", it) },
                 )
             }
+            HelperText("Opens links in a sandboxed browser sheet instead of switching apps.")
         }
     }
 }
@@ -125,7 +132,10 @@ fun DeveloperScreen(
     onSelectSlowMotion: (SlowMotionScale) -> Unit,
 ) {
     val c = LocalDitchColors.current
+    val context = LocalContext.current
     var notice by remember { mutableStateOf<String?>(null) }
+    var dialogTitle by remember { mutableStateOf<String?>(null) }
+    var dialogBody by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -160,9 +170,15 @@ fun DeveloperScreen(
             GroupedCard {
                 ToggleRow("Live Tuning", state.liveTuning, { onToggle("liveTuning", it) })
                 HairlineDivider()
-                SettingRow("Open Tuning Panel", onClick = { notice = "Tuning panel is active while Live Tuning is enabled." })
+                SettingRow("Open Tuning Panel", onClick = {
+                    dialogTitle = "Live Tuning"
+                    dialogBody = "Motion enabled: ${state.motionMaster}\nSlow motion: ${state.slowMotion.label}\nPerformance HUD: ${state.performanceHud}\nLayout bounds: ${state.layoutBounds}"
+                })
                 HairlineDivider()
-                SettingRow("Playgrounds", onClick = { notice = "Gesture tuning playgrounds ready." })
+                SettingRow("Playgrounds", onClick = {
+                    dialogTitle = "Motion Playground"
+                    dialogBody = "Current motion factor: ${if (state.motionMaster) state.slowMotion.factor else 0f}x\nToggle Motion and Rendering or pick a Slow Motion scale above to inspect transitions."
+                })
             }
             HelperText("Playgrounds let you tune spring curves and gesture thresholds.")
 
@@ -185,24 +201,83 @@ fun DeveloperScreen(
 
             SectionHeader("Inspect")
             GroupedCard {
-                SettingRow("App Log", onClick = { notice = "App Log viewer ready (0 errors)." })
+                SettingRow("App Log", onClick = {
+                    val logs = DiagnosticsLog.snapshotLogs()
+                    dialogTitle = "App Log (${logs.size})"
+                    dialogBody = if (logs.isEmpty()) "No app log entries recorded." else logs.takeLast(40).joinToString("\n") { "[${it.level}] ${it.tag}: ${it.message}" }
+                })
                 HairlineDivider()
-                SettingRow("Network", onClick = { notice = "Network inspector ready." })
+                SettingRow("Network", onClick = {
+                    val calls = DiagnosticsLog.snapshotNetwork()
+                    dialogTitle = "Network Log (${calls.size})"
+                    dialogBody = if (calls.isEmpty()) "No HTTP requests recorded yet." else calls.takeLast(40).joinToString("\n") { "${it.method} ${it.path} -> ${it.statusCode} (${it.durationMs}ms)${it.error?.let { e -> " [$e]" } ?: ""}" }
+                })
                 HairlineDivider()
-                SettingRow("Session Lab", onClick = { notice = "Session Lab loaded ${state.sessions.size} sessions." })
+                SettingRow("Session Lab", onClick = {
+                    dialogTitle = "Session Lab (${state.sessions.size})"
+                    dialogBody = if (state.sessions.isEmpty()) "No sessions loaded." else state.sessions.joinToString("\n") { "${it.id.take(8)}  ${it.title} (${it.messages.size} msgs, ${it.agentMode})" }
+                })
                 HairlineDivider()
                 SettingRow(
                     "Export Diagnostics",
                     subtitle = "Creates a zip bundle of logs and device info.",
-                    onClick = { notice = "Diagnostics archive prepared locally." },
+                    onClick = {
+                        runCatching {
+                            val zip = DiagnosticsLog.exportZip(context, state.serverId, state.hostUrl.ifBlank { state.endpointHint })
+                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", zip)
+                            val share = Intent(Intent.ACTION_SEND).apply {
+                                type = "application/zip"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(share, "Export diagnostics"))
+                            "Diagnostics zip ready: ${zip.name}"
+                        }.onSuccess { notice = it }
+                            .onFailure { notice = "Export failed: ${it.message}" }
+                    },
                 )
                 HairlineDivider()
                 SettingRow(
                     "Server Details",
                     subtitle = state.serverId,
-                    onClick = { notice = "Server ${state.serverId} (${state.hostUrl.ifBlank { state.endpointHint }})" },
+                    onClick = {
+                        val tel = state.telemetry
+                        dialogTitle = "Server Details"
+                        dialogBody = buildString {
+                            appendLine("Host: ${state.hostUrl.ifBlank { "Not paired" }}")
+                            appendLine("State: ${state.connectionState.name}")
+                            appendLine("Model: ${state.selectedModel}")
+                            if (tel != null) {
+                                appendLine("CPU cores: ${tel.cpuCores}")
+                                appendLine("RAM: ${tel.memoryUsedMib}/${tel.memoryTotalMib} MiB")
+                                appendLine("Endpoint reachable: ${tel.inferenceReachable}")
+                            }
+                        }.trim()
+                    },
                 )
             }
         }
+    }
+
+    if (dialogTitle != null) {
+        AlertDialog(
+            onDismissRequest = { dialogTitle = null },
+            containerColor = c.elevated,
+            title = { Text(dialogTitle.orEmpty(), color = c.textPrimary) },
+            text = {
+                Text(
+                    dialogBody,
+                    color = c.textSecondary,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { dialogTitle = null }) {
+                    Text("Close", color = c.textPrimary)
+                }
+            },
+        )
     }
 }

@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use ditch_core::{
-    AgentMode, DiscoveredModel, HealthResponse, Message, ModelInfo, PairingStartResponse,
-    RuntimeConfigView, ServerEvent, Session,
+    AgentMode, ContextTelemetry, DiscoveredModel, HealthResponse, Message, ModelInfo,
+    PairingStartResponse, RuntimeConfigView, ServerEvent, Session, WorkspaceStatus,
 };
 use futures_util::StreamExt;
 use reqwest::Client;
@@ -17,6 +17,7 @@ pub struct DaemonClient {
     is_loopback: bool,
 }
 
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub enum ModelListEntry {
@@ -62,8 +63,15 @@ impl ModelListEntry {
                 } else {
                     String::new()
                 };
-                let support = if m.engine_supported { " · ready" } else { " · unsupported" };
-                format!("{} · {} · {size} · {fit}{shard}{support}", m.architecture, m.quant_summary)
+                let support = if m.engine_supported {
+                    " · ready"
+                } else {
+                    " · unsupported"
+                };
+                format!(
+                    "{} · {} · {size} · {fit}{shard}{support}",
+                    m.architecture, m.quant_summary
+                )
             }
             Self::Endpoint(m) => m.owned_by.clone().unwrap_or_default(),
         }
@@ -116,40 +124,72 @@ pub struct SelectModelPayload {
 
 fn validate_base_url(raw: &str) -> Result<(String, bool)> {
     let trimmed = raw.trim().trim_end_matches('/');
-    let parsed = reqwest::Url::parse(trimmed).with_context(|| format!("invalid daemon URL: {trimmed}"))?;
+    let parsed =
+        reqwest::Url::parse(trimmed).with_context(|| format!("invalid daemon URL: {trimmed}"))?;
     let is_loopback = parsed.host_str().is_some_and(is_loopback_host);
     match parsed.scheme() {
         "https" => Ok((trimmed.to_owned(), is_loopback)),
         "http" if is_loopback => Ok((trimmed.to_owned(), true)),
-        "http" => anyhow::bail!("refusing insecure http:// connection to non-loopback host; use https://"),
+        "http" => {
+            anyhow::bail!("refusing insecure http:// connection to non-loopback host; use https://")
+        }
         scheme => anyhow::bail!("unsupported daemon URL scheme: {scheme}"),
     }
 }
 
 fn is_loopback_host(host: &str) -> bool {
-    let bare = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
+    let bare = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host);
     bare.eq_ignore_ascii_case("localhost")
-        || bare.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+        || bare
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 impl DaemonClient {
     pub fn new(base_url: impl Into<String>) -> Result<Self> {
         let raw = base_url.into();
         let (base_url, is_loopback) = validate_base_url(&raw)?;
+        let mut default_headers = reqwest::header::HeaderMap::new();
+        default_headers.insert(
+            reqwest::header::HeaderName::from_static("x-ditch-client"),
+            reqwest::header::HeaderValue::from_static("ditch-cli"),
+        );
         let http = Client::builder()
             .connect_timeout(Duration::from_secs(3))
             .timeout(Duration::from_secs(30))
+            .default_headers(default_headers)
             .https_only(!is_loopback)
             .build()?;
-        Ok(Self { http, base_url, is_loopback })
+        Ok(Self {
+            http,
+            base_url,
+            is_loopback,
+        })
     }
 
     pub async fn health(&self) -> Result<HealthResponse> {
-        Ok(self.http.get(format!("{}/v1/health", self.base_url)).send().await?.json().await?)
+        Ok(self
+            .http
+            .get(format!("{}/v1/health", self.base_url))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
     }
 
     pub async fn list_sessions(&self) -> Result<Vec<Session>> {
-        Ok(self.http.get(format!("{}/v1/sessions", self.base_url)).send().await?.json().await?)
+        Ok(self
+            .http
+            .get(format!("{}/v1/sessions", self.base_url))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
     }
 
     pub async fn create_session(&self, mode: AgentMode) -> Result<Session> {
@@ -175,11 +215,23 @@ impl DaemonClient {
             .await?)
     }
 
-    pub async fn update_session(&self, id: Uuid, mode: Option<AgentMode>, model: Option<String>, title: Option<String>) -> Result<Session> {
+    pub async fn update_session(
+        &self,
+        id: Uuid,
+        mode: Option<AgentMode>,
+        model: Option<String>,
+        title: Option<String>,
+    ) -> Result<Session> {
         let mut body = serde_json::Map::new();
-        if let Some(m) = mode { body.insert("agent_mode".into(), serde_json::to_value(m)?); }
-        if let Some(m) = model { body.insert("model".into(), serde_json::Value::String(m)); }
-        if let Some(t) = title { body.insert("title".into(), serde_json::Value::String(t)); }
+        if let Some(m) = mode {
+            body.insert("agent_mode".into(), serde_json::to_value(m)?);
+        }
+        if let Some(m) = model {
+            body.insert("model".into(), serde_json::Value::String(m));
+        }
+        if let Some(t) = title {
+            body.insert("title".into(), serde_json::Value::String(t));
+        }
         Ok(self
             .http
             .patch(format!("{}/v1/sessions/{id}", self.base_url))
@@ -200,10 +252,19 @@ impl DaemonClient {
         Ok(())
     }
 
-    pub async fn send_message(&self, session_id: Uuid, content: String, attachments: Vec<String>, mode: AgentMode) -> Result<Message> {
+    pub async fn send_message(
+        &self,
+        session_id: Uuid,
+        content: String,
+        attachments: Vec<String>,
+        mode: AgentMode,
+    ) -> Result<Message> {
         Ok(self
             .http
-            .post(format!("{}/v1/sessions/{session_id}/messages", self.base_url))
+            .post(format!(
+                "{}/v1/sessions/{session_id}/messages",
+                self.base_url
+            ))
             .json(&serde_json::json!({
                 "content": content,
                 "attachments": attachments,
@@ -220,12 +281,109 @@ impl DaemonClient {
         self.http
             .post(format!("{}/v1/sessions/{session_id}/abort", self.base_url))
             .send()
-            .await?;
+            .await?
+            .error_for_status()?;
         Ok(())
     }
 
+    pub async fn clear_session(&self, session_id: Uuid) -> Result<Session> {
+        Ok(self
+            .http
+            .post(format!("{}/v1/sessions/{session_id}/clear", self.base_url))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
+    }
+
+    pub async fn session_context(&self, session_id: Uuid) -> Result<ContextTelemetry> {
+        Ok(self
+            .http
+            .get(format!(
+                "{}/v1/sessions/{session_id}/context",
+                self.base_url
+            ))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
+    }
+
+    pub async fn side_question(&self, session_id: Uuid, question: &str) -> Result<String> {
+        let resp: serde_json::Value = self
+            .http
+            .post(format!("{}/v1/sessions/{session_id}/btw", self.base_url))
+            .json(&serde_json::json!({ "question": question }))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        Ok(resp["answer"].as_str().unwrap_or("").to_owned())
+    }
+
+    pub async fn workspace_status(&self) -> Result<WorkspaceStatus> {
+        Ok(self
+            .http
+            .get(format!("{}/v1/workspace/status", self.base_url))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
+    }
+
+    pub async fn workspace_reload(&self) -> Result<WorkspaceStatus> {
+        Ok(self
+            .http
+            .post(format!("{}/v1/workspace/reload", self.base_url))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
+    }
+
+    pub async fn daemon_reload(&self) -> Result<()> {
+        self.http
+            .post(format!("{}/v1/daemon/reload", self.base_url))
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
+    }
+
+    pub async fn git_diff(&self, path: Option<&str>) -> Result<String> {
+        let url = match path.filter(|s| !s.trim().is_empty()) {
+            Some(p) => format!(
+                "{}/v1/git/diff?path={}",
+                self.base_url,
+                encode_query_component(p)
+            ),
+            None => format!("{}/v1/git/diff", self.base_url),
+        };
+        let v: serde_json::Value = self
+            .http
+            .get(url)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        Ok(v["diff"].as_str().unwrap_or("").to_owned())
+    }
+
     pub async fn list_models(&self) -> Result<ModelsPayload> {
-        Ok(self.http.get(format!("{}/v1/models", self.base_url)).send().await?.json().await?)
+        Ok(self
+            .http
+            .get(format!("{}/v1/models", self.base_url))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
     }
 
     pub async fn get_models_dir(&self) -> Result<ModelsDirPayload> {
@@ -239,7 +397,10 @@ impl DaemonClient {
             .await?)
     }
 
-    pub async fn set_models_dir_with_response(&self, path: &std::path::Path) -> Result<ModelsDirPayload> {
+    pub async fn set_models_dir_with_response(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<ModelsDirPayload> {
         let resp = self
             .http
             .post(format!("{}/v1/models/dir", self.base_url))
@@ -278,13 +439,31 @@ impl DaemonClient {
         let url = if query.trim().is_empty() {
             format!("{}/v1/files", self.base_url)
         } else {
-            format!("{}/v1/files?q={}", self.base_url, query.trim())
+            format!(
+                "{}/v1/files?q={}",
+                self.base_url,
+                encode_query_component(query.trim())
+            )
         };
-        Ok(self.http.get(url).send().await?.json().await?)
+        Ok(self
+            .http
+            .get(url)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
     }
 
     pub async fn config(&self) -> Result<RuntimeConfigView> {
-        Ok(self.http.get(format!("{}/v1/config", self.base_url)).send().await?.json().await?)
+        Ok(self
+            .http
+            .get(format!("{}/v1/config", self.base_url))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
     }
 
     pub async fn update_config(&self, patch: serde_json::Value) -> Result<RuntimeConfigView> {
@@ -313,9 +492,16 @@ impl DaemonClient {
         self.pair_start_with_url(None).await
     }
 
-    pub async fn pair_start_with_url(&self, public_url: Option<&str>) -> Result<PairingStartResponse> {
+    pub async fn pair_start_with_url(
+        &self,
+        public_url: Option<&str>,
+    ) -> Result<PairingStartResponse> {
         let endpoint = match public_url {
-            Some(url) => format!("{}/v1/pair/start?public_url={}", self.base_url, encode_query_component(url)),
+            Some(url) => format!(
+                "{}/v1/pair/start?public_url={}",
+                self.base_url,
+                encode_query_component(url)
+            ),
             None => format!("{}/v1/pair/start", self.base_url),
         };
         Ok(self
@@ -347,7 +533,8 @@ impl DaemonClient {
                                 let line = buf[..pos].trim_end_matches('\r').to_owned();
                                 buf.drain(..=pos);
                                 if let Some(data) = line.strip_prefix("data:") {
-                                    if let Ok(ev) = serde_json::from_str::<ServerEvent>(data.trim()) {
+                                    if let Ok(ev) = serde_json::from_str::<ServerEvent>(data.trim())
+                                    {
                                         if tx.send(ev).is_err() {
                                             return;
                                         }
@@ -380,8 +567,15 @@ pub async fn ensure_daemon(
         .trim_start_matches("https://")
         .trim_end_matches('/');
     let exe = std::env::current_exe().ok();
-    let sibling = exe.and_then(|p| p.parent().map(|d| d.join("ditchd")));
-    let bin = sibling.filter(|p| p.exists()).unwrap_or_else(|| std::path::PathBuf::from("ditchd"));
+    let bin_name = if cfg!(windows) {
+        "ditchd.exe"
+    } else {
+        "ditchd"
+    };
+    let sibling = exe.and_then(|p| p.parent().map(|d| d.join(bin_name)));
+    let bin = sibling
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| std::path::PathBuf::from(bin_name));
     let mut cmd = std::process::Command::new(&bin);
     cmd.args(["--listen", listen]);
     if let Some(dir) = models_dir {
@@ -420,10 +614,10 @@ mod tests {
 
     #[test]
     fn allows_https_and_loopback_http_only() {
-        assert_eq!(validate_base_url("http://127.0.0.1:4190/").unwrap().1, true);
-        assert_eq!(validate_base_url("http://localhost:4190").unwrap().1, true);
-        assert_eq!(validate_base_url("http://[::1]:4190").unwrap().1, true);
-        assert_eq!(validate_base_url("https://ditch.example.com").unwrap().1, false);
+        assert!(validate_base_url("http://127.0.0.1:4190/").unwrap().1);
+        assert!(validate_base_url("http://localhost:4190").unwrap().1);
+        assert!(validate_base_url("http://[::1]:4190").unwrap().1);
+        assert!(!validate_base_url("https://ditch.example.com").unwrap().1);
         assert!(validate_base_url("http://ditch.example.com").is_err());
         assert!(validate_base_url("ftp://ditch.example.com").is_err());
     }

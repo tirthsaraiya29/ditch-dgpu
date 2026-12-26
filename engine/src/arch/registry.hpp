@@ -56,7 +56,8 @@ MemoryPlan compute_memory_plan(
     const ArchProfile& profile,
     uint64_t total_ram_bytes,
     uint64_t reserve_bytes,
-    uint32_t target_ctx_len
+    uint32_t target_ctx_len,
+    uint32_t kv_bytes_per_elem = 2u
 ) noexcept;
 
 } // namespace ditch::arch

@@ -43,5 +43,21 @@ int main() {
     sc.seed = 77;
     int32_t picked = ditch::sampling::sample_token(extreme, {}, sc);
     assert(picked == 0 || picked == 1);
+
+    // Persistent RNG produces a sequence instead of repeating step 0.
+    std::vector<float> flat{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    ditch::sampling::SamplerConfig seq_cfg;
+    seq_cfg.temperature = 1.0f;
+    seq_cfg.seed = 999;
+    std::mt19937_64 rng(seq_cfg.seed);
+    bool saw_diff = false;
+    int32_t first = ditch::sampling::sample_token(flat, {}, seq_cfg, rng);
+    for (int i = 0; i < 16; ++i) {
+        if (ditch::sampling::sample_token(flat, {}, seq_cfg, rng) != first) {
+            saw_diff = true;
+            break;
+        }
+    }
+    assert(saw_diff);
     return 0;
 }

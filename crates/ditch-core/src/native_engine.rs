@@ -147,6 +147,17 @@ struct DitchGenStatsC {
     reused_prefix_tokens: u64,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct DitchGenParamsC {
+    temperature: f32,
+    top_k: u32,
+    top_p: f32,
+    min_p: f32,
+    repeat_penalty: f32,
+    seed: u64,
+}
+
 type DitchTokenCb = extern "C" fn(*const c_char, usize, *mut std::ffi::c_void);
 
 enum DitchEngineOpaque {}
@@ -155,10 +166,19 @@ enum DitchSessionOpaque {}
 extern "C" {
     fn ditch_default_config() -> DitchEngineConfigC;
     fn ditch_probe_capabilities(out: *mut DitchCapabilitiesC) -> c_int;
-    fn ditch_engine_create(cfg: *const DitchEngineConfigC, out: *mut *mut DitchEngineOpaque) -> c_int;
+    fn ditch_engine_create(
+        cfg: *const DitchEngineConfigC,
+        out: *mut *mut DitchEngineOpaque,
+    ) -> c_int;
     fn ditch_engine_destroy(engine: *mut DitchEngineOpaque);
-    fn ditch_engine_memory_stats(engine: *const DitchEngineOpaque, out: *mut DitchMemoryStatsC) -> c_int;
-    fn ditch_engine_get_telemetry(engine: *const DitchEngineOpaque, out: *mut DitchEngineTelemetryC) -> c_int;
+    fn ditch_engine_memory_stats(
+        engine: *const DitchEngineOpaque,
+        out: *mut DitchMemoryStatsC,
+    ) -> c_int;
+    fn ditch_engine_get_telemetry(
+        engine: *const DitchEngineOpaque,
+        out: *mut DitchEngineTelemetryC,
+    ) -> c_int;
     fn ditch_engine_set_power_mode(engine: *mut DitchEngineOpaque, mode: c_int) -> c_int;
     fn ditch_engine_load_model(
         engine: *mut DitchEngineOpaque,
@@ -169,7 +189,10 @@ extern "C" {
         err_cap: usize,
     ) -> c_int;
     fn ditch_engine_unload_model(engine: *mut DitchEngineOpaque) -> c_int;
-    fn ditch_engine_model_status(engine: *const DitchEngineOpaque, out: *mut DitchModelStatusC) -> c_int;
+    fn ditch_engine_model_status(
+        engine: *const DitchEngineOpaque,
+        out: *mut DitchModelStatusC,
+    ) -> c_int;
     fn ditch_session_create(
         engine: *mut DitchEngineOpaque,
         session_id: u64,
@@ -177,10 +200,13 @@ extern "C" {
         out: *mut *mut DitchSessionOpaque,
     ) -> c_int;
     fn ditch_session_destroy(session: *mut DitchSessionOpaque);
-    fn ditch_session_generate(
+    fn ditch_session_clear_cache(session: *mut DitchSessionOpaque) -> c_int;
+    fn ditch_session_cancel(session: *mut DitchSessionOpaque) -> c_int;
+    fn ditch_session_generate_ex(
         session: *mut DitchSessionOpaque,
         prompt_utf8: *const c_char,
         max_tokens: u32,
+        params: *const DitchGenParamsC,
         on_token: Option<DitchTokenCb>,
         user_data: *mut std::ffi::c_void,
         out_stats: *mut DitchGenStatsC,
@@ -296,6 +322,29 @@ pub struct NativeGenStats {
     pub reused_prefix_tokens: u64,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct NativeGenParams {
+    pub temperature: f32,
+    pub top_k: u32,
+    pub top_p: f32,
+    pub min_p: f32,
+    pub repeat_penalty: f32,
+    pub seed: u64,
+}
+
+impl Default for NativeGenParams {
+    fn default() -> Self {
+        Self {
+            temperature: 0.0,
+            top_k: 0,
+            top_p: 1.0,
+            min_p: 0.0,
+            repeat_penalty: 1.0,
+            seed: 42,
+        }
+    }
+}
+
 pub struct NativeEngine {
     ptr: *mut DitchEngineOpaque,
 }
@@ -362,6 +411,20 @@ fn fixed_cstr(buf: &[c_char]) -> String {
         .into_owned()
 }
 
+fn to_cstring_lossy(input: &str) -> std::ffi::CString {
+    if !input.as_bytes().contains(&0) {
+        if let Ok(c) = std::ffi::CString::new(input) {
+            return c;
+        }
+    }
+    let sanitized: Vec<u8> = input
+        .bytes()
+        .map(|b| if b == 0 { b' ' } else { b })
+        .collect();
+    // All NUL bytes have been replaced above.
+    unsafe { std::ffi::CString::from_vec_unchecked(sanitized) }
+}
+
 impl NativeEngine {
     pub fn probe_capabilities() -> Result<NativeCapabilities> {
         let mut raw = DitchCapabilitiesC::default();
@@ -388,7 +451,10 @@ impl NativeEngine {
         let mut raw = DitchHwDetailsC::default();
         let st = unsafe { ditch_engine_get_hardware_details(&mut raw) };
         if st != 0 {
-            bail!("ditch_engine_get_hardware_details failed: {}", status_message(st));
+            bail!(
+                "ditch_engine_get_hardware_details failed: {}",
+                status_message(st)
+            );
         }
         Ok(NativeHwDetails {
             physical_cores: raw.physical_cores,
@@ -421,7 +487,10 @@ impl NativeEngine {
             )
         };
         if st != 0 {
-            bail!("ditch_engine_probe_gguf_header failed: {}", status_message(st));
+            bail!(
+                "ditch_engine_probe_gguf_header failed: {}",
+                status_message(st)
+            );
         }
         Ok(NativeModelProbe {
             gguf_version: raw.gguf_version,
@@ -449,7 +518,12 @@ impl NativeEngine {
         })
     }
 
-    pub fn new(dory_loops: u8, power_mode: &str, backend: &str, memory_reserve_mb: Option<u64>) -> Result<Self> {
+    pub fn new(
+        dory_loops: u8,
+        power_mode: &str,
+        backend: &str,
+        memory_reserve_mb: Option<u64>,
+    ) -> Result<Self> {
         Self::new_with_options(dory_loops, power_mode, backend, memory_reserve_mb, false)
     }
 
@@ -484,8 +558,8 @@ impl NativeEngine {
     }
 
     pub fn load_model(&self, model_path: &str, max_context: u32, kv_quant: &str) -> Result<()> {
-        let c_path = std::ffi::CString::new(model_path)?;
-        let c_kv = std::ffi::CString::new(kv_quant)?;
+        let c_path = to_cstring_lossy(model_path);
+        let c_kv = to_cstring_lossy(kv_quant);
         let mut err_buf = vec![0 as c_char; 512];
         let st = unsafe {
             ditch_engine_load_model(
@@ -538,6 +612,28 @@ impl NativeEngine {
         dory_loops: u8,
         on_token: &mut dyn FnMut(&str),
     ) -> Result<NativeGenStats> {
+        self.generate_with_cancel(
+            1,
+            prompt,
+            max_tokens,
+            dory_loops,
+            None,
+            &tokio_util::sync::CancellationToken::new(),
+            on_token,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn generate_with_cancel(
+        &self,
+        session_id: u64,
+        prompt: &str,
+        max_tokens: u32,
+        dory_loops: u8,
+        params: Option<&NativeGenParams>,
+        cancel: &tokio_util::sync::CancellationToken,
+        on_token: &mut dyn FnMut(&str),
+    ) -> Result<NativeGenStats> {
         extern "C" fn trampoline(ptr: *const c_char, len: usize, user_data: *mut std::ffi::c_void) {
             if ptr.is_null() || len == 0 || user_data.is_null() {
                 return;
@@ -549,29 +645,84 @@ impl NativeEngine {
         }
 
         let mut sess: *mut DitchSessionOpaque = ptr::null_mut();
-        let st = unsafe { ditch_session_create(self.ptr, 1, dory_loops.clamp(1, 4), &mut sess) };
+        let st = unsafe {
+            ditch_session_create(self.ptr, session_id, dory_loops.clamp(1, 4), &mut sess)
+        };
         if st != 0 || sess.is_null() {
             bail!("ditch_session_create failed: {}", status_message(st));
         }
-        struct SessGuard(*mut DitchSessionOpaque);
+
+        let live_sess = std::sync::Arc::new(std::sync::Mutex::new(Some(sess as usize)));
+        let done_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let cancel_handle = if !cancel.is_cancelled() {
+            let live = std::sync::Arc::clone(&live_sess);
+            let done = std::sync::Arc::clone(&done_flag);
+            let tok = cancel.clone();
+            Some(std::thread::spawn(move || {
+                while !done.load(std::sync::atomic::Ordering::Acquire) {
+                    if tok.is_cancelled() {
+                        if let Ok(guard) = live.lock() {
+                            if let Some(addr) = *guard {
+                                unsafe { ditch_session_cancel(addr as *mut DitchSessionOpaque) };
+                            }
+                        }
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }))
+        } else {
+            unsafe { ditch_session_cancel(sess) };
+            None
+        };
+
+        struct SessGuard {
+            live: std::sync::Arc<std::sync::Mutex<Option<usize>>>,
+            done: std::sync::Arc<std::sync::atomic::AtomicBool>,
+            watcher: Option<std::thread::JoinHandle<()>>,
+        }
         impl Drop for SessGuard {
             fn drop(&mut self) {
-                if !self.0.is_null() {
-                    unsafe { ditch_session_destroy(self.0) };
+                self.done.store(true, std::sync::atomic::Ordering::Release);
+                let ptr = self.live.lock().ok().and_then(|mut g| g.take());
+                if let Some(h) = self.watcher.take() {
+                    let _ = h.join();
+                }
+                if let Some(addr) = ptr {
+                    unsafe {
+                        let _ = ditch_session_clear_cache(addr as *mut DitchSessionOpaque);
+                        ditch_session_destroy(addr as *mut DitchSessionOpaque);
+                    }
                 }
             }
         }
-        let _guard = SessGuard(sess);
+        let _guard = SessGuard {
+            live: live_sess,
+            done: done_flag,
+            watcher: cancel_handle,
+        };
 
-        let c_prompt = std::ffi::CString::new(prompt)?;
+        let c_prompt = to_cstring_lossy(prompt);
         let mut stats = DitchGenStatsC::default();
+        let c_params = params.map(|p| DitchGenParamsC {
+            temperature: p.temperature,
+            top_k: p.top_k,
+            top_p: p.top_p,
+            min_p: p.min_p,
+            repeat_penalty: p.repeat_penalty,
+            seed: p.seed,
+        });
+        let params_ptr = c_params
+            .as_ref()
+            .map_or(ptr::null(), |p| p as *const DitchGenParamsC);
         let mut cb_ref: &mut dyn FnMut(&str) = on_token;
         let user_data = (&mut cb_ref as *mut &mut dyn FnMut(&str)) as *mut std::ffi::c_void;
         let st = unsafe {
-            ditch_session_generate(
+            ditch_session_generate_ex(
                 sess,
                 c_prompt.as_ptr(),
                 max_tokens,
+                params_ptr,
                 Some(trampoline),
                 user_data,
                 &mut stats,
@@ -637,7 +788,9 @@ impl NativeEngine {
         let bottleneck = if raw.bottleneck.is_null() {
             "unknown".into()
         } else {
-            unsafe { CStr::from_ptr(raw.bottleneck) }.to_string_lossy().into_owned()
+            unsafe { CStr::from_ptr(raw.bottleneck) }
+                .to_string_lossy()
+                .into_owned()
         };
         Ok(NativeTelemetry {
             active_backend: backend_name(raw.active_backend).into(),
@@ -691,7 +844,10 @@ mod tests {
         assert_eq!(std::mem::size_of::<DitchHwDetailsC>(), 152);
         assert_eq!(std::mem::align_of::<DitchHwDetailsC>(), 8);
         assert_eq!(std::mem::offset_of!(DitchHwDetailsC, has_f16c), 8);
-        assert_eq!(std::mem::offset_of!(DitchHwDetailsC, vulkan_memory_bytes), 16);
+        assert_eq!(
+            std::mem::offset_of!(DitchHwDetailsC, vulkan_memory_bytes),
+            16
+        );
         assert_eq!(std::mem::offset_of!(DitchHwDetailsC, vulkan_device), 24);
     }
 
