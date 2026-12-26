@@ -72,7 +72,12 @@ async fn main() -> Result<()> {
                 println!("Error: {err}");
             } else {
                 for m in payload.models {
-                    println!("  {}", m.id);
+                    let meta = m.meta_summary();
+                    if meta.is_empty() {
+                        println!("  {}", m.display_name());
+                    } else {
+                        println!("  {}  ({})", m.display_name(), meta);
+                    }
                 }
             }
             Ok(())

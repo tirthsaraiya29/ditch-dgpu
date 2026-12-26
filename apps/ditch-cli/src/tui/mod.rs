@@ -442,16 +442,31 @@ async fn handle_key(client: &DaemonClient, state: &mut AppState, key: KeyEvent) 
                 let picked = state
                     .filtered_models(&query)
                     .get(selected)
-                    .map(|m| m.id.clone())
-                    .or_else(|| (!query.trim().is_empty()).then(|| query.trim().to_owned()));
+                    .map(|m| (m.display_name().to_owned(), m.model_path().map(str::to_owned)))
+                    .or_else(|| (!query.trim().is_empty()).then(|| (query.trim().to_owned(), None)));
                 state.modal = Modal::None;
-                if let Some(model) = picked {
-                    state.model = model.clone();
-                    let _ = client.update_config(serde_json::json!({ "model": model })).await;
-                    if let Some(sid) = state.active_session_id() {
-                        let _ = client.update_session(sid, None, Some(model.clone()), None).await;
+                if let Some((model, path)) = picked {
+                    if let Some(p) = path {
+                        match client.select_model(&p).await {
+                            Ok(res) => {
+                                state.model = res.active_model.clone();
+                                if let Some(sid) = state.active_session_id() {
+                                    let _ = client.update_session(sid, None, Some(res.active_model.clone()), None).await;
+                                }
+                                state.status_msg = format!("Model set to {}", res.active_model);
+                            }
+                            Err(e) => {
+                                state.status_msg = format!("Failed to select model: {e}");
+                            }
+                        }
+                    } else {
+                        state.model = model.clone();
+                        let _ = client.update_config(serde_json::json!({ "model": model })).await;
+                        if let Some(sid) = state.active_session_id() {
+                            let _ = client.update_session(sid, None, Some(model.clone()), None).await;
+                        }
+                        state.status_msg = format!("Model set to {model}");
                     }
-                    state.status_msg = format!("Model set to {model}");
                 }
             }
             _ => {}
@@ -733,6 +748,9 @@ async fn run_action(client: &DaemonClient, state: &mut AppState, id: &str) -> Re
         "model" | "models" => {
             if let Ok(payload) = client.list_models().await {
                 state.models = payload.models;
+                if payload.models_dir.is_some() {
+                    state.models_dir = payload.models_dir;
+                }
                 state.endpoint_ok = payload.error.is_none();
             }
             state.modal = Modal::Models { query: String::new(), selected: 0 };

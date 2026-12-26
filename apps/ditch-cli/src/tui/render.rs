@@ -817,11 +817,16 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
             let list_area = Rect { y: inner.y + 2, height: inner.height.saturating_sub(4), ..inner };
             let models = state.filtered_models(query);
             let lines: Vec<Line<'static>> = if models.is_empty() {
-                vec![Line::from(Span::styled(
-                    "No models found. Press ctrl+f to set a models folder.",
-                    Style::default().fg(t.text_muted),
-                ))]
+                let msg = if state.models_dir.is_none() {
+                    "No models folder set. Press ctrl+f to select a folder."
+                } else if !query.trim().is_empty() {
+                    "No models match your filter."
+                } else {
+                    "No GGUF models found in folder. Press ctrl+f to change."
+                };
+                vec![Line::from(Span::styled(msg, Style::default().fg(t.text_muted)))]
             } else {
+                let w = list_area.width as usize;
                 models
                     .iter()
                     .enumerate()
@@ -830,7 +835,18 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
                         let is_sel = i == *selected;
                         let bg = if is_sel { t.selection_bg } else { t.elevated };
                         let fg = if is_sel { t.selection_fg } else { t.text };
-                        Line::from(Span::styled(pad_right(&format!(" {}", m.id), list_area.width as usize), Style::default().fg(fg).bg(bg)))
+                        let meta_fg = if is_sel { t.selection_fg } else { t.text_muted };
+                        let meta = truncate(&m.meta_summary(), w / 2);
+                        let name_max = w.saturating_sub(meta.chars().count() + 4);
+                        let name = truncate(m.display_name(), name_max);
+                        let pad = w.saturating_sub(name.chars().count() + meta.chars().count() + 2);
+                        Line::from(vec![
+                            Span::styled(" ", Style::default().bg(bg)),
+                            Span::styled(name, Style::default().fg(fg).bg(bg).add_modifier(if is_sel { Modifier::BOLD } else { Modifier::empty() })),
+                            Span::styled(" ".repeat(pad), Style::default().bg(bg)),
+                            Span::styled(meta, Style::default().fg(meta_fg).bg(bg)),
+                            Span::styled(" ", Style::default().bg(bg)),
+                        ])
                     })
                     .collect()
             };

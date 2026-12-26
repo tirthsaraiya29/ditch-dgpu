@@ -1,5 +1,6 @@
+use crate::client::ModelListEntry;
 use crate::tui::theme::{Theme, ThemeKind, ThemeName};
-use ditch_core::{AgentMode, ModelInfo, PendingApproval, Session, ToolCallStatus};
+use ditch_core::{AgentMode, PendingApproval, Session, ToolCallStatus};
 use std::time::Instant;
 use uuid::Uuid;
 
@@ -295,7 +296,7 @@ pub struct AppState {
     pub endpoint: String,
     pub endpoint_ok: bool,
     pub daemon_ok: bool,
-    pub models: Vec<ModelInfo>,
+    pub models: Vec<ModelListEntry>,
     pub models_dir: Option<String>,
     pub files: Vec<String>,
     pub git_branch: String,
@@ -457,11 +458,11 @@ impl AppState {
             .collect()
     }
 
-    pub fn filtered_models(&self, query: &str) -> Vec<&ModelInfo> {
+    pub fn filtered_models(&self, query: &str) -> Vec<&ModelListEntry> {
         let q = query.trim().to_lowercase();
         self.models
             .iter()
-            .filter(|m| q.is_empty() || m.id.to_lowercase().contains(&q))
+            .filter(|m| m.matches(&q))
             .collect()
     }
 

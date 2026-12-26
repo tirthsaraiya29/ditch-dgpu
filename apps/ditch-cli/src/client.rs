@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use ditch_core::{
-    AgentMode, HealthResponse, Message, ModelInfo, PairingStartResponse, RuntimeConfigView,
-    ServerEvent, Session,
+    AgentMode, DiscoveredModel, HealthResponse, Message, ModelInfo, PairingStartResponse,
+    RuntimeConfigView, ServerEvent, Session,
 };
 use futures_util::StreamExt;
 use reqwest::Client;
@@ -17,11 +17,71 @@ pub struct DaemonClient {
     is_loopback: bool,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum ModelListEntry {
+    Discovered(DiscoveredModel),
+    Endpoint(ModelInfo),
+}
+
+impl ModelListEntry {
+    pub fn display_name(&self) -> &str {
+        match self {
+            Self::Discovered(m) => &m.name,
+            Self::Endpoint(m) => &m.id,
+        }
+    }
+
+    pub fn model_path(&self) -> Option<&str> {
+        match self {
+            Self::Discovered(m) => Some(&m.path),
+            Self::Endpoint(_) => None,
+        }
+    }
+
+    pub fn meta_summary(&self) -> String {
+        match self {
+            Self::Discovered(m) => {
+                let gib = m.file_size_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+                let size = if gib >= 1.0 {
+                    format!("{gib:.1} GB")
+                } else {
+                    format!("{:.0} MB", m.file_size_bytes as f64 / (1024.0 * 1024.0))
+                };
+                let fit = match m.residency_policy.as_str() {
+                    "full_ram" => "RAM",
+                    "hybrid_kv_budget" => "KV budget",
+                    _ => "SSD stream",
+                };
+                format!("{} · {size} · {fit}", m.architecture)
+            }
+            Self::Endpoint(m) => m.owned_by.clone().unwrap_or_default(),
+        }
+    }
+
+    pub fn matches(&self, query_lower: &str) -> bool {
+        if query_lower.is_empty() {
+            return true;
+        }
+        match self {
+            Self::Discovered(m) => {
+                m.name.to_lowercase().contains(query_lower)
+                    || m.relative_path.to_lowercase().contains(query_lower)
+                    || m.architecture.to_lowercase().contains(query_lower)
+                    || m.family.to_lowercase().contains(query_lower)
+            }
+            Self::Endpoint(m) => m.id.to_lowercase().contains(query_lower),
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct ModelsPayload {
     pub active_model: String,
     pub endpoint: String,
-    pub models: Vec<ModelInfo>,
+    #[serde(default)]
+    pub models_dir: Option<String>,
+    pub models: Vec<ModelListEntry>,
     #[serde(default)]
     pub error: Option<String>,
 }
@@ -30,9 +90,14 @@ pub struct ModelsPayload {
 pub struct ModelsDirPayload {
     pub models_dir: Option<String>,
     #[serde(default)]
-    pub models: Vec<serde_json::Value>,
+    pub models: Vec<DiscoveredModel>,
     #[serde(default)]
     pub error: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SelectModelPayload {
+    pub active_model: String,
 }
 
 fn validate_base_url(raw: &str) -> Result<(String, bool)> {
@@ -178,6 +243,21 @@ impl DaemonClient {
     pub async fn set_models_dir(&self, path: &std::path::Path) -> Result<()> {
         self.set_models_dir_with_response(path).await?;
         Ok(())
+    }
+
+    pub async fn select_model(&self, path: &str) -> Result<SelectModelPayload> {
+        let resp = self
+            .http
+            .post(format!("{}/v1/models/select", self.base_url))
+            .json(&serde_json::json!({ "path": path }))
+            .send()
+            .await?;
+        let status = resp.status();
+        let body = resp.text().await?;
+        if !status.is_success() {
+            anyhow::bail!("{}", body.trim());
+        }
+        Ok(serde_json::from_str(&body)?)
     }
 
     pub async fn list_files(&self, query: &str) -> Result<Vec<String>> {
@@ -332,5 +412,43 @@ mod tests {
         assert_eq!(validate_base_url("https://ditch.example.com").unwrap().1, false);
         assert!(validate_base_url("http://ditch.example.com").is_err());
         assert!(validate_base_url("ftp://ditch.example.com").is_err());
+    }
+
+    #[test]
+    fn deserializes_discovered_gguf_models_payload() {
+        let raw = r#"{
+            "active_model": "ditch-local",
+            "endpoint": "ditch-engine://local",
+            "models_dir": "/tmp/models",
+            "models": [{
+                "path": "/tmp/models/a.gguf",
+                "relative_path": "a.gguf",
+                "name": "Test Model",
+                "family": "qwen3",
+                "architecture": "qwen35moe",
+                "file_size_bytes": 1073741824,
+                "context_length": 4096,
+                "layer_count": 24,
+                "embedding_dim": 2048,
+                "head_count": 16,
+                "kv_head_count": 2,
+                "expert_count": 0,
+                "expert_used_count": 0,
+                "sliding_window": 0,
+                "ssm_state_size": 0,
+                "vocab_size": 0,
+                "kv_bytes_estimate": 0,
+                "recurrent_bytes_estimate": 0,
+                "reserve_bytes": 0,
+                "residency_policy": "full_ram",
+                "fits_in_ram": true,
+                "quant_summary": "Q4_K"
+            }]
+        }"#;
+        let payload: super::ModelsPayload = serde_json::from_str(raw).unwrap();
+        assert_eq!(payload.models.len(), 1);
+        assert_eq!(payload.models[0].display_name(), "Test Model");
+        assert_eq!(payload.models[0].model_path(), Some("/tmp/models/a.gguf"));
+        assert!(payload.models[0].matches("a.gguf"));
     }
 }
