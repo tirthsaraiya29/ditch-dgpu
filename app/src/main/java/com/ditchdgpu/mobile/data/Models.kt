@@ -135,15 +135,9 @@ sealed interface HostEvent {
     data class Error(val sessionId: String?, val message: String) : HostEvent
 }
 
-object SampleData {
+object AppDefaults {
     val defaultServerId = "unpaired"
     val defaultEndpointHint = "Not paired"
-
-    val projects: List<ProjectItem> = emptyList()
-
-    val sessions: List<DitchSession> = emptyList()
-
-    val models: List<String> = emptyList()
 
     val agents = listOf("Build", "Plan")
 

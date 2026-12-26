@@ -3,6 +3,7 @@ package com.ditchdgpu.mobile.ui
 import androidx.activity.compose.BackHandler
 import android.view.Choreographer
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -150,12 +151,15 @@ fun DitchApp(
             AnimatedContent(
                 targetState = currentScreen,
                 transitionSpec = {
+                    val durationMs = if (!state.motionMaster) 0 else (250f / state.slowMotion.factor).toInt().coerceIn(50, 2500)
                     if (!state.motionMaster) {
-                        fadeIn() togetherWith fadeOut()
+                        fadeIn(tween(0)) togetherWith fadeOut(tween(0))
                     } else if (targetState is AppScreen.Home) {
-                        (slideInHorizontally { -it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { it / 4 } + fadeOut())
+                        (slideInHorizontally(tween(durationMs)) { -it / 4 } + fadeIn(tween(durationMs))) togetherWith
+                            (slideOutHorizontally(tween(durationMs)) { it / 4 } + fadeOut(tween(durationMs)))
                     } else {
-                        (slideInHorizontally { it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { -it / 4 } + fadeOut())
+                        (slideInHorizontally(tween(durationMs)) { it / 4 } + fadeIn(tween(durationMs))) togetherWith
+                            (slideOutHorizontally(tween(durationMs)) { -it / 4 } + fadeOut(tween(durationMs)))
                     }
                 },
                 label = "appScreen",
@@ -176,6 +180,7 @@ fun DitchApp(
                         onStop = vm::stopGeneration,
                         onDeleteSession = vm::deleteSession,
                         onOpenConnections = { navigateTo(AppScreen.Settings(SettingsRoute.Connections)) },
+                        onClearError = vm::clearError,
                     )
                     is AppScreen.Settings -> when (screen.route) {
                         SettingsRoute.Hub -> SettingsScreen(
@@ -256,7 +261,7 @@ fun DitchApp(
         val approval = state.pendingApprovals.firstOrNull()
         if (approval != null) {
             AlertDialog(
-                onDismissRequest = { vm.decideApproval(approval, false) },
+                onDismissRequest = {},
                 containerColor = c.elevated,
                 title = { Text("Approval required", color = c.textPrimary) },
                 text = {

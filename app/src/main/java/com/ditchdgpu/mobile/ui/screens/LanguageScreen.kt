@@ -7,7 +7,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.ditchdgpu.mobile.data.SampleData
+import com.ditchdgpu.mobile.data.AppDefaults
 import com.ditchdgpu.mobile.ui.UiState
 import com.ditchdgpu.mobile.ui.components.*
 import com.ditchdgpu.mobile.ui.theme.LocalDitchColors
@@ -20,7 +20,7 @@ fun LanguageScreen(
 ) {
     val c = LocalDitchColors.current
     var query by remember { mutableStateOf("") }
-    val matching = SampleData.languages.filter {
+    val matching = AppDefaults.languages.filter {
         query.isBlank() || it.name.contains(query, ignoreCase = true) || it.nativeName.contains(query, ignoreCase = true)
     }
     val system = matching.firstOrNull { it.code == "system" }

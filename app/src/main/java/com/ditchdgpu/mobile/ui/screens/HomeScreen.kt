@@ -28,11 +28,12 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ditchdgpu.mobile.data.AppDefaults
 import com.ditchdgpu.mobile.data.DitchSession
 import com.ditchdgpu.mobile.data.ModelFilterMode
-import com.ditchdgpu.mobile.data.SampleData
 import com.ditchdgpu.mobile.data.ServerConnectionState
 import com.ditchdgpu.mobile.data.VerbosityLevel
 import com.ditchdgpu.mobile.ui.UiState
@@ -56,6 +57,7 @@ fun HomeScreen(
     onStop: () -> Unit,
     onDeleteSession: (DitchSession) -> Unit,
     onOpenConnections: () -> Unit,
+    onClearError: () -> Unit = {},
 ) {
     val c = LocalDitchColors.current
     var draft by remember { mutableStateOf("") }
@@ -237,7 +239,7 @@ fun HomeScreen(
                             }
                         }
                     }
-                    if (state.isBusy || state.streamingText.isNotEmpty()) {
+                    if (state.isBusy || state.streamingText.isNotEmpty() || state.streamingReasoning.isNotEmpty() || state.liveTools.isNotEmpty()) {
                         item {
                             Column(
                                 modifier = Modifier
@@ -245,12 +247,43 @@ fun HomeScreen(
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(c.surface)
                                     .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Text(
-                                    state.streamingText.ifEmpty { "Thinking..." },
-                                    color = c.textPrimary,
-                                    fontSize = 14.sp,
-                                )
+                                if (state.showThinking && state.streamingReasoning.isNotBlank()) {
+                                    Text(
+                                        "Thinking: ${state.streamingReasoning}",
+                                        color = c.textMuted,
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
+                                    )
+                                }
+                                state.liveTools.forEach { tool ->
+                                    Text(
+                                        "• ${tool.toolName} (${tool.status})",
+                                        color = c.textSecondary,
+                                        fontSize = 12.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                    if (state.verbosity != VerbosityLevel.Low) {
+                                        val body = tool.diff ?: tool.output
+                                        if (!body.isNullOrBlank()) {
+                                            val shown = if (state.verbosity == VerbosityLevel.High) body else body.lines().take(4).joinToString("\n")
+                                            Text(
+                                                shown,
+                                                color = c.textMuted,
+                                                fontSize = 11.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (state.streamingText.isNotEmpty() || (state.streamingReasoning.isBlank() && state.liveTools.isEmpty())) {
+                                    Text(
+                                        state.streamingText.ifEmpty { "Thinking..." },
+                                        color = c.textPrimary,
+                                        fontSize = 14.sp,
+                                    )
+                                }
                             }
                         }
                     }
@@ -269,6 +302,36 @@ fun HomeScreen(
                     serverId = state.serverId,
                     connectionState = state.connectionState,
                     onClick = onOpenConnections,
+                )
+            }
+        }
+
+        state.errorMessage?.let { err ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(c.error.copy(alpha = 0.14f))
+                    .border(1.dp, c.error.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = err,
+                    color = c.error,
+                    fontSize = 12.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "Dismiss",
+                    color = c.error,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable { onClearError() }.padding(horizontal = 4.dp, vertical = 2.dp),
                 )
             }
         }
@@ -385,7 +448,7 @@ fun HomeScreen(
                             onDismissRequest = { showAgentMenu = false },
                             containerColor = c.elevated,
                         ) {
-                            SampleData.agents.forEach { agent ->
+                            AppDefaults.agents.forEach { agent ->
                                 DropdownMenuItem(
                                     text = { Text(agent, color = c.textPrimary) },
                                     onClick = { onSelectAgent(agent); showAgentMenu = false },
@@ -416,6 +479,7 @@ fun HomeScreen(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     UiIcon(name = "chevron_down", tint = c.textSecondary, size = 14.dp)
                 }

@@ -187,13 +187,14 @@ fun ToggleRow(
     onCheckedChange: (Boolean) -> Unit,
     subtitle: String? = null,
     leadingIcon: String? = null,
+    enabled: Boolean = true,
 ) {
     val c = LocalDitchColors.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
-            .clickable { onCheckedChange(!checked) }
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -202,7 +203,7 @@ fun ToggleRow(
             UiIcon(name = leadingIcon, tint = c.textSecondary, size = 20.dp)
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = c.textPrimary, fontSize = 15.sp)
+            Text(title, color = if (enabled) c.textPrimary else c.textMuted, fontSize = 15.sp)
             if (!subtitle.isNullOrBlank()) {
                 Text(subtitle, color = c.textSecondary, fontSize = 12.sp)
             }
@@ -210,6 +211,7 @@ fun ToggleRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            enabled = enabled,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
                 checkedTrackColor = c.accent,

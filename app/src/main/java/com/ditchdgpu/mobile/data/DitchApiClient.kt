@@ -183,6 +183,13 @@ class DitchApiClient(private val baseUrlProvider: () -> String, private val toke
         }
     }
 
+    suspend fun selectProject(path: String) = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("path", path.trim()).toString().toRequestBody(jsonType)
+        executeLogged("POST", "/v1/projects/select", req("/v1/projects/select").post(body).build()) { resp ->
+            if (!resp.isSuccessful) error("Project select failed (${resp.code}): ${resp.body?.string().orEmpty()}")
+        }
+    }
+
     suspend fun listFiles(query: String = ""): List<String> = withContext(Dispatchers.IO) {
         val path = if (query.isBlank()) "/v1/files" else "/v1/files?q=${URLEncoder.encode(query.trim(), "UTF-8")}"
         executeLogged("GET", path, req(path).get().build()) { resp ->
@@ -234,7 +241,7 @@ class DitchApiClient(private val baseUrlProvider: () -> String, private val toke
     suspend fun pendingApprovals(): List<PendingApprovalItem> = withContext(Dispatchers.IO) {
         executeLogged("GET", "/v1/approvals", req("/v1/approvals").get().build()) { resp ->
             val text = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) return@executeLogged emptyList()
+            if (!resp.isSuccessful) error("Approvals failed (${resp.code}): $text")
             val arr = JSONArray(text)
             (0 until arr.length()).map { parseApproval(arr.getJSONObject(it)) }
         }
@@ -263,6 +270,7 @@ class DitchApiClient(private val baseUrlProvider: () -> String, private val toke
                 rawBase.replaceFirst("http://", "ws://")
             } + "/v1/ws"
             val request = Request.Builder().url(wsUrl)
+                .header("X-Ditch-Client", "android")
                 .apply {
                     val t = tokenProvider()
                     if (t.isNotBlank()) header("Authorization", "Bearer $t")
@@ -378,5 +386,7 @@ class DitchApiClient(private val baseUrlProvider: () -> String, private val toke
             )
             else -> null
         }
+    }.onFailure { err ->
+        DiagnosticsLog.record("W", "WS", "Event parse failed: ${err.message}")
     }.getOrNull()
 }

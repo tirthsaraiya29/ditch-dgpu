@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
+    <!-- HTTPS is enforced for all non-loopback hosts; Android XML cannot match RFC-1918 CIDRs safely.
+         Use `ditch pair` remote mode (HTTPS tunnel), a TLS reverse proxy, or `adb reverse` to 127.0.0.1. -->
     <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">localhost</domain>

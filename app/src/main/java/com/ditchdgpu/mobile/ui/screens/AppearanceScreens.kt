@@ -17,6 +17,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -24,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import com.ditchdgpu.mobile.ui.UiState
 import com.ditchdgpu.mobile.ui.components.*
 import com.ditchdgpu.mobile.ui.theme.*
@@ -88,9 +91,23 @@ fun ThemesPickerScreen(
     onSelectTheme: (String) -> Unit,
 ) {
     val c = LocalDitchColors.current
+    val clipboard = LocalClipboardManager.current
     var query by remember { mutableStateOf("") }
     var copied by remember { mutableStateOf(false) }
     val preview = findSyntaxTheme(state.syntaxThemeId)
+    val previewSnippet = """
+        data class SessionSummary(
+            val id: String,
+            val title: String = "New Session",
+            val count: Int = 3,
+        )
+    """.trimIndent()
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(2000)
+            copied = false
+        }
+    }
     val filtered = AvailableSyntaxThemes.filter {
         query.isBlank() || it.name.contains(query, ignoreCase = true)
     }
@@ -164,7 +181,10 @@ fun ThemesPickerScreen(
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .clickable { copied = true }
+                            .clickable {
+                                clipboard.setText(AnnotatedString(previewSnippet))
+                                copied = true
+                            }
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),

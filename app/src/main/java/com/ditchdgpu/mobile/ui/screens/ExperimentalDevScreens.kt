@@ -58,11 +58,29 @@ fun ExperimentalScreen(
 
             SectionHeader("Calls")
             GroupedCard {
-                ToggleRow("Background Call Shortcut", state.backgroundCallShortcut, { onToggle("backgroundCallShortcut", it) })
+                ToggleRow(
+                    title = "Background Call Shortcut",
+                    checked = state.backgroundCallShortcut,
+                    onCheckedChange = { onToggle("backgroundCallShortcut", it) },
+                    subtitle = "Not implemented yet",
+                    enabled = false,
+                )
                 HairlineDivider()
-                ToggleRow("Ditch Session Delegator", state.sessionDelegator, { onToggle("sessionDelegator", it) })
+                ToggleRow(
+                    title = "Ditch Session Delegator",
+                    checked = state.sessionDelegator,
+                    onCheckedChange = { onToggle("sessionDelegator", it) },
+                    subtitle = "Not implemented yet",
+                    enabled = false,
+                )
                 HairlineDivider()
-                ToggleRow("Share Screen with Agents", state.shareScreenWithAgents, { onToggle("shareScreenWithAgents", it) })
+                ToggleRow(
+                    title = "Share Screen with Agents",
+                    checked = state.shareScreenWithAgents,
+                    onCheckedChange = { onToggle("shareScreenWithAgents", it) },
+                    subtitle = "Not implemented yet",
+                    enabled = false,
+                )
             }
 
             SectionHeader("Drawer")
@@ -168,7 +186,13 @@ fun DeveloperScreen(
 
             SectionHeader("Tuning")
             GroupedCard {
-                ToggleRow("Live Tuning", state.liveTuning, { onToggle("liveTuning", it) })
+                ToggleRow(
+                    title = "Live Tuning",
+                    checked = state.liveTuning,
+                    onCheckedChange = { onToggle("liveTuning", it) },
+                    subtitle = "Not implemented yet",
+                    enabled = false,
+                )
                 HairlineDivider()
                 SettingRow("Open Tuning Panel", onClick = {
                     dialogTitle = "Live Tuning"
@@ -180,7 +204,7 @@ fun DeveloperScreen(
                     dialogBody = "Current motion factor: ${if (state.motionMaster) state.slowMotion.factor else 0f}x\nToggle Motion and Rendering or pick a Slow Motion scale above to inspect transitions."
                 })
             }
-            HelperText("Playgrounds let you tune spring curves and gesture thresholds.")
+            HelperText("Playgrounds let you inspect motion and rendering settings.")
 
             SectionHeader("Motion and Rendering")
             GroupedCard {
@@ -197,7 +221,7 @@ fun DeveloperScreen(
                 HairlineDivider()
                 ToggleRow("Layout Bounds", state.layoutBounds, { onToggle("layoutBounds", it) })
             }
-            HelperText("Outline every element; touch targets under 48 dp turn red")
+            HelperText("Draws a red border around the app viewport when enabled.")
 
             SectionHeader("Inspect")
             GroupedCard {

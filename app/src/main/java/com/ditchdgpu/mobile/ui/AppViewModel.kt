@@ -19,10 +19,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.net.URI
 
 data class UiState(
-    val serverId: String = SampleData.defaultServerId,
-    val endpointHint: String = SampleData.defaultEndpointHint,
+    val serverId: String = AppDefaults.defaultServerId,
+    val endpointHint: String = AppDefaults.defaultEndpointHint,
     val hostUrl: String = "",
     val isPaired: Boolean = false,
     val connectionState: ServerConnectionState = ServerConnectionState.Reconnecting,
@@ -117,9 +118,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val store = HostStore(application)
     private val client = DitchApiClient({ store.hostUrl }, { store.token })
     private var wsJob: Job? = null
+    private var toneGenerator: ToneGenerator? = null
+    private var lastToneVolume: Int = -1
+
+    private fun deriveServerId(hostUrl: String, deviceId: String): String {
+        if (deviceId.isNotBlank()) return deviceId
+        return runCatching { URI(hostUrl).host }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: AppDefaults.defaultServerId
+    }
 
     private val _state = MutableStateFlow(
         UiState(
+            serverId = if (store.isPaired()) deriveServerId(store.hostUrl, store.deviceId) else AppDefaults.defaultServerId,
             hostUrl = store.hostUrl,
             isPaired = store.isPaired(),
             connectionState = if (store.isPaired()) ServerConnectionState.Reconnecting else ServerConnectionState.Offline,
@@ -184,7 +194,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (!allow || s.soundVolume <= 0.01f) return
         val vol = (s.soundVolume * 100f).toInt().coerceIn(1, 100)
         runCatching {
-            val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, vol)
+            val tg = if (toneGenerator != null && lastToneVolume == vol) {
+                toneGenerator!!
+            } else {
+                toneGenerator?.release()
+                ToneGenerator(AudioManager.STREAM_NOTIFICATION, vol).also {
+                    toneGenerator = it
+                    lastToneVolume = vol
+                }
+            }
             val tone = when (kind) {
                 "send" -> ToneGenerator.TONE_PROP_BEEP
                 "demo" -> ToneGenerator.TONE_PROP_BEEP2
@@ -192,6 +210,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             tg.startTone(tone, 90)
         }
+    }
+
+    override fun onCleared() {
+        toneGenerator?.release()
+        toneGenerator = null
+        super.onCleared()
     }
 
     private fun maybeNotify(category: String, title: String, body: String) {
@@ -249,8 +273,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectProject(name: String) {
+        val prev = _state.value.selectedProject
         store.selectedProject = name
         _state.update { it.copy(selectedProject = name) }
+        val projectPath = _state.value.projects.firstOrNull { it.name == name }?.path
+        if (store.isPaired() && !projectPath.isNullOrBlank()) {
+            viewModelScope.launch {
+                runCatching { client.selectProject(projectPath) }
+                    .onFailure { err ->
+                        store.selectedProject = prev
+                        _state.update {
+                            it.copy(
+                                selectedProject = prev,
+                                errorMessage = err.message ?: "Failed to switch project",
+                            )
+                        }
+                    }
+            }
+        }
     }
 
     fun selectAgent(agent: String) {
@@ -418,6 +458,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         viewModelScope.launch {
                             runCatching {
                                 client.updateConfig(JSONObject().put("auto_accept_permissions", value))
+                            }.onFailure { err ->
+                                store.setFlag(key, !value)
+                                _state.update { cur ->
+                                    cur.copy(
+                                        autoAcceptPermissions = !value,
+                                        errorMessage = err.message ?: "Failed to update auto-accept setting",
+                                    )
+                                }
                             }
                         }
                     }
@@ -459,8 +507,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 store.deviceId = deviceId
                 store.token = token
             }.onSuccess {
+                val sid = deriveServerId(store.hostUrl, store.deviceId)
                 val entry = ConnectionEntry(
-                    id = _state.value.serverId,
+                    id = sid,
                     label = if (store.hostUrl.startsWith("https://")) "Remote Tunnel Host" else "Paired Laptop Host",
                     endpoint = store.hostUrl,
                     kind = if (store.hostUrl.startsWith("https://")) "Remote / opentunnel.xyz" else "Local / LAN",
@@ -468,6 +517,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 _state.update {
                     it.copy(
+                        serverId = sid,
                         isPaired = true,
                         hostUrl = store.hostUrl,
                         connectionState = ServerConnectionState.Online,
@@ -491,6 +541,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         store.clearPairing()
         _state.update {
             it.copy(
+                serverId = AppDefaults.defaultServerId,
                 isPaired = false,
                 connectionState = ServerConnectionState.Offline,
                 connections = emptyList(),
@@ -613,7 +664,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun stopGeneration() {
         val sid = _state.value.activeSession?.id ?: return
         viewModelScope.launch {
-            val _ignored = runCatching { client.abortSession(sid) }
+            runCatching { client.abortSession(sid) }
+                .onFailure { err ->
+                    _state.update { it.copy(errorMessage = err.message ?: "Failed to stop generation") }
+                }
             _state.update { it.copy(isBusy = false) }
         }
     }
@@ -694,7 +748,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         playToneIfEnabled("complete")
                         maybeNotify("completion", "Response complete", _state.value.activeSession?.title ?: "Ditch dGPU")
                         runCatching { client.getSession(ev.sessionId) }
-                            .onSuccess { s -> _state.update { it.copy(activeSession = s) } }
+                            .onSuccess { s ->
+                                _state.update {
+                                    it.copy(
+                                        activeSession = s,
+                                        sessions = it.sessions.map { existing -> if (existing.id == s.id) s else existing },
+                                    )
+                                }
+                            }
                     }
                     is HostEvent.SessionDeleted -> {
                         val nextPinned = _state.value.openSessionIds - ev.sessionId
@@ -714,7 +775,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     is HostEvent.ApprovalRequested -> {
                         maybeNotify("approval", "Approval required", ev.approval.summary)
-                        _state.update { it.copy(pendingApprovals = it.pendingApprovals + ev.approval) }
+                        _state.update { cur ->
+                            if (cur.pendingApprovals.any { it.id == ev.approval.id }) cur
+                            else cur.copy(pendingApprovals = cur.pendingApprovals + ev.approval)
+                        }
                     }
                     is HostEvent.ApprovalResolved -> {
                         _state.update { it.copy(pendingApprovals = it.pendingApprovals.filterNot { a -> a.id == ev.approvalId }) }

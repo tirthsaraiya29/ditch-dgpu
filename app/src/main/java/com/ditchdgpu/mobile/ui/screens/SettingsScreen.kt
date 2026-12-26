@@ -16,6 +16,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ditchdgpu.mobile.BuildConfig
 import com.ditchdgpu.mobile.data.ServerConnectionState
 import com.ditchdgpu.mobile.ui.UiState
 import com.ditchdgpu.mobile.ui.components.*
@@ -141,7 +142,7 @@ fun SettingsScreen(
             }
 
             Text(
-                text = "Version 0.9.2 (2030)",
+                text = "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                 color = c.textMuted,
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center,

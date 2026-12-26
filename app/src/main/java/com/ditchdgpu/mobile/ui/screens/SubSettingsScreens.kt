@@ -15,8 +15,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ditchdgpu.mobile.data.AppDefaults
 import com.ditchdgpu.mobile.data.ModelFilterMode
-import com.ditchdgpu.mobile.data.SampleData
 import com.ditchdgpu.mobile.data.ServerConnectionState
 import com.ditchdgpu.mobile.ui.UiState
 import com.ditchdgpu.mobile.ui.components.*
@@ -31,7 +31,7 @@ fun ConnectionsScreen(
     onDisconnect: () -> Unit,
 ) {
     val c = LocalDitchColors.current
-    var url by remember(state.hostUrl) { mutableStateOf(state.hostUrl.ifBlank { "http://192.168.1.10:4190" }) }
+    var url by remember(state.hostUrl) { mutableStateOf(state.hostUrl) }
     var code by remember { mutableStateOf("") }
     var deviceName by remember { mutableStateOf("Android companion") }
 
@@ -86,7 +86,7 @@ fun ConnectionsScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text("No Active Connections", color = c.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Pair on your local network by running ditch pair on your laptop, or over the internet with ditch pair --remote (persistent encrypted opentunnel.xyz link).", color = c.textSecondary, fontSize = 13.sp)
+                        Text("Pair over HTTPS using ditch pair --remote (persistent encrypted opentunnel.xyz link) or a TLS reverse proxy. Non-localhost plain HTTP is blocked by Android network security; for USB testing use adb reverse tcp:4190 tcp:4190 and http://127.0.0.1:4190.", color = c.textSecondary, fontSize = 13.sp)
                     }
                 }
 
@@ -95,6 +95,7 @@ fun ConnectionsScreen(
                     value = url,
                     onValueChange = { url = it },
                     label = { Text("Host URL") },
+                    placeholder = { Text("https://host.example.com or http://127.0.0.1:4190") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -172,6 +173,20 @@ fun ModelsSettingsScreen(
             if (state.modelsLoading) {
                 Box(modifier = Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = c.accent)
+                }
+            } else if (state.availableModels.isEmpty()) {
+                GroupedCard {
+                    val emptyMsg = when {
+                        !state.isPaired -> "Pair a host in Connections to load models."
+                        !state.errorMessage.isNullOrBlank() -> state.errorMessage
+                        else -> "No models reported by host."
+                    }
+                    Text(
+                        emptyMsg,
+                        color = if (!state.errorMessage.isNullOrBlank() && state.isPaired) c.error else c.textSecondary,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(16.dp),
+                    )
                 }
             } else {
                 GroupedCard {
@@ -304,7 +319,7 @@ fun NotificationsScreen(
 @Composable
 fun WhatsNewScreen(onBack: () -> Unit) {
     val c = LocalDitchColors.current
-    val grouped = SampleData.changelog.groupBy { it.date }
+    val grouped = AppDefaults.changelog.groupBy { it.date }
 
     Column(
         modifier = Modifier

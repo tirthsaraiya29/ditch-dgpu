@@ -36,22 +36,21 @@ class HostStore(context: Context) {
 
     private fun encryptSecret(plain: String): String {
         if (plain.isEmpty()) return ""
-        return runCatching {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-            val iv = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
-            val ct = Base64.encodeToString(cipher.doFinal(plain.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
-            "enc:$iv:$ct"
-        }.getOrElse { "" }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        val iv = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+        val ct = Base64.encodeToString(cipher.doFinal(plain.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+        return "enc:$iv:$ct"
     }
 
     private fun decryptSecret(stored: String): String {
         if (stored.isEmpty()) return ""
         if (!stored.startsWith("enc:")) {
             // Migrate legacy plaintext token into encrypted storage on first read.
-            val encrypted = encryptSecret(stored)
-            if (encrypted.isNotEmpty()) {
-                prefs.edit().putString("bearer_token", encrypted).apply()
+            runCatching { encryptSecret(stored) }.onSuccess { encrypted ->
+                if (encrypted.isNotEmpty()) {
+                    prefs.edit().putString("bearer_token", encrypted).apply()
+                }
             }
             return stored
         }
