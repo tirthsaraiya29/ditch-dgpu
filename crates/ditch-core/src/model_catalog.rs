@@ -3,7 +3,7 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 const GGUF_MAGIC: u32 = 0x4655_4747; // "GGUF" little-endian
@@ -59,6 +59,7 @@ fn default_shard_count() -> u32 {
 struct ParsedHeader {
     architecture: String,
     model_name: String,
+    chat_template: String,
     context_length: u32,
     layer_count: u32,
     embedding_dim: u32,
@@ -339,6 +340,8 @@ fn parse_gguf_header_prefix(data: &[u8], file_size_bytes: u64) -> Result<ParsedH
                     out.architecture = s;
                 } else if key == "general.name" {
                     out.model_name = s;
+                } else if key == "tokenizer.chat_template" {
+                    out.chat_template = s;
                 }
             }
             KvValue::U32(u) => {
@@ -370,7 +373,17 @@ fn parse_gguf_header_prefix(data: &[u8], file_size_bytes: u64) -> Result<ParsedH
             }
             KvValue::I32(i) if i > 0 => {
                 let u = i as u32;
-                if key.ends_with(".attention.sliding_window") {
+                if key.ends_with(".context_length") {
+                    out.context_length = u;
+                } else if key.ends_with(".block_count") {
+                    out.layer_count = u;
+                } else if key.ends_with(".embedding_length") {
+                    out.embedding_dim = u;
+                } else if key.ends_with(".attention.head_count") {
+                    out.head_count = u;
+                } else if key.ends_with(".attention.head_count_kv") {
+                    out.kv_head_count = u;
+                } else if key.ends_with(".attention.sliding_window") {
                     out.sliding_window = u;
                 } else if key.ends_with(".expert_count") {
                     out.expert_count = u;
@@ -670,6 +683,276 @@ fn read_header_prefix(path: &Path) -> Result<(Vec<u8>, u64)> {
     Ok((buf, file_size_bytes))
 }
 
+fn read_u32_io<R: Read>(r: &mut R) -> Option<u32> {
+    let mut b = [0u8; 4];
+    r.read_exact(&mut b).ok()?;
+    Some(u32::from_le_bytes(b))
+}
+
+fn read_i32_io<R: Read>(r: &mut R) -> Option<i32> {
+    let mut b = [0u8; 4];
+    r.read_exact(&mut b).ok()?;
+    Some(i32::from_le_bytes(b))
+}
+
+fn read_u64_io<R: Read>(r: &mut R) -> Option<u64> {
+    let mut b = [0u8; 8];
+    r.read_exact(&mut b).ok()?;
+    Some(u64::from_le_bytes(b))
+}
+
+fn skip_io<R: Read + Seek>(r: &mut R, n: u64) -> bool {
+    let Ok(offset) = i64::try_from(n) else {
+        return false;
+    };
+    r.seek(SeekFrom::Current(offset)).is_ok()
+}
+
+fn read_string_io<R: Read + Seek>(r: &mut R, capture: bool) -> Option<Option<String>> {
+    let len = read_u64_io(r)?;
+    if len > MAX_STRING_LEN {
+        return None;
+    }
+    if !capture {
+        return skip_io(r, len).then_some(None);
+    }
+    let len = usize::try_from(len).ok()?;
+    let mut buf = vec![0u8; len];
+    r.read_exact(&mut buf).ok()?;
+    Some(Some(String::from_utf8_lossy(&buf).into_owned()))
+}
+
+fn read_kv_value_io<R: Read + Seek>(r: &mut R, vtype: u32, capture: bool) -> Option<KvValue> {
+    match vtype {
+        0 | 1 | 7 => skip_io(r, 1).then_some(KvValue::Skipped),
+        2 | 3 => skip_io(r, 2).then_some(KvValue::Skipped),
+        4 => read_u32_io(r).map(KvValue::U32),
+        5 => read_i32_io(r).map(KvValue::I32),
+        6 => skip_io(r, 4).then_some(KvValue::Skipped),
+        8 => read_string_io(r, capture).map(|s| s.map_or(KvValue::Skipped, KvValue::Str)),
+        9 => {
+            let elem_type = read_u32_io(r)?;
+            let count = read_u64_io(r)?;
+            if count > MAX_ARRAY_LEN {
+                return None;
+            }
+            if matches!(elem_type, 0 | 1 | 7) {
+                return skip_io(r, count).then_some(KvValue::Array(count));
+            }
+            if matches!(elem_type, 2 | 3) {
+                return skip_io(r, count.checked_mul(2)?).then_some(KvValue::Array(count));
+            }
+            if matches!(elem_type, 6) {
+                return skip_io(r, count.checked_mul(4)?).then_some(KvValue::Array(count));
+            }
+            if matches!(elem_type, 10..=12) {
+                return skip_io(r, count.checked_mul(8)?).then_some(KvValue::Array(count));
+            }
+            if capture && (elem_type == 4 || elem_type == 5) {
+                let mut first = 0u32;
+                for _ in 0..count {
+                    let v = match read_kv_value_io(r, elem_type, true)? {
+                        KvValue::U32(u) => u,
+                        KvValue::I32(i) if i > 0 => i as u32,
+                        _ => 0,
+                    };
+                    if first == 0 && v > 0 {
+                        first = v;
+                    }
+                }
+                if first > 0 {
+                    return Some(KvValue::FirstU32(first));
+                }
+                return Some(KvValue::Array(count));
+            }
+            if !capture && (elem_type == 4 || elem_type == 5) {
+                return skip_io(r, count.checked_mul(4)?).then_some(KvValue::Array(count));
+            }
+            for _ in 0..count {
+                read_kv_value_io(r, elem_type, false)?;
+            }
+            Some(KvValue::Array(count))
+        }
+        10 => read_u64_io(r).map(KvValue::U64),
+        11 | 12 => skip_io(r, 8).then_some(KvValue::Skipped),
+        _ => None,
+    }
+}
+
+fn apply_kv_entry(out: &mut ParsedHeader, key: &str, val: KvValue) {
+    match val {
+        KvValue::Str(s) => {
+            if key == "general.architecture" {
+                out.architecture = s;
+            } else if key == "general.name" {
+                out.model_name = s;
+            } else if key == "tokenizer.chat_template" {
+                out.chat_template = s;
+            }
+        }
+        KvValue::U32(u) => {
+            if key == "general.file_type" {
+                out.file_type = Some(u);
+            } else if key.ends_with(".context_length") {
+                out.context_length = u;
+            } else if key.ends_with(".block_count") {
+                out.layer_count = u;
+            } else if key.ends_with(".embedding_length") {
+                out.embedding_dim = u;
+            } else if key.ends_with(".attention.head_count") {
+                out.head_count = u;
+            } else if key.ends_with(".attention.head_count_kv") {
+                out.kv_head_count = u;
+            } else if key.ends_with(".attention.sliding_window") {
+                out.sliding_window = u;
+            } else if key.ends_with(".expert_count") {
+                out.expert_count = u;
+            } else if key.ends_with(".expert_used_count") {
+                out.expert_used_count = u;
+            } else if key.ends_with(".ssm.conv_kernel") {
+                out.ssm_conv_kernel = u;
+            } else if key.ends_with(".ssm.state_size") {
+                out.ssm_state_size = u;
+            } else if key.ends_with(".ssm.inner_size") {
+                out.ssm_inner_size = u;
+            }
+        }
+        KvValue::I32(i) if i > 0 => {
+            let u = i as u32;
+            if key.ends_with(".context_length") {
+                out.context_length = u;
+            } else if key.ends_with(".block_count") {
+                out.layer_count = u;
+            } else if key.ends_with(".embedding_length") {
+                out.embedding_dim = u;
+            } else if key.ends_with(".attention.head_count") {
+                out.head_count = u;
+            } else if key.ends_with(".attention.head_count_kv") {
+                out.kv_head_count = u;
+            } else if key.ends_with(".attention.sliding_window") {
+                out.sliding_window = u;
+            } else if key.ends_with(".expert_count") {
+                out.expert_count = u;
+            } else if key.ends_with(".expert_used_count") {
+                out.expert_used_count = u;
+            } else if key.ends_with(".ssm.conv_kernel") {
+                out.ssm_conv_kernel = u;
+            } else if key.ends_with(".ssm.state_size") {
+                out.ssm_state_size = u;
+            } else if key.ends_with(".ssm.inner_size") {
+                out.ssm_inner_size = u;
+            }
+        }
+        KvValue::U64(u) => {
+            if key == "tokenizer.ggml.vocab_size" || key == "general.vocab_size" {
+                out.vocab_size = u;
+            }
+        }
+        KvValue::Array(count) if key == "tokenizer.ggml.tokens" => {
+            out.vocab_size = count;
+        }
+        KvValue::FirstU32(val) => {
+            if key.ends_with(".attention.head_count") {
+                out.head_count = val;
+            } else if key.ends_with(".attention.head_count_kv") {
+                out.kv_head_count = val;
+            }
+        }
+        _ => {}
+    }
+}
+
+fn should_capture_kv(key: &str) -> bool {
+    matches!(
+        key,
+        "general.architecture"
+            | "general.name"
+            | "general.file_type"
+            | "tokenizer.chat_template"
+            | "tokenizer.ggml.vocab_size"
+            | "general.vocab_size"
+    ) || key.ends_with(".context_length")
+        || key.ends_with(".block_count")
+        || key.ends_with(".embedding_length")
+        || key.ends_with(".attention.head_count")
+        || key.ends_with(".attention.head_count_kv")
+        || key.ends_with(".attention.sliding_window")
+        || key.ends_with(".expert_count")
+        || key.ends_with(".expert_used_count")
+        || key.ends_with(".ssm.conv_kernel")
+        || key.ends_with(".ssm.state_size")
+        || key.ends_with(".ssm.inner_size")
+}
+
+fn parse_gguf_header_streaming(path: &Path) -> Result<ParsedHeader> {
+    let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let mut r = BufReader::with_capacity(64 * 1024, file);
+    let magic = read_u32_io(&mut r).context("reading GGUF magic")?;
+    if magic != GGUF_MAGIC {
+        bail!("invalid GGUF magic");
+    }
+    let version = read_u32_io(&mut r).context("reading GGUF version")?;
+    if !(2..=3).contains(&version) {
+        bail!("unsupported GGUF version {version}");
+    }
+    let tensor_count = read_u64_io(&mut r).context("reading GGUF tensor count")?;
+    let kv_count = read_u64_io(&mut r).context("reading GGUF kv count")?;
+    if tensor_count > MAX_TENSORS || kv_count > MAX_KV_ENTRIES {
+        bail!("GGUF header counts exceed safety limits");
+    }
+
+    let mut out = ParsedHeader::default();
+    for _ in 0..kv_count {
+        let Some(Some(key)) = read_string_io(&mut r, true) else {
+            bail!("truncated GGUF metadata key");
+        };
+        let Some(vtype) = read_u32_io(&mut r) else {
+            bail!("truncated GGUF metadata value type for key: {key}");
+        };
+        let capture = should_capture_kv(&key);
+        let Some(val) = read_kv_value_io(&mut r, vtype, capture) else {
+            bail!("invalid GGUF metadata value for key: {key}");
+        };
+        apply_kv_entry(&mut out, &key, val);
+    }
+
+    for _ in 0..tensor_count {
+        let Some(_) = read_string_io(&mut r, false) else {
+            break;
+        };
+        let Some(ndims) = read_u32_io(&mut r) else {
+            break;
+        };
+        if ndims == 0 || ndims > MAX_DIMS {
+            break;
+        }
+        if !skip_io(&mut r, (ndims as u64).saturating_mul(8)) {
+            break;
+        }
+        let Some(raw_type) = read_u32_io(&mut r) else {
+            break;
+        };
+        let Some(_offset) = read_u64_io(&mut r) else {
+            break;
+        };
+        let label = ggml_type_name(raw_type);
+        *out.dtype_counts.entry(label).or_insert(0) += 1;
+    }
+
+    Ok(out)
+}
+
+pub(crate) fn read_chat_template_hint(path: &Path) -> Option<(String, String)> {
+    let (prefix, file_size_bytes) = read_header_prefix(path).ok()?;
+    let header = parse_gguf_header_prefix(&prefix, file_size_bytes).ok()?;
+    if header.dtype_counts.is_empty() && file_size_bytes > HEADER_PREFIX_CAP as u64 {
+        if let Ok(full) = parse_gguf_header_streaming(path) {
+            return Some((full.architecture, full.chat_template));
+        }
+    }
+    Some((header.architecture, header.chat_template))
+}
+
 fn probe_with_relative(
     canonical_path: &Path,
     relative_path: String,
@@ -679,7 +962,12 @@ fn probe_with_relative(
     kv_quant: &str,
 ) -> Result<DiscoveredModel> {
     let (prefix, file_size_bytes) = read_header_prefix(canonical_path)?;
-    let header = parse_gguf_header_prefix(&prefix, file_size_bytes)?;
+    let mut header = parse_gguf_header_prefix(&prefix, file_size_bytes)?;
+    if header.dtype_counts.is_empty() && file_size_bytes > HEADER_PREFIX_CAP as u64 {
+        if let Ok(full) = parse_gguf_header_streaming(canonical_path) {
+            header = full;
+        }
+    }
     let file_name = canonical_path
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())

@@ -47,7 +47,26 @@ impl AuthStore {
     pub fn open(path: PathBuf) -> Result<Self> {
         let devices = if path.exists() {
             let raw = fs::read_to_string(&path)?;
-            serde_json::from_str(&raw).unwrap_or_default()
+            match serde_json::from_str(&raw) {
+                Ok(parsed) => parsed,
+                Err(err) => {
+                    let bak = path.with_extension("json.bak");
+                    if let Err(copy_err) = fs::copy(&path, &bak) {
+                        eprintln!(
+                            "ditchd: failed backing up corrupt {} to {}: {copy_err}",
+                            path.display(),
+                            bak.display()
+                        );
+                    } else {
+                        eprintln!(
+                            "ditchd: backed up corrupt {} to {}",
+                            path.display(),
+                            bak.display()
+                        );
+                    }
+                    anyhow::bail!("corrupt devices store {}: {err}", path.display());
+                }
+            }
         } else {
             Vec::new()
         };
@@ -243,10 +262,30 @@ fn advertised_url(listen_addr: &str) -> String {
             return trimmed.to_owned();
         }
     }
+    if let Ok(addr) = listen_addr.parse::<std::net::SocketAddr>() {
+        let port = addr.port();
+        let ip = addr.ip();
+        if ip.is_unspecified() || ip.is_loopback() {
+            let host = detect_lan_ipv4().unwrap_or_else(|| {
+                if ip.is_ipv6() {
+                    format!("[{ip}]")
+                } else {
+                    "127.0.0.1".into()
+                }
+            });
+            return format!("http://{host}:{port}");
+        }
+        return if ip.is_ipv6() {
+            format!("http://[{ip}]:{port}")
+        } else {
+            format!("http://{ip}:{port}")
+        };
+    }
     let port = listen_addr.rsplit(':').next().unwrap_or("4190");
-    let host = if listen_addr.starts_with("0.0.0.0:") || listen_addr.starts_with("[::]:") {
-        detect_lan_ipv4().unwrap_or_else(|| "127.0.0.1".into())
-    } else if listen_addr.starts_with("127.0.0.1:") || listen_addr.starts_with("localhost:") {
+    let host = if let Some(rest) = listen_addr.strip_prefix('[') {
+        let ipv6 = rest.split(']').next().unwrap_or("::1");
+        format!("[{ipv6}]")
+    } else if listen_addr.starts_with("localhost:") {
         detect_lan_ipv4().unwrap_or_else(|| "127.0.0.1".into())
     } else {
         listen_addr

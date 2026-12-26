@@ -694,18 +694,22 @@ impl ToolExecutor {
         let mut stdout = child.stdout.take();
         let mut stderr = child.stderr.take();
 
-        // Drain stdout and stderr concurrently with wait() to avoid 64 KiB pipe deadlocks.
+        // Cap buffered bytes to avoid OOM while draining remaining output to prevent pipe deadlocks.
         let out_task = tokio::spawn(async move {
             let mut buf = Vec::new();
             if let Some(mut s) = stdout.take() {
-                let _ = s.read_to_end(&mut buf).await;
+                let cap = (MAX_COMMAND_BYTES + 1) as u64;
+                let _ = (&mut s).take(cap).read_to_end(&mut buf).await;
+                let _ = tokio::io::copy(&mut s, &mut tokio::io::sink()).await;
             }
             buf
         });
         let err_task = tokio::spawn(async move {
             let mut buf = Vec::new();
             if let Some(mut s) = stderr.take() {
-                let _ = s.read_to_end(&mut buf).await;
+                let cap = (MAX_COMMAND_BYTES + 1) as u64;
+                let _ = (&mut s).take(cap).read_to_end(&mut buf).await;
+                let _ = tokio::io::copy(&mut s, &mut tokio::io::sink()).await;
             }
             buf
         });

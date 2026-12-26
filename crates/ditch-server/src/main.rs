@@ -41,7 +41,8 @@ async fn main() -> Result<()> {
     let store = SessionStore::default_location()?;
     let tools = ToolExecutor::new(&project)?;
     let config_path = config_store::config_path(store.root());
-    let mut cfg = config_store::load_config(&config_path).unwrap_or_else(RuntimeConfig::from_env);
+    let (loaded_cfg, config_warning) = config_store::load_config_with_warning(&config_path);
+    let mut cfg = loaded_cfg.unwrap_or_else(RuntimeConfig::from_env);
     if let Some(model) = args.model {
         cfg.model = model;
     }
@@ -49,32 +50,50 @@ async fn main() -> Result<()> {
         let canonical = std::fs::canonicalize(&models_dir).unwrap_or(models_dir);
         cfg.models_dir = Some(canonical.display().to_string());
     }
-    let engine = NativeEngine::new_with_options(
+    let (engine, init_engine_error) = match NativeEngine::new_with_options(
         cfg.dory_loops,
         &cfg.power_mode,
         &cfg.engine_backend,
         Some(cfg.memory_reserve_mb),
         cfg.ssd_offload,
-    )
-    .ok()
-    .map(Arc::new);
+    ) {
+        Ok(eng) => (Some(Arc::new(eng)), None),
+        Err(err) => {
+            let msg = format!("{err:#}");
+            eprintln!("ditchd: failed to initialize engine: {msg}");
+            (None, Some(msg))
+        }
+    };
+    let last_engine_error = Arc::new(RwLock::new(init_engine_error));
 
     if let (Some(ref eng), Some(selected)) = (&engine, cfg.selected_model_path.clone()) {
         let eng_bg = Arc::clone(eng);
         let path_bg = selected.clone();
-        let max_ctx = cfg.context_limit.min(4096) as u32;
+        let max_ctx = cfg
+            .context_limit
+            .clamp(ditch_core::MIN_CONTEXT_LIMIT, ditch_core::MAX_CONTEXT_LIMIT)
+            as u32;
         let kv_quant = cfg.kv_quant.clone();
+        let err_slot = Arc::clone(&last_engine_error);
         tokio::spawn(async move {
             let res = tokio::task::spawn_blocking(move || {
                 eng_bg.load_model(&path_bg, max_ctx, &kv_quant)
             })
             .await;
             match res {
-                Ok(Ok(())) => {}
-                Ok(Err(err)) => {
-                    eprintln!("warning: failed to auto-load model '{selected}': {err:#}")
+                Ok(Ok(())) => {
+                    *err_slot.write().await = None;
                 }
-                Err(err) => eprintln!("warning: model auto-load task failed: {err}"),
+                Ok(Err(err)) => {
+                    let msg = format!("failed to auto-load model '{selected}': {err:#}");
+                    eprintln!("warning: {msg}");
+                    *err_slot.write().await = Some(msg);
+                }
+                Err(err) => {
+                    let msg = format!("model auto-load task failed: {err}");
+                    eprintln!("warning: {msg}");
+                    *err_slot.write().await = Some(msg);
+                }
             }
         });
     }
@@ -110,7 +129,10 @@ async fn main() -> Result<()> {
         providers: Arc::new(RwLock::new(initial_providers)),
         config: Arc::new(RwLock::new(cfg)),
         config_path,
+        config_warning: Arc::new(RwLock::new(config_warning)),
         engine: Arc::new(Mutex::new(engine)),
+        engine_rebuild_mu: Arc::new(Mutex::new(())),
+        last_engine_error,
         auth: Arc::new(Mutex::new(auth)),
         telemetry: Arc::new(Mutex::new(TelemetryCollector::new())),
         events,

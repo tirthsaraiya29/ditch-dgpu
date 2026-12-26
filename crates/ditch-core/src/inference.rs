@@ -2,7 +2,8 @@ use crate::native_engine::{NativeGenParams, NativeGenStats};
 use crate::{Message, MessageRole, ModelInfo, NativeEngine};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -28,6 +29,8 @@ pub struct InferenceConfig {
 }
 
 pub const BUILTIN_ENGINE_URI: &str = "ditch-engine://local";
+pub const MIN_CONTEXT_LIMIT: u64 = 1024;
+pub const MAX_CONTEXT_LIMIT: u64 = 32_768;
 
 impl Default for InferenceConfig {
     fn default() -> Self {
@@ -127,10 +130,19 @@ pub struct CompletionSummary {
     pub tokens_per_sec: Option<f32>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChatTemplateKind {
+    ChatMl,
+    Llama3,
+    Gemma,
+    Plain,
+}
+
 #[derive(Clone)]
 pub struct InferenceClient {
     config: InferenceConfig,
-    engine: Option<Arc<NativeEngine>>,
+    engine: Arc<Mutex<Option<Arc<NativeEngine>>>>,
+    template_cache: Arc<Mutex<Option<(String, ChatTemplateKind)>>>,
 }
 
 impl InferenceClient {
@@ -143,7 +155,29 @@ impl InferenceClient {
         engine: Option<Arc<NativeEngine>>,
     ) -> Result<Self> {
         config.validate()?;
-        Ok(Self { config, engine })
+        Ok(Self {
+            config,
+            engine: Arc::new(Mutex::new(engine)),
+            template_cache: Arc::new(Mutex::new(None)),
+        })
+    }
+
+    fn resolve_template(&self, model_path: &str) -> ChatTemplateKind {
+        if let Ok(guard) = self.template_cache.lock() {
+            if let Some((cached_path, kind)) = guard.as_ref() {
+                if cached_path == model_path {
+                    return *kind;
+                }
+            }
+        }
+        let kind = match crate::model_catalog::read_chat_template_hint(Path::new(model_path)) {
+            Some((arch, tmpl)) => detect_chat_template(&tmpl, &arch, &self.config.model),
+            None => detect_chat_template("", "", &self.config.model),
+        };
+        if let Ok(mut guard) = self.template_cache.lock() {
+            *guard = Some((model_path.to_owned(), kind));
+        }
+        kind
     }
 
     pub fn config(&self) -> &InferenceConfig {
@@ -205,24 +239,38 @@ impl InferenceClient {
             );
         };
 
-        let engine = match self.engine.clone() {
-            Some(e) => e,
-            None => Arc::new(
-                NativeEngine::new_with_options(
-                    dory_loops,
-                    &power_mode,
-                    &backend,
-                    Some(memory_reserve_mb),
-                    ssd_offload,
-                )
-                .context("initializing built-in ditch-engine")?,
-            ),
+        let engine = {
+            let mut guard = self
+                .engine
+                .lock()
+                .map_err(|_| anyhow::anyhow!("engine cache lock poisoned"))?;
+            if let Some(existing) = guard.as_ref() {
+                Arc::clone(existing)
+            } else {
+                let created = Arc::new(
+                    NativeEngine::new_with_options(
+                        dory_loops,
+                        &power_mode,
+                        &backend,
+                        Some(memory_reserve_mb),
+                        ssd_offload,
+                    )
+                    .context("initializing built-in ditch-engine")?,
+                );
+                *guard = Some(Arc::clone(&created));
+                created
+            }
         };
 
-        let max_context = self.config.context_limit.unwrap_or(4096).clamp(256, 32_768) as u32;
+        let max_context = self
+            .config
+            .context_limit
+            .unwrap_or(4096)
+            .clamp(MIN_CONTEXT_LIMIT, MAX_CONTEXT_LIMIT) as u32;
         let max_tokens = self.config.max_tokens.unwrap_or(512).clamp(1, max_context);
         let temperature = self.config.temperature.unwrap_or(0.0).max(0.0);
-        let prompt = format_prompt(history, tools);
+        let template = self.resolve_template(&selected);
+        let prompt = format_prompt_with_template(history, tools, template);
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
         let cancel_worker = cancel.clone();
         let started = Instant::now();
@@ -307,34 +355,170 @@ impl InferenceClient {
     }
 }
 
-fn format_prompt(history: &[Message], tools: &[serde_json::Value]) -> String {
-    let mut out = String::new();
-    if !tools.is_empty() {
-        out.push_str("System: Available tools (invoke using <tool_call>{\"name\":\"...\",\"arguments\":{...}}</tool_call>):\n");
-        for t in tools {
-            if let Some(f) = t.get("function") {
-                let name = f.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                let desc = f.get("description").and_then(|v| v.as_str()).unwrap_or("");
-                let params = f
-                    .get("parameters")
-                    .map(|v| v.to_string())
-                    .unwrap_or_default();
-                out.push_str(&format!("- {name}: {desc} schema={params}\n"));
-            }
+fn build_tool_instructions(tools: &[serde_json::Value]) -> Option<String> {
+    if tools.is_empty() {
+        return None;
+    }
+    let mut out = String::from(
+        "Available tools (invoke using <tool_call>{\"name\":\"...\",\"arguments\":{...}}</tool_call>):\n",
+    );
+    for t in tools {
+        if let Some(f) = t.get("function") {
+            let name = f.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let desc = f.get("description").and_then(|v| v.as_str()).unwrap_or("");
+            let params = f
+                .get("parameters")
+                .map(|v| v.to_string())
+                .unwrap_or_default();
+            out.push_str(&format!("- {name}: {desc} schema={params}\n"));
         }
-        out.push('\n');
     }
-    for m in history {
-        let label = match m.role {
-            MessageRole::System => "System",
-            MessageRole::User => "User",
-            MessageRole::Assistant => "Assistant",
-            MessageRole::Tool => "Tool",
-        };
-        out.push_str(&format!("{label}: {}\n", m.content));
+    Some(out)
+}
+
+fn detect_chat_template(raw_template: &str, arch: &str, model_name: &str) -> ChatTemplateKind {
+    if raw_template.contains("<|start_header_id|>")
+        || raw_template.contains("<|begin_of_text|>")
+        || raw_template.contains("<|eot_id|>")
+    {
+        return ChatTemplateKind::Llama3;
     }
-    out.push_str("Assistant:");
-    out
+    if raw_template.contains("<start_of_turn>") || raw_template.contains("<end_of_turn>") {
+        return ChatTemplateKind::Gemma;
+    }
+    if raw_template.contains("<|im_start|>") || raw_template.contains("<|im_end|>") {
+        return ChatTemplateKind::ChatMl;
+    }
+    let a = arch.to_ascii_lowercase();
+    let m = model_name.to_ascii_lowercase();
+    if a.contains("gemma") || m.contains("gemma") {
+        ChatTemplateKind::Gemma
+    } else if a.contains("qwen")
+        || m.contains("qwen")
+        || a.contains("chatml")
+        || m.contains("chatml")
+        || m.contains("hermes")
+        || m.contains("deepseek")
+    {
+        ChatTemplateKind::ChatMl
+    } else if a.contains("llama") || m.contains("llama-3") || m.contains("llama3") {
+        ChatTemplateKind::Llama3
+    } else {
+        // Fallback when neither tokenizer.chat_template nor a known model family is detected.
+        ChatTemplateKind::Plain
+    }
+}
+
+fn format_prompt_with_template(
+    history: &[Message],
+    tools: &[serde_json::Value],
+    template: ChatTemplateKind,
+) -> String {
+    let tool_block = build_tool_instructions(tools);
+    match template {
+        ChatTemplateKind::ChatMl => {
+            let mut out = String::new();
+            if let Some(tb) = tool_block {
+                out.push_str("<|im_start|>system\n");
+                out.push_str(&tb);
+                out.push_str("<|im_end|>\n");
+            }
+            for m in history {
+                let role = match m.role {
+                    MessageRole::System => "system",
+                    MessageRole::User => "user",
+                    MessageRole::Assistant => "assistant",
+                    MessageRole::Tool => "tool",
+                };
+                out.push_str(&format!("<|im_start|>{role}\n{}<|im_end|>\n", m.content));
+            }
+            out.push_str("<|im_start|>assistant\n");
+            out
+        }
+        ChatTemplateKind::Llama3 => {
+            let mut out = String::from("<|begin_of_text|>");
+            if let Some(tb) = tool_block {
+                out.push_str("<|start_header_id|>system<|end_header_id|>\n\n");
+                out.push_str(&tb);
+                out.push_str("<|eot_id|>");
+            }
+            for m in history {
+                let role = match m.role {
+                    MessageRole::System => "system",
+                    MessageRole::User => "user",
+                    MessageRole::Assistant => "assistant",
+                    MessageRole::Tool => "ipython",
+                };
+                out.push_str(&format!(
+                    "<|start_header_id|>{role}<|end_header_id|>\n\n{}<|eot_id|>",
+                    m.content
+                ));
+            }
+            out.push_str("<|start_header_id|>assistant<|end_header_id|>\n\n");
+            out
+        }
+        ChatTemplateKind::Gemma => {
+            let mut out = String::new();
+            if let Some(tb) = tool_block {
+                out.push_str("<start_of_turn>user\n");
+                out.push_str(&tb);
+                out.push_str("<end_of_turn>\n");
+            }
+            for m in history {
+                let role = match m.role {
+                    MessageRole::Assistant => "model",
+                    MessageRole::System | MessageRole::User | MessageRole::Tool => "user",
+                };
+                out.push_str(&format!(
+                    "<start_of_turn>{role}\n{}<end_of_turn>\n",
+                    m.content
+                ));
+            }
+            out.push_str("<start_of_turn>model\n");
+            out
+        }
+        ChatTemplateKind::Plain => {
+            let mut out = String::new();
+            if let Some(tb) = tool_block {
+                out.push_str("System: ");
+                out.push_str(&tb);
+                out.push('\n');
+            }
+            for m in history {
+                let label = match m.role {
+                    MessageRole::System => "System",
+                    MessageRole::User => "User",
+                    MessageRole::Assistant => "Assistant",
+                    MessageRole::Tool => "Tool",
+                };
+                out.push_str(&format!("{label}: {}\n", m.content));
+            }
+            out.push_str("Assistant:");
+            out
+        }
+    }
+}
+
+const STREAM_TAGS: &[&str] = &["<think>", "</think>", "<tool_call>", "</tool_call>"];
+
+fn holdback_partial_tag(s: &str) -> &str {
+    let max_tag_len = STREAM_TAGS.iter().map(|t| t.len()).max().unwrap_or(0);
+    let tail_start = s.len().saturating_sub(max_tag_len);
+    let mut start = tail_start;
+    while start < s.len() && !s.is_char_boundary(start) {
+        start += 1;
+    }
+    let tail = &s[start..];
+    if let Some(lt_rel) = tail.rfind('<') {
+        let candidate = &tail[lt_rel..];
+        if STREAM_TAGS
+            .iter()
+            .any(|tag| tag.starts_with(candidate) && candidate.len() < tag.len())
+        {
+            return &s[..start + lt_rel];
+        }
+    }
+    s
 }
 
 fn split_streaming_think(raw: &str) -> (String, String) {
@@ -350,11 +534,11 @@ fn split_streaming_think(raw: &str) -> (String, String) {
                 reasoning.push_str(&after_open[..end]);
                 rest = &after_open[end + "</think>".len()..];
             } else {
-                reasoning.push_str(after_open);
+                reasoning.push_str(holdback_partial_tag(after_open));
                 break;
             }
         } else {
-            visible.push_str(strip_tool_call_tail(rest));
+            visible.push_str(holdback_partial_tag(strip_tool_call_tail(rest)));
             break;
         }
     }

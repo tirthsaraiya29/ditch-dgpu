@@ -11,22 +11,37 @@ pub fn config_path(store_root: &Path) -> PathBuf {
         .join("config.json")
 }
 
+#[cfg(test)]
 pub fn load_config(path: &Path) -> Option<RuntimeConfig> {
+    load_config_with_warning(path).0
+}
+
+pub fn load_config_with_warning(path: &Path) -> (Option<RuntimeConfig>, Option<String>) {
     if !path.exists() {
-        return None;
+        return (None, None);
     }
     let raw = match fs::read_to_string(path) {
         Ok(s) => s,
         Err(err) => {
-            eprintln!("ditchd: failed reading {}: {err}", path.display());
-            return None;
+            let msg = format!("failed reading {}: {err}", path.display());
+            eprintln!("ditchd: {msg}");
+            return (None, Some(msg));
         }
     };
     match serde_json::from_str::<RuntimeConfig>(&raw) {
-        Ok(cfg) => Some(cfg),
+        Ok(cfg) => (Some(cfg), None),
         Err(err) => {
-            eprintln!("ditchd: ignoring invalid config {}: {err}", path.display());
-            None
+            let bak = path.with_extension("json.bak");
+            let bak_note = match fs::copy(path, &bak) {
+                Ok(_) => format!(" (backed up to {})", bak.display()),
+                Err(copy_err) => format!(" (backup failed: {copy_err})"),
+            };
+            let msg = format!(
+                "invalid config {}; using defaults{bak_note}: {err}",
+                path.display()
+            );
+            eprintln!("ditchd: {msg}");
+            (None, Some(msg))
         }
     }
 }

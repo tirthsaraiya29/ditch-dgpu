@@ -22,7 +22,7 @@ pub use approval::{ApprovalDecision, ApprovalRequest};
 pub use audit::AuditEvent;
 pub use inference::{
     CompletionSummary, InferenceClient, InferenceConfig, StreamEvent, StreamUsage,
-    BUILTIN_ENGINE_URI,
+    BUILTIN_ENGINE_URI, MAX_CONTEXT_LIMIT, MIN_CONTEXT_LIMIT,
 };
 pub use model_catalog::{
     probe_gguf_file, scan_models_dir, scan_models_dir_with_opts, DiscoveredModel,

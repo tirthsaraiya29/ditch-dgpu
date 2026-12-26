@@ -395,7 +395,7 @@ fn power_mode_name(code: c_int) -> &'static str {
 }
 
 fn parse_power_mode(power_mode: &str) -> Result<c_int> {
-    match power_mode {
+    match power_mode.trim().to_ascii_lowercase().as_str() {
         "performance" => Ok(0),
         "balanced" => Ok(1),
         "battery" => Ok(2),
@@ -538,7 +538,7 @@ impl NativeEngine {
         cfg.dory_loop_count = dory_loops;
         cfg.power_mode = parse_power_mode(power_mode)?;
         cfg.allow_ssd_stream = if ssd_offload { 1 } else { 0 };
-        cfg.backend = match backend {
+        cfg.backend = match backend.trim().to_ascii_lowercase().as_str() {
             "auto" => 0,
             "cpu" => 1,
             "vulkan" => 2,
@@ -634,14 +634,58 @@ impl NativeEngine {
         cancel: &tokio_util::sync::CancellationToken,
         on_token: &mut dyn FnMut(&str),
     ) -> Result<NativeGenStats> {
+        struct TrampolineState<'a> {
+            cb: &'a mut dyn FnMut(&str),
+            pending: Vec<u8>,
+        }
+
         extern "C" fn trampoline(ptr: *const c_char, len: usize, user_data: *mut std::ffi::c_void) {
             if ptr.is_null() || len == 0 || user_data.is_null() {
                 return;
             }
             let bytes = unsafe { std::slice::from_raw_parts(ptr as *const u8, len) };
-            let text = String::from_utf8_lossy(bytes);
-            let cb = unsafe { &mut *(user_data as *mut &mut dyn FnMut(&str)) };
-            cb(&text);
+            let state = unsafe { &mut *(user_data as *mut TrampolineState<'_>) };
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                state.pending.extend_from_slice(bytes);
+                let mut offset = 0usize;
+                while offset < state.pending.len() {
+                    match std::str::from_utf8(&state.pending[offset..]) {
+                        Ok(valid) => {
+                            if !valid.is_empty() {
+                                (state.cb)(valid);
+                            }
+                            offset = state.pending.len();
+                            break;
+                        }
+                        Err(err) => {
+                            let valid_up_to = err.valid_up_to();
+                            if valid_up_to > 0 {
+                                let valid = std::str::from_utf8(
+                                    &state.pending[offset..offset + valid_up_to],
+                                )
+                                .unwrap_or("");
+                                if !valid.is_empty() {
+                                    (state.cb)(valid);
+                                }
+                                offset += valid_up_to;
+                            }
+                            if let Some(error_len) = err.error_len() {
+                                let lossy = String::from_utf8_lossy(
+                                    &state.pending[offset..offset + error_len],
+                                );
+                                (state.cb)(&lossy);
+                                offset += error_len;
+                            } else {
+                                // Incomplete trailing UTF-8 sequence; wait for the next token.
+                                break;
+                            }
+                        }
+                    }
+                }
+                if offset > 0 {
+                    state.pending.drain(..offset);
+                }
+            }));
         }
 
         let mut sess: *mut DitchSessionOpaque = ptr::null_mut();
@@ -715,8 +759,11 @@ impl NativeEngine {
         let params_ptr = c_params
             .as_ref()
             .map_or(ptr::null(), |p| p as *const DitchGenParamsC);
-        let mut cb_ref: &mut dyn FnMut(&str) = on_token;
-        let user_data = (&mut cb_ref as *mut &mut dyn FnMut(&str)) as *mut std::ffi::c_void;
+        let mut state = TrampolineState {
+            cb: on_token,
+            pending: Vec::new(),
+        };
+        let user_data = (&mut state as *mut TrampolineState<'_>) as *mut std::ffi::c_void;
         let st = unsafe {
             ditch_session_generate_ex(
                 sess,
@@ -728,6 +775,11 @@ impl NativeEngine {
                 &mut stats,
             )
         };
+        if !state.pending.is_empty() {
+            let tail = String::from_utf8_lossy(&state.pending);
+            (state.cb)(&tail);
+            state.pending.clear();
+        }
         if st != 0 {
             bail!("generate failed: {}", status_message(st));
         }

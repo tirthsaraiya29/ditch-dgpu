@@ -1025,20 +1025,31 @@ async fn select_model(
         let engine = {
             let mut guard = state.engine.lock().await;
             if guard.is_none() {
-                *guard = ditch_core::NativeEngine::new_with_options(
+                match ditch_core::NativeEngine::new_with_options(
                     cfg_snapshot.dory_loops,
                     &cfg_snapshot.power_mode,
                     &cfg_snapshot.engine_backend,
                     Some(cfg_snapshot.memory_reserve_mb),
                     cfg_snapshot.ssd_offload,
-                )
-                .ok()
-                .map(std::sync::Arc::new);
+                ) {
+                    Ok(eng) => {
+                        *state.last_engine_error.write().await = None;
+                        *guard = Some(std::sync::Arc::new(eng));
+                    }
+                    Err(err) => {
+                        let msg = format!("failed to initialize engine: {err:#}");
+                        eprintln!("ditchd: {msg}");
+                        *state.last_engine_error.write().await = Some(msg);
+                    }
+                }
             }
             guard.clone()
         };
         if let Some(eng) = engine {
-            let max_ctx = cfg_snapshot.context_limit.min(4096) as u32;
+            let max_ctx = cfg_snapshot
+                .context_limit
+                .clamp(ditch_core::MIN_CONTEXT_LIMIT, ditch_core::MAX_CONTEXT_LIMIT)
+                as u32;
             let load_path = selected_path.clone();
             let kv_q = cfg_snapshot.kv_quant.clone();
             let eng_load = std::sync::Arc::clone(&eng);
@@ -1048,21 +1059,32 @@ async fn select_model(
             .await
             {
                 Ok(Ok(())) => {
+                    *state.last_engine_error.write().await = None;
                     let backend = eng
                         .model_status()
                         .map(|s| s.active_backend)
                         .unwrap_or_else(|_| "cpu".into());
                     (true, None, backend)
                 }
-                Ok(Err(err)) => (false, Some(format!("{err:#}")), "cpu".into()),
-                Err(err) => (false, Some(err.to_string()), "cpu".into()),
+                Ok(Err(err)) => {
+                    let msg = format!("{err:#}");
+                    *state.last_engine_error.write().await = Some(msg.clone());
+                    (false, Some(msg), "cpu".into())
+                }
+                Err(err) => {
+                    let msg = err.to_string();
+                    *state.last_engine_error.write().await = Some(msg.clone());
+                    (false, Some(msg), "cpu".into())
+                }
             }
         } else {
-            (
-                false,
-                Some("failed to initialize native engine".into()),
-                "cpu".into(),
-            )
+            let msg = state
+                .last_engine_error
+                .read()
+                .await
+                .clone()
+                .unwrap_or_else(|| "failed to initialize native engine".into());
+            (false, Some(msg), "cpu".into())
         }
     };
     Json(serde_json::json!({
@@ -1205,10 +1227,14 @@ async fn update_config(
         next.auto_accept_permissions = auto_accept;
     }
     if let Some(limit) = body.context_limit {
-        if limit < 1024 {
+        if !(ditch_core::MIN_CONTEXT_LIMIT..=ditch_core::MAX_CONTEXT_LIMIT).contains(&limit) {
             return (
                 StatusCode::BAD_REQUEST,
-                format!("context_limit must be at least 1024, got {limit}"),
+                format!(
+                    "context_limit must be between {} and {}, got {limit}",
+                    ditch_core::MIN_CONTEXT_LIMIT,
+                    ditch_core::MAX_CONTEXT_LIMIT
+                ),
             )
                 .into_response();
         }
@@ -1339,23 +1365,50 @@ async fn update_config(
 }
 
 async fn rebuild_engine_with_model(state: &AppState, cfg: &crate::state::RuntimeConfig) {
-    let next_engine = ditch_core::NativeEngine::new_with_options(
+    let _rebuild_guard = state.engine_rebuild_mu.lock().await;
+    let next_engine = match ditch_core::NativeEngine::new_with_options(
         cfg.dory_loops,
         &cfg.power_mode,
         &cfg.engine_backend,
         Some(cfg.memory_reserve_mb),
         cfg.ssd_offload,
-    )
-    .ok()
-    .map(std::sync::Arc::new);
+    ) {
+        Ok(eng) => {
+            *state.last_engine_error.write().await = None;
+            Some(std::sync::Arc::new(eng))
+        }
+        Err(err) => {
+            let msg = format!("failed to rebuild engine: {err:#}");
+            eprintln!("ditchd: {msg}");
+            *state.last_engine_error.write().await = Some(msg);
+            None
+        }
+    };
     if let (Some(ref eng), Some(ref selected)) = (&next_engine, &cfg.selected_model_path) {
         let eng_load = std::sync::Arc::clone(eng);
         let path_load = selected.clone();
-        let max_ctx = cfg.context_limit.min(4096) as u32;
+        let max_ctx = cfg
+            .context_limit
+            .clamp(ditch_core::MIN_CONTEXT_LIMIT, ditch_core::MAX_CONTEXT_LIMIT)
+            as u32;
         let kv_q = cfg.kv_quant.clone();
-        let _ =
-            tokio::task::spawn_blocking(move || eng_load.load_model(&path_load, max_ctx, &kv_q))
-                .await;
+        match tokio::task::spawn_blocking(move || eng_load.load_model(&path_load, max_ctx, &kv_q))
+            .await
+        {
+            Ok(Ok(())) => {
+                *state.last_engine_error.write().await = None;
+            }
+            Ok(Err(err)) => {
+                let msg = format!("failed to reload model '{selected}': {err:#}");
+                eprintln!("ditchd: {msg}");
+                *state.last_engine_error.write().await = Some(msg);
+            }
+            Err(err) => {
+                let msg = format!("model reload task failed: {err}");
+                eprintln!("ditchd: {msg}");
+                *state.last_engine_error.write().await = Some(msg);
+            }
+        }
     }
     *state.engine.lock().await = next_engine;
 }
@@ -1368,8 +1421,9 @@ async fn daemon_reload(
     if let Err(resp) = authorize(&state, addr, &headers).await {
         return resp;
     }
-    let reloaded = crate::config_store::load_config(&state.config_path)
-        .unwrap_or_else(crate::state::RuntimeConfig::from_env);
+    let (loaded, warn) = crate::config_store::load_config_with_warning(&state.config_path);
+    *state.config_warning.write().await = warn;
+    let reloaded = loaded.unwrap_or_else(crate::state::RuntimeConfig::from_env);
     if let Err(err) = reloaded.inference_config().validate() {
         return (StatusCode::BAD_REQUEST, format!("{err:#}")).into_response();
     }
@@ -1404,21 +1458,37 @@ async fn get_telemetry(
         let (native, model_status) = {
             let mut guard = state.engine.lock().await;
             if guard.is_none() {
-                *guard = ditch_core::NativeEngine::new_with_options(
+                match ditch_core::NativeEngine::new_with_options(
                     cfg.dory_loops,
                     &cfg.power_mode,
                     &cfg.engine_backend,
                     Some(cfg.memory_reserve_mb),
                     cfg.ssd_offload,
-                )
-                .ok()
-                .map(std::sync::Arc::new);
+                ) {
+                    Ok(eng) => {
+                        *state.last_engine_error.write().await = None;
+                        *guard = Some(std::sync::Arc::new(eng));
+                    }
+                    Err(err) => {
+                        let msg = format!("failed to initialize engine: {err:#}");
+                        eprintln!("ditchd: {msg}");
+                        *state.last_engine_error.write().await = Some(msg);
+                    }
+                }
             }
             (
                 guard.as_ref().and_then(|e| e.telemetry().ok()),
                 guard.as_ref().and_then(|e| e.model_status().ok()),
             )
         };
+        let last_engine_error = state.last_engine_error.read().await.clone();
+        let config_warning = state.config_warning.read().await.clone();
+        let load_error = model_status
+            .as_ref()
+            .map(|s| s.last_error.clone())
+            .filter(|e| !e.is_empty())
+            .or(last_engine_error);
+        obj.insert("config_warning".into(), serde_json::json!(config_warning));
         obj.insert("engine".into(), serde_json::json!({
             "backend": cfg.engine_backend,
             "power_mode": cfg.power_mode,
@@ -1430,7 +1500,7 @@ async fn get_telemetry(
             "kv_quant": cfg.kv_quant,
             "model_loaded": model_status.as_ref().map(|s| s.loaded).unwrap_or(false),
             "loaded_model_path": model_status.as_ref().map(|s| s.model_path.clone()).unwrap_or_default(),
-            "load_error": model_status.as_ref().map(|s| s.last_error.clone()).filter(|e| !e.is_empty()),
+            "load_error": load_error,
             "capabilities": caps,
             "hardware": hardware,
             "telemetry": native,
@@ -1650,8 +1720,18 @@ async fn reload_workspace(
     let root = state.active_root().await;
     let (_, wcfg) = ditch_core::load_workspace_config(&root);
     // Ignore workspace-supplied providers so external APIs can never bypass the built-in engine policy.
-    if let Some(limit) = wcfg.context_limit.filter(|&l| l >= 1024) {
-        state.config.write().await.context_limit = limit;
+    if let Some(limit) = wcfg
+        .context_limit
+        .filter(|&l| (ditch_core::MIN_CONTEXT_LIMIT..=ditch_core::MAX_CONTEXT_LIMIT).contains(&l))
+    {
+        let mut cfg = state.config.write().await;
+        let mut next = cfg.clone();
+        next.context_limit = limit;
+        if let Err(err) = crate::config_store::save_config(&state.config_path, &next) {
+            eprintln!("ditchd: failed persisting reloaded workspace context_limit: {err}");
+        } else {
+            *cfg = next;
+        }
     }
     let status = tokio::task::spawn_blocking(move || workspace_status(&root)).await;
     match status {
@@ -1847,18 +1927,22 @@ async fn terminal_exec(
     };
     let mut stdout = child.stdout.take();
     let mut stderr = child.stderr.take();
-    // Drain stdout and stderr concurrently with wait() to prevent 64 KiB pipe deadlocks.
+    // Cap buffered bytes to avoid OOM while draining remaining output to prevent pipe deadlocks.
     let out_task = tokio::spawn(async move {
         let mut buf = Vec::new();
         if let Some(mut s) = stdout.take() {
-            let _ = s.read_to_end(&mut buf).await;
+            let cap = (65_536 + 1) as u64;
+            let _ = (&mut s).take(cap).read_to_end(&mut buf).await;
+            let _ = tokio::io::copy(&mut s, &mut tokio::io::sink()).await;
         }
         buf
     });
     let err_task = tokio::spawn(async move {
         let mut buf = Vec::new();
         if let Some(mut s) = stderr.take() {
-            let _ = s.read_to_end(&mut buf).await;
+            let cap = (65_536 + 1) as u64;
+            let _ = (&mut s).take(cap).read_to_end(&mut buf).await;
+            let _ = tokio::io::copy(&mut s, &mut tokio::io::sink()).await;
         }
         buf
     });
@@ -2011,7 +2095,10 @@ mod tests {
             ))),
             config: Arc::new(RwLock::new(cfg)),
             config_path: dir.join("config.json"),
+            config_warning: Arc::new(RwLock::new(None)),
             engine: Arc::new(Mutex::new(None)),
+            engine_rebuild_mu: Arc::new(Mutex::new(())),
+            last_engine_error: Arc::new(RwLock::new(None)),
             auth: Arc::new(Mutex::new(auth)),
             telemetry: Arc::new(Mutex::new(TelemetryCollector::new())),
             events,
