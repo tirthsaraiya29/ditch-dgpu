@@ -23,7 +23,7 @@ data class UiState(
     val isBusy: Boolean = false,
     // Appearance & locale
     val themeMode: ThemeMode = ThemeMode.Dark,
-    val syntaxThemeId: String = "opencode",
+    val syntaxThemeId: String = "ditch",
     val languageCode: String = "system",
     // Workspace
     val projects: List<ProjectItem> = emptyList(),

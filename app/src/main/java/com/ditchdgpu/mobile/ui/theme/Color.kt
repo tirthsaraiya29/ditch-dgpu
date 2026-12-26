@@ -54,8 +54,8 @@ data class SyntaxThemePalette(
 
 val AvailableSyntaxThemes: List<SyntaxThemePalette> = listOf(
     SyntaxThemePalette(
-        id = "opencode",
-        name = "OpenCode",
+        id = "ditch",
+        name = "Ditch dGPU",
         swatches = listOf(Color(0xFF6366F1), Color(0xFF22C55E), Color(0xFFE5C07B)),
         previewBg = Color(0xFF141416),
         previewCard = Color(0xFF1C1C20),

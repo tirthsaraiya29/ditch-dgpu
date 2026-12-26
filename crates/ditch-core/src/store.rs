@@ -25,20 +25,40 @@ impl SessionStore {
         Self::new(root)
     }
     pub fn root(&self) -> &Path { &self.root }
+
+    fn session_path(&self, id: Uuid) -> Result<PathBuf> {
+        let file_name = format!("{}.json", id.hyphenated());
+        let candidate = self.root.join(&file_name);
+        anyhow::ensure!(
+            candidate.parent() == Some(self.root.as_path()),
+            "session path escapes store root"
+        );
+        if candidate.exists() {
+            let canon_root = fs::canonicalize(&self.root)?;
+            let canon_candidate = fs::canonicalize(&candidate)?;
+            anyhow::ensure!(
+                canon_candidate.starts_with(&canon_root),
+                "session path resolves outside store root"
+            );
+            return Ok(canon_candidate);
+        }
+        Ok(candidate)
+    }
+
     pub fn create(&self) -> Result<Session> {
         let session = Session::new("New session");
         self.save(&session)?;
         Ok(session)
     }
     pub fn save(&self, session: &Session) -> Result<()> {
-        let destination = self.root.join(format!("{}.json", session.id));
-        let temporary = self.root.join(format!(".{}.tmp", session.id));
+        let destination = self.session_path(session.id)?;
+        let temporary = self.root.join(format!(".{}.tmp", session.id.hyphenated()));
         fs::write(&temporary, serde_json::to_vec_pretty(session)?)?;
         fs::rename(&temporary, &destination).with_context(|| format!("replacing {}", destination.display()))?;
         Ok(())
     }
     pub fn load(&self, id: Uuid) -> Result<Session> {
-        let path = self.root.join(format!("{id}.json"));
+        let path = self.session_path(id)?;
         let session: Session = serde_json::from_slice(&fs::read(&path)?)?;
         anyhow::ensure!(session.id == id, "session identifier does not match filename");
         Ok(session)
@@ -64,7 +84,7 @@ impl SessionStore {
     }
 
     pub fn delete(&self, id: Uuid) -> Result<()> {
-        let path = self.root.join(format!("{id}.json"));
+        let path = self.session_path(id)?;
         fs::remove_file(&path).with_context(|| format!("deleting session {id}"))?;
         Ok(())
     }

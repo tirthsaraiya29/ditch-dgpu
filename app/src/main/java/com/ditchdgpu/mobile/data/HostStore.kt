@@ -27,7 +27,7 @@ class HostStore(context: Context) {
         set(value) = prefs.edit().putString("theme_mode", value.name).apply()
 
     var syntaxThemeId: String
-        get() = prefs.getString("syntax_theme_id", "opencode") ?: "opencode"
+        get() = prefs.getString("syntax_theme_id", "ditch") ?: "ditch"
         set(value) = prefs.edit().putString("syntax_theme_id", value).apply()
 
     var languageCode: String

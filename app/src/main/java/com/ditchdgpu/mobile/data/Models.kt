@@ -172,7 +172,7 @@ object SampleData {
         ChangelogEntry(
             date = "7 November",
             title = "Live Theme Preview",
-            description = "Switch between OpenCode, Everforest, Flexoki, GitHub, VS Code, Witch Hazel, and Zenburn with instant preview.",
+            description = "Switch between Ditch dGPU, Everforest, Flexoki, GitHub, VS Code, Witch Hazel, and Zenburn with instant preview.",
             badgeColorHex = 0xFF6366F1,
             iconKey = "palette",
         ),

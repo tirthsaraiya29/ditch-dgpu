@@ -14,6 +14,7 @@ use uuid::Uuid;
 pub struct DaemonClient {
     http: Client,
     pub base_url: String,
+    is_loopback: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -25,13 +26,34 @@ pub struct ModelsPayload {
     pub error: Option<String>,
 }
 
+fn validate_base_url(raw: &str) -> Result<(String, bool)> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let parsed = reqwest::Url::parse(trimmed).with_context(|| format!("invalid daemon URL: {trimmed}"))?;
+    let is_loopback = parsed.host_str().is_some_and(is_loopback_host);
+    match parsed.scheme() {
+        "https" => Ok((trimmed.to_owned(), is_loopback)),
+        "http" if is_loopback => Ok((trimmed.to_owned(), true)),
+        "http" => anyhow::bail!("refusing insecure http:// connection to non-loopback host; use https://"),
+        scheme => anyhow::bail!("unsupported daemon URL scheme: {scheme}"),
+    }
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    let bare = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
+    bare.eq_ignore_ascii_case("localhost")
+        || bare.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
 impl DaemonClient {
     pub fn new(base_url: impl Into<String>) -> Result<Self> {
+        let raw = base_url.into();
+        let (base_url, is_loopback) = validate_base_url(&raw)?;
         let http = Client::builder()
             .connect_timeout(Duration::from_secs(3))
             .timeout(Duration::from_secs(30))
+            .https_only(!is_loopback)
             .build()?;
-        Ok(Self { http, base_url: base_url.into().trim_end_matches('/').to_owned() })
+        Ok(Self { http, base_url, is_loopback })
     }
 
     pub async fn health(&self) -> Result<HealthResponse> {
@@ -178,7 +200,11 @@ impl DaemonClient {
 
     pub fn spawn_events(&self, tx: UnboundedSender<ServerEvent>) {
         let url = format!("{}/v1/events", self.base_url);
-        let client = Client::builder().connect_timeout(Duration::from_secs(3)).build().unwrap_or_default();
+        let client = Client::builder()
+            .connect_timeout(Duration::from_secs(3))
+            .https_only(!self.is_loopback)
+            .build()
+            .unwrap_or_default();
         tokio::spawn(async move {
             loop {
                 match client.get(&url).send().await {
@@ -246,4 +272,19 @@ fn encode_query_component(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_base_url;
+
+    #[test]
+    fn allows_https_and_loopback_http_only() {
+        assert_eq!(validate_base_url("http://127.0.0.1:4190/").unwrap().1, true);
+        assert_eq!(validate_base_url("http://localhost:4190").unwrap().1, true);
+        assert_eq!(validate_base_url("http://[::1]:4190").unwrap().1, true);
+        assert_eq!(validate_base_url("https://ditch.example.com").unwrap().1, false);
+        assert!(validate_base_url("http://ditch.example.com").is_err());
+        assert!(validate_base_url("ftp://ditch.example.com").is_err());
+    }
 }

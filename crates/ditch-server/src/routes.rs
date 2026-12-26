@@ -322,8 +322,7 @@ async fn delete_session(
     if let Some(tok) = state.active_runs.lock().await.remove(&id) {
         tok.cancel();
     }
-    let path = state.store.root().join(format!("{id}.json"));
-    match std::fs::remove_file(path) {
+    match state.store.delete(id) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(_) => StatusCode::NOT_FOUND.into_response(),
     }

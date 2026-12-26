@@ -17,7 +17,7 @@ impl ThemeKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemeName {
-    OpenCode,
+    Ditch,
     Minimal,
     Nord,
 }
@@ -25,7 +25,7 @@ pub enum ThemeName {
 impl ThemeName {
     pub fn label(self) -> &'static str {
         match self {
-            ThemeName::OpenCode => "opencode",
+            ThemeName::Ditch => "ditch",
             ThemeName::Minimal => "minimal",
             ThemeName::Nord => "nord",
         }
@@ -58,17 +58,17 @@ pub struct Theme {
 impl Theme {
     pub fn from_config(name: ThemeName, kind: ThemeKind) -> Self {
         match (name, kind) {
-            (ThemeName::OpenCode, ThemeKind::Dark) => Self::opencode_dark(),
+            (ThemeName::Ditch, ThemeKind::Dark) => Self::ditch_dark(),
             (ThemeName::Minimal, ThemeKind::Dark) => Self::minimal_dark(),
             (ThemeName::Nord, ThemeKind::Dark) => Self::nord_dark(),
             (_, ThemeKind::Light) => Self::light(name),
         }
     }
 
-    pub fn opencode_dark() -> Self {
+    pub fn ditch_dark() -> Self {
         Self {
             kind: ThemeKind::Dark,
-            name: ThemeName::OpenCode,
+            name: ThemeName::Ditch,
             bg: Color::Rgb(0x0A, 0x0A, 0x0A),
             surface: Color::Rgb(0x0D, 0x0D, 0x0D),
             panel: Color::Rgb(0x1A, 0x1A, 0x1A),
@@ -95,7 +95,7 @@ impl Theme {
             selection_bg: Color::Rgb(0x3F, 0x4E, 0x8C),
             accent: Color::Rgb(0xE5, 0xE5, 0xE5),
             agent_build: Color::Rgb(0x9C, 0xA3, 0xAF),
-            ..Self::opencode_dark()
+            ..Self::ditch_dark()
         }
     }
 
@@ -116,7 +116,7 @@ impl Theme {
             success: Color::Rgb(0xA3, 0xBE, 0x8C),
             warn: Color::Rgb(0xEB, 0xCB, 0x8B),
             error: Color::Rgb(0xBF, 0x61, 0x6A),
-            ..Self::opencode_dark()
+            ..Self::ditch_dark()
         }
     }
 

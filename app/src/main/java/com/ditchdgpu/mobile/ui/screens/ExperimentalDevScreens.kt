@@ -53,7 +53,7 @@ fun ExperimentalScreen(
             GroupedCard {
                 ToggleRow("Background Call Shortcut", state.backgroundCallShortcut, { onToggle("backgroundCallShortcut", it) })
                 HairlineDivider()
-                ToggleRow("OpenCode Session Delegator", state.sessionDelegator, { onToggle("sessionDelegator", it) })
+                ToggleRow("Ditch Session Delegator", state.sessionDelegator, { onToggle("sessionDelegator", it) })
                 HairlineDivider()
                 ToggleRow("Share Screen with Agents", state.shareScreenWithAgents, { onToggle("shareScreenWithAgents", it) })
             }

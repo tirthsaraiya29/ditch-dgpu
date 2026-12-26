@@ -173,7 +173,7 @@ pub struct SettingDef {
 
 pub const SETTINGS_DEFS: &[SettingDef] = &[
     // Appearance
-    SettingDef { key: SettingKey::Theme, section: "Appearance", label: "Theme", description: "Color theme used across the interface", options: &["opencode", "minimal", "nord"], default_idx: 0 },
+    SettingDef { key: SettingKey::Theme, section: "Appearance", label: "Theme", description: "Color theme used across the interface", options: &["ditch", "minimal", "nord"], default_idx: 0 },
     SettingDef { key: SettingKey::ColorMode, section: "Appearance", label: "Color mode", description: "Light or dark terminal surface palette", options: &["dark", "light"], default_idx: 0 },
     SettingDef { key: SettingKey::Animations, section: "Appearance", label: "Animations", description: "Enable subtle transitions and spinner frames", options: &["on", "off"], default_idx: 0 },
     // Session
@@ -343,7 +343,7 @@ impl AppState {
             scroll: 0,
             modal: Modal::None,
             status_msg: "Ready".into(),
-            theme: Theme::opencode_dark(),
+            theme: Theme::ditch_dark(),
             settings,
             slash_selected: 0,
             slash_dismissed: false,
@@ -376,7 +376,7 @@ impl AppState {
         let name = match self.settings.value(SettingKey::Theme) {
             "minimal" => ThemeName::Minimal,
             "nord" => ThemeName::Nord,
-            _ => ThemeName::OpenCode,
+            _ => ThemeName::Ditch,
         };
         let kind = match self.settings.value(SettingKey::ColorMode) {
             "light" => ThemeKind::Light,

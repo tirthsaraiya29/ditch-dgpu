@@ -750,7 +750,7 @@ async fn run_action(client: &DaemonClient, state: &mut AppState, id: &str) -> Re
         "mcp" => state.status_msg = "No MCP servers connected".into(),
         "plugins" | "skills" => state.status_msg = "No plugins installed".into(),
         "usage" => state.status_msg = "Usage: 0 tokens this session".into(),
-        "highlights" => state.status_msg = "OpenCode-style TUI layout, palette, and settings active".into(),
+        "highlights" => state.status_msg = "Ditch dGPU TUI layout, palette, and settings active".into(),
         "update" | "restart" | "reload" | "docs" => {
             state.status_msg = format!("Action '{id}' complete");
         }
