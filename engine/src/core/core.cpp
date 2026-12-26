@@ -254,10 +254,25 @@ HardwareInfo probe_hardware() noexcept {
     if (pages > 0 && page_size > 0) {
         info.total_ram_bytes = static_cast<uint64_t>(pages) * static_cast<uint64_t>(page_size);
     }
+    // Prefer MemAvailable from /proc/meminfo so reclaimable page cache is counted.
+    {
+        std::ifstream meminfo("/proc/meminfo");
+        std::string key;
+        uint64_t kb = 0;
+        std::string unit;
+        while (meminfo >> key >> kb >> unit) {
+            if (key == "MemAvailable:") {
+                info.available_ram_bytes = kb * 1024ull;
+                break;
+            }
+        }
+    }
 #if defined(_SC_AVPHYS_PAGES)
-    long avail = sysconf(_SC_AVPHYS_PAGES);
-    if (avail > 0 && page_size > 0) {
-        info.available_ram_bytes = static_cast<uint64_t>(avail) * static_cast<uint64_t>(page_size);
+    if (info.available_ram_bytes == 0) {
+        long avail = sysconf(_SC_AVPHYS_PAGES);
+        if (avail > 0 && page_size > 0) {
+            info.available_ram_bytes = static_cast<uint64_t>(avail) * static_cast<uint64_t>(page_size);
+        }
     }
 #endif
 #endif

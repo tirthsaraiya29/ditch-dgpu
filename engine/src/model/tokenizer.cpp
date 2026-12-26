@@ -143,41 +143,62 @@ std::vector<int32_t> Tokenizer::encode_segment(const std::string& seg) const {
     if (seg.empty()) return out;
 
     if (!merge_ranks_.empty()) {
-        std::vector<std::string> pieces;
-        pieces.reserve(seg.size());
-        for (unsigned char ch : seg) {
-            pieces.emplace_back(1, static_cast<char>(ch));
-        }
-
-        while (pieces.size() >= 2) {
-            int32_t best_rank = std::numeric_limits<int32_t>::max();
-            size_t best_pos = pieces.size();
-            for (size_t i = 0; i + 1 < pieces.size(); ++i) {
-                std::string pair = pieces[i];
-                pair.push_back(' ');
-                pair += pieces[i + 1];
-                auto it = merge_ranks_.find(pair);
-                if (it != merge_ranks_.end() && it->second < best_rank) {
-                    best_rank = it->second;
-                    best_pos = i;
+        // Chunk long inputs into short word-like runs so greedy BPE stays near-linear.
+        std::vector<std::string> chunks;
+        for (size_t pos = 0; pos < seg.size();) {
+            size_t end = pos + 1;
+            const bool is_ws = (seg[pos] == ' ' || seg[pos] == '\n' || seg[pos] == '\t' || seg[pos] == '\r');
+            while (end < seg.size() && (end - pos) < 64) {
+                const bool ch_ws = (seg[end] == ' ' || seg[end] == '\n' || seg[end] == '\t' || seg[end] == '\r');
+                if (is_ws) {
+                    if (ch_ws) ++end;
+                    else break;
+                } else {
+                    if (!ch_ws) ++end;
+                    else break;
                 }
             }
-            if (best_pos == pieces.size()) break;
-            pieces[best_pos] += pieces[best_pos + 1];
-            pieces.erase(pieces.begin() + static_cast<ptrdiff_t>(best_pos + 1));
+            chunks.push_back(seg.substr(pos, end - pos));
+            pos = end;
         }
 
-        for (const auto& p : pieces) {
-            auto it = token_to_id_.find(p);
-            if (it != token_to_id_.end()) {
-                out.push_back(it->second);
-            } else {
-                for (unsigned char ch : p) {
-                    auto bit = token_to_id_.find(std::string(1, static_cast<char>(ch)));
-                    if (bit != token_to_id_.end()) {
-                        out.push_back(bit->second);
-                    } else {
-                        out.push_back(kByteOffset + static_cast<int32_t>(ch));
+        for (const auto& chunk : chunks) {
+            std::vector<std::string> pieces;
+            pieces.reserve(chunk.size());
+            for (unsigned char ch : chunk) {
+                pieces.emplace_back(1, static_cast<char>(ch));
+            }
+
+            while (pieces.size() >= 2) {
+                int32_t best_rank = std::numeric_limits<int32_t>::max();
+                size_t best_pos = pieces.size();
+                for (size_t i = 0; i + 1 < pieces.size(); ++i) {
+                    std::string pair = pieces[i];
+                    pair.push_back(' ');
+                    pair += pieces[i + 1];
+                    auto it = merge_ranks_.find(pair);
+                    if (it != merge_ranks_.end() && it->second < best_rank) {
+                        best_rank = it->second;
+                        best_pos = i;
+                    }
+                }
+                if (best_pos == pieces.size()) break;
+                pieces[best_pos] += pieces[best_pos + 1];
+                pieces.erase(pieces.begin() + static_cast<ptrdiff_t>(best_pos + 1));
+            }
+
+            for (const auto& p : pieces) {
+                auto it = token_to_id_.find(p);
+                if (it != token_to_id_.end()) {
+                    out.push_back(it->second);
+                } else {
+                    for (unsigned char ch : p) {
+                        auto bit = token_to_id_.find(std::string(1, static_cast<char>(ch)));
+                        if (bit != token_to_id_.end()) {
+                            out.push_back(bit->second);
+                        } else {
+                            out.push_back(kByteOffset + static_cast<int32_t>(ch));
+                        }
                     }
                 }
             }
