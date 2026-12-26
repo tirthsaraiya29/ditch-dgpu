@@ -58,6 +58,7 @@ set(DITCH_ENGINE_SOURCES
   src/core/c_api.cpp
   src/memory/memory.cpp
   src/memory/arena.cpp
+  src/memory/mmap_file.cpp
   src/memory/ssd_streamer.cpp
   src/model/gguf_loader.cpp
   src/model/tokenizer.cpp
@@ -75,6 +76,7 @@ set(DITCH_ENGINE_SOURCES
   src/backends/mlx/mlx_backend.cpp
   src/backends/npu/npu_backend.cpp
   src/runtime/runtime.cpp
+  src/runtime/model_runner.cpp
   src/runtime/scheduler.cpp
   src/runtime/dory_speculative.cpp
   src/serving/http_server.cpp
@@ -147,6 +149,7 @@ if(DITCH_TESTS)
   ditch_add_test(test_dory2 tests/dory/test_dory2.cpp)
   ditch_add_test(test_reliability tests/reliability/test_reliability.cpp)
   ditch_add_test(test_backends_api tests/unit/test_backends_api.cpp)
+  ditch_add_test(test_model_runner tests/unit/test_model_runner.cpp)
 endif()
 
 if(DITCH_FUZZ)

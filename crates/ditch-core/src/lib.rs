@@ -25,7 +25,10 @@ pub use inference::{
     BUILTIN_ENGINE_URI,
 };
 pub use model_catalog::{probe_gguf_file, scan_models_dir, DiscoveredModel};
-pub use native_engine::{NativeCapabilities, NativeEngine, NativeMemoryStats, NativeTelemetry};
+pub use native_engine::{
+    NativeCapabilities, NativeEngine, NativeHwDetails, NativeMemoryStats, NativeModelProbe,
+    NativeTelemetry,
+};
 pub use plan::{AgentPlan, PlanStep, StepRisk};
 pub use project::Project;
 pub use protocol::{

@@ -1,0 +1,106 @@
+#version 450
+#extension GL_EXT_shader_8bit_storage : require
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+
+// Non-NVIDIA Vulkan compute shader for Q4_K matrix-vector multiply.
+// Matches GgufBlockQ4_K (144 bytes: fp16 d, fp16 dmin, uint8 scales[12], uint8 qs[128]).
+// One workgroup computes one output row: y[row] = dot(W[row], x).
+//
+// Bindings:
+//   0: Weights buffer (raw bytes, packed 144-byte GgufBlockQ4_K blocks)
+//   1: Input vector x (float32, length cols)
+//   2: Output vector y (float32, length rows)
+// Dispatch: (rows, 1, 1)
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly buffer Weights {
+    uint8_t w_bytes[];
+};
+
+layout(std430, binding = 1) readonly buffer InputX {
+    float x[];
+};
+
+layout(std430, binding = 2) writeonly buffer OutputY {
+    float y[];
+};
+
+layout(push_constant) uniform PushConstants {
+    uint rows;
+    uint cols; // Must be a multiple of 256.
+} pc;
+
+shared float s_partial[64];
+
+float load_f16(uint byte_offset) {
+    uint lo = uint(w_bytes[byte_offset]);
+    uint hi = uint(w_bytes[byte_offset + 1u]);
+    return unpackHalf2x16(lo | (hi << 8u)).x;
+}
+
+void get_scale_min_k4(uint j, uint scales_off, out uint d, out uint m) {
+    if (j < 4u) {
+        d = uint(w_bytes[scales_off + j]) & 63u;
+        m = uint(w_bytes[scales_off + j + 4u]) & 63u;
+    } else {
+        uint s_j4 = uint(w_bytes[scales_off + j + 4u]);
+        uint s_jm4 = uint(w_bytes[scales_off + j - 4u]);
+        uint s_j = uint(w_bytes[scales_off + j]);
+        d = (s_j4 & 0xFu) | ((s_jm4 >> 6u) << 4u);
+        m = (s_j4 >> 4u) | ((s_j >> 6u) << 4u);
+    }
+}
+
+void main() {
+    uint row = gl_WorkGroupID.x;
+    if (row >= pc.rows) return;
+
+    uint tid = gl_LocalInvocationID.x;
+    uint blocks_per_row = pc.cols / 256u;
+    uint row_byte_base = row * blocks_per_row * 144u;
+
+    float acc = 0.0;
+    for (uint b = tid; b < blocks_per_row; b += 64u) {
+        uint off = row_byte_base + b * 144u;
+        float d = load_f16(off);
+        float dmin = load_f16(off + 2u);
+        uint scales_off = off + 4u;
+        uint qs_off = off + 16u;
+        uint x_base = b * 256u;
+
+        uint is = 0u;
+        for (uint g = 0u; g < 4u; ++g) {
+            uint sc0, m0, sc1, m1;
+            get_scale_min_k4(is, scales_off, sc0, m0);
+            get_scale_min_k4(is + 1u, scales_off, sc1, m1);
+            float d1 = d * float(sc0);
+            float dm1 = dmin * float(m0);
+            float d2 = d * float(sc1);
+            float dm2 = dmin * float(m1);
+
+            uint q_base = qs_off + g * 32u;
+            uint xg = x_base + g * 64u;
+            for (uint l = 0u; l < 32u; ++l) {
+                uint byte = uint(w_bytes[q_base + l]);
+                acc += (d1 * float(byte & 0xFu) - dm1) * x[xg + l];
+                acc += (d2 * float(byte >> 4u) - dm2) * x[xg + 32u + l];
+            }
+            is += 2u;
+        }
+    }
+
+    s_partial[tid] = acc;
+    barrier();
+    for (uint stride = 32u; stride > 0u; stride >>= 1u) {
+        if (tid < stride) {
+            s_partial[tid] += s_partial[tid + stride];
+        }
+        barrier();
+    }
+
+    if (tid == 0u) {
+        y[row] = s_partial[0];
+    }
+}

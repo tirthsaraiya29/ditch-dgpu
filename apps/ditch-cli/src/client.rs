@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use ditch_core::{
-    AgentMode, HealthResponse, Message, ModelInfo, PairingStartResponse, PendingApproval,
-    RuntimeConfigView, ServerEvent, Session,
+    AgentMode, HealthResponse, Message, ModelInfo, PairingStartResponse, RuntimeConfigView,
+    ServerEvent, Session,
 };
 use futures_util::StreamExt;
 use reqwest::Client;
@@ -140,6 +140,16 @@ impl DaemonClient {
         Ok(self.http.get(format!("{}/v1/models", self.base_url)).send().await?.json().await?)
     }
 
+    pub async fn set_models_dir(&self, path: &std::path::Path) -> Result<()> {
+        self.http
+            .post(format!("{}/v1/models/dir", self.base_url))
+            .json(&serde_json::json!({ "path": path.display().to_string() }))
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
+    }
+
     pub async fn list_files(&self, query: &str) -> Result<Vec<String>> {
         let url = if query.trim().is_empty() {
             format!("{}/v1/files", self.base_url)
@@ -163,10 +173,6 @@ impl DaemonClient {
             .error_for_status()?
             .json()
             .await?)
-    }
-
-    pub async fn pending_approvals(&self) -> Result<Vec<PendingApproval>> {
-        Ok(self.http.get(format!("{}/v1/approvals", self.base_url)).send().await?.json().await?)
     }
 
     pub async fn decide_approval(&self, id: Uuid, approved: bool, digest: &str) -> Result<()> {
@@ -234,9 +240,15 @@ impl DaemonClient {
     }
 }
 
-pub async fn ensure_daemon(base_url: &str) -> Result<Option<std::process::Child>> {
+pub async fn ensure_daemon(
+    base_url: &str,
+    models_dir: Option<&std::path::Path>,
+) -> Result<Option<std::process::Child>> {
     let client = DaemonClient::new(base_url)?;
     if client.health().await.is_ok() {
+        if let Some(dir) = models_dir {
+            client.set_models_dir(dir).await?;
+        }
         return Ok(None);
     }
     let listen = base_url
@@ -246,8 +258,12 @@ pub async fn ensure_daemon(base_url: &str) -> Result<Option<std::process::Child>
     let exe = std::env::current_exe().ok();
     let sibling = exe.and_then(|p| p.parent().map(|d| d.join("ditchd")));
     let bin = sibling.filter(|p| p.exists()).unwrap_or_else(|| std::path::PathBuf::from("ditchd"));
-    let child = std::process::Command::new(&bin)
-        .args(["--listen", listen])
+    let mut cmd = std::process::Command::new(&bin);
+    cmd.args(["--listen", listen]);
+    if let Some(dir) = models_dir {
+        cmd.arg("--models-dir").arg(dir);
+    }
+    let child = cmd
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()

@@ -131,6 +131,13 @@ export interface EngineCapabilities {
   has_npu?: boolean;
 }
 
+export interface EngineHardware {
+  physical_cores?: number | null;
+  has_f16c?: boolean;
+  vulkan_device?: string | null;
+  vulkan_memory_bytes?: number | null;
+}
+
 export interface EngineTelemetry {
   active_backend: string;
   power_mode: string;
@@ -147,6 +154,7 @@ export interface EngineTelemetry {
   selected_model_path?: string | null;
   kv_quant?: KvQuant;
   capabilities?: EngineCapabilities;
+  hardware?: EngineHardware;
 }
 
 export interface TelemetrySnapshot {

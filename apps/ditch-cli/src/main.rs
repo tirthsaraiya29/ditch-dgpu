@@ -42,7 +42,10 @@ async fn main() -> Result<()> {
 
     match args.command.unwrap_or(Command::Tui) {
         Command::Tui => {
-            let mut spawned = ensure_daemon(&args.server).await.ok().flatten();
+            let mut spawned = ensure_daemon(&args.server, args.models_dir.as_deref())
+                .await
+                .ok()
+                .flatten();
             let client = DaemonClient::new(&args.server)?;
             let res = tui::run(client).await;
             if let Some(mut child) = spawned.take() {
@@ -59,6 +62,9 @@ async fn main() -> Result<()> {
         }
         Command::Models => {
             let client = DaemonClient::new(&args.server)?;
+            if let Some(ref dir) = args.models_dir {
+                client.set_models_dir(dir).await?;
+            }
             let payload = client.list_models().await?;
             println!("Endpoint: {}", payload.endpoint);
             println!("Active model: {}", payload.active_model);
@@ -117,7 +123,13 @@ async fn main() -> Result<()> {
             );
             if let Ok(client) = DaemonClient::new(&args.server) {
                 match client.health().await {
-                    Ok(h) => println!("Daemon status:      ok (v{}, protocol {}.{})", h.version, h.protocol_major, h.protocol_minor),
+                    Ok(h) => {
+                        println!("Daemon status:      ok (v{}, protocol {}.{})", h.version, h.protocol_major, h.protocol_minor);
+                        if let Ok(cfg) = client.config().await {
+                            println!("Active model:       {}", cfg.model);
+                            println!("Default mode:       {:?}", cfg.default_mode);
+                        }
+                    }
                     Err(_) => println!("Daemon status:      not running (ditch tui auto-starts loopback ditchd)"),
                 }
             }

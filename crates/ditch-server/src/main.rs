@@ -1,11 +1,12 @@
 mod auth;
+mod config_store;
 mod routes;
 mod state;
 
 use anyhow::Result;
 use auth::AuthStore;
 use clap::Parser;
-use ditch_core::{SessionStore, TelemetryCollector, ToolExecutor};
+use ditch_core::{NativeEngine, SessionStore, TelemetryCollector, ToolExecutor};
 use state::{AppState, RuntimeConfig};
 use std::{
     collections::HashMap,
@@ -39,7 +40,8 @@ async fn main() -> Result<()> {
     let project = args.project.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     let store = SessionStore::default_location()?;
     let tools = ToolExecutor::new(&project)?;
-    let mut cfg = RuntimeConfig::from_env();
+    let config_path = config_store::config_path(store.root());
+    let mut cfg = config_store::load_config(&config_path).unwrap_or_else(RuntimeConfig::from_env);
     if let Some(model) = args.model {
         cfg.model = model;
     }
@@ -47,6 +49,13 @@ async fn main() -> Result<()> {
         let canonical = std::fs::canonicalize(&models_dir).unwrap_or(models_dir);
         cfg.models_dir = Some(canonical.display().to_string());
     }
+    let engine = NativeEngine::new(
+        cfg.dory_loops,
+        &cfg.power_mode,
+        &cfg.engine_backend,
+        Some(cfg.memory_reserve_mb),
+    )
+    .ok();
 
     let auth_path = store.root().parent().unwrap_or(store.root()).join("devices.json");
     let mut auth = AuthStore::open(auth_path)?;
@@ -71,6 +80,8 @@ async fn main() -> Result<()> {
         projects: Arc::new(RwLock::new(vec![root_path])),
         providers: Arc::new(RwLock::new(initial_providers)),
         config: Arc::new(RwLock::new(cfg)),
+        config_path,
+        engine: Arc::new(Mutex::new(engine)),
         auth: Arc::new(Mutex::new(auth)),
         telemetry: Arc::new(Mutex::new(TelemetryCollector::new())),
         events,

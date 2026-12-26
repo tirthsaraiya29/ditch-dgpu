@@ -1,202 +1,36 @@
+import { api, type KvQuant, type Session } from "./api";
+import { hwGridHtml, liveStreamInnerHtml, patchLiveStreamDom, patchTelemetryDom } from "./dom_patch";
+import { renderCodeWithLines, renderDiffWithLines, renderMarkdown } from "./markdown";
+import { renderApprovalModal, renderModal } from "./modals";
 import {
-  api,
-  type AgentMode,
-  type ContextTelemetry,
-  type DeviceInfo,
-  type DiscoveredModel,
-  type GitInfo,
-  type KvQuant,
-  type PendingApproval,
-  type ProjectEntry,
-  type ProviderEntry,
-  type ResidencyPolicy,
-  type RuntimeConfig,
-  type Session,
-  type TelemetrySnapshot,
-  type WorkspaceStatus,
-} from "./api";
-
-type ModalKind = "none" | "palette" | "settings" | "files" | "models" | "projects";
-type SettingsTab = "general" | "display" | "advanced" | "shortcuts" | "servers" | "providers" | "models";
-type InspectorTab = "files" | "context";
-type ServerPopTab = "mcp" | "lsp" | "plugins" | "engine";
-type EffortLevel = "default" | "low" | "medium" | "high";
-
-interface DesktopPrefs {
-  newLayout: boolean;
-  language: string;
-  autoAccept: boolean;
-  terminalShell: string;
-  showReasoning: boolean;
-  expandShellTools: boolean;
-  pinchToZoom: boolean;
-  showFileTree: boolean;
-  showCommandPalette: boolean;
-  showServerStatus: boolean;
-  showAgent: boolean;
-  theme: "dark" | "light";
-}
-
-interface TermEntry {
-  cmd: string;
-  output: string;
-  exitCode: number;
-  durationMs: number;
-}
-
-interface TermTab {
-  id: string;
-  title: string;
-  entries: TermEntry[];
-  input: string;
-  busy: boolean;
-}
-
-const DEFAULT_PREFS: DesktopPrefs = {
-  newLayout: true,
-  language: "English",
-  autoAccept: false,
-  terminalShell: "auto",
-  showReasoning: true,
-  expandShellTools: false,
-  pinchToZoom: true,
-  showFileTree: true,
-  showCommandPalette: true,
-  showServerStatus: true,
-  showAgent: true,
-  theme: "dark",
-};
-
-function loadPrefs(): DesktopPrefs {
-  try {
-    const raw = localStorage.getItem("ditch-desktop-prefs");
-    if (raw) return { ...DEFAULT_PREFS, ...JSON.parse(raw) };
-  } catch { /* ignore */ }
-  const legacyTheme = localStorage.getItem("ditch-theme");
-  return { ...DEFAULT_PREFS, theme: legacyTheme === "light" ? "light" : "dark" };
-}
-
-function savePrefs(p: DesktopPrefs) {
-  localStorage.setItem("ditch-desktop-prefs", JSON.stringify(p));
-  localStorage.setItem("ditch-theme", p.theme);
-}
-
-const SLASH_COMMANDS = [
-  { cmd: "/compact", desc: "Summarize earlier turns to reduce context usage" },
-  { cmd: "/init", desc: "Generate or refresh workspace AGENTS.md rules" },
-  { cmd: "/terminal", desc: "Toggle integrated bottom terminal drawer" },
-  { cmd: "/model", desc: "Quick-switch active model" },
-  { cmd: "/mode", desc: "Toggle between Build and Plan mode" },
-  { cmd: "/status", desc: "Show hardware telemetry & server status" },
-  { cmd: "/pair", desc: "Open Android companion pairing" },
-];
-
-const SHORTCUTS = [
-  { label: "Command palette", keys: "Ctrl+K / Cmd+K" },
-  { label: "New session tab", keys: "Ctrl+N" },
-  { label: "Close active tab", keys: "Ctrl+W" },
-  { label: "Switch open tab 1..9", keys: "Ctrl+1..9" },
-  { label: "Toggle sidebar", keys: "Ctrl+B / Cmd+B" },
-  { label: "Toggle terminal drawer", keys: "Ctrl+`" },
-  { label: "Toggle Build / Plan mode", keys: "Tab (empty composer)" },
-  { label: "Send message", keys: "Enter" },
-  { label: "New line in composer", keys: "Shift+Enter" },
-  { label: "Close modal / deny prompt", keys: "Escape" },
-];
-
-function loadOpenTabs(): string[] {
-  try {
-    const raw = localStorage.getItem("ditch-open-tabs");
-    return raw ? (JSON.parse(raw) as string[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-const state = {
-  prefs: loadPrefs(),
-  version: "0.1.0",
-  projectRoot: "",
-  projects: [] as ProjectEntry[],
-  git: { is_repo: false, branch: null, changes: [] } as GitInfo,
-  workspace: null as WorkspaceStatus | null,
-  sessions: [] as Session[],
-  openTabIds: loadOpenTabs(),
-  activeId: null as string | null, // null = Home / New Session canvas
-  active: null as Session | null,
-  contextTel: null as ContextTelemetry | null,
-  search: "",
-  sidebarOpen: window.innerWidth > 960,
-  inspectorOpen: false,
-  inspectorTab: "files" as InspectorTab,
-  fileFilter: "",
-  selectedFile: null as string | null,
-  selectedFileContent: "",
-  selectedFileIsDiff: false,
-  showRawMessages: false,
-  mode: "build" as AgentMode,
-  model: "ditch-local",
-  models: [] as { id: string; provider: string; ownedBy?: string }[],
-  modelsDir: null as string | null,
-  modelsDirInput: "",
-  selectedModelPath: null as string | null,
-  discoveredModels: [] as DiscoveredModel[],
-  modelsDirLoading: false,
-  modelsDirError: "",
-  focusModelsDirInput: false,
-  settingsError: "",
-  modelsLoading: false,
-  modelsError: "",
-  hoveredModel: null as string | null,
-  providers: [] as ProviderEntry[],
-  effort: "default" as EffortLevel,
-  files: [] as string[],
-  filesLoading: false,
-  filesError: "",
-  sessionsLoading: true,
-  sessionsError: "",
-  workspaceLoading: false,
-  workspaceError: "",
-  attachments: [] as string[],
-  input: "",
-  slashIdx: 0,
-  mentionIdx: 0,
-  mentionDismissed: false,
-  streamingText: "",
-  streamingReasoning: "",
-  liveTools: new Map<string, { id: string; name: string; status: string; output?: string | null; diff?: string | null; duration_ms?: number | null }>(),
-  busy: false,
-  error: "",
-  toast: "",
-  telemetry: null as TelemetrySnapshot | null,
-  config: null as RuntimeConfig | null,
-  devices: [] as DeviceInfo[],
-  pairInfo: null as { code: string; suggested_url: string; host_name?: string; qr_payload?: string; qr_svg?: string } | null,
-  approvals: [] as PendingApproval[],
-  serverPopOpen: false,
-  serverPopTab: "mcp" as ServerPopTab,
-  modal: "none" as ModalKind,
-  settingsTab: "general" as SettingsTab,
-  modalQuery: "",
-  terminalOpen: false,
-  termTabs: [{ id: "t1", title: "Terminal 1", entries: [], input: "", busy: false }] as TermTab[],
-  activeTermId: "t1",
-  newProjectPath: "",
-  zoom: 1,
-};
+  approxTokens,
+  engineStatusLine,
+  esc,
+  fmtBytes,
+  fmtNs,
+  fmtNum,
+  fmtTime,
+  persistTabs,
+  projectBaseName,
+  residencyClass,
+  residencyLabel,
+  savePrefs,
+  selectedDiscoveredModel,
+  SLASH_COMMANDS,
+  state,
+  statusClass,
+  type DesktopPrefs,
+  type EffortLevel,
+  type InspectorTab,
+  type ServerPopTab,
+  type SettingsTab,
+} from "./state";
 
 const app = document.getElementById("app")!;
-
-const esc = (s: string) =>
-  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 const MARK_SVG = `<svg class="mark-svg brand-mark" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><g fill="currentColor"><circle cx="12" cy="12" r="3.1"/><circle cx="22" cy="12" r="3.1"/><circle cx="32" cy="12" r="3.1"/><circle cx="42" cy="12" r="3.1"/><circle cx="12" cy="22" r="3.1"/><circle cx="42" cy="22" r="3.1"/><circle cx="12" cy="32" r="3.1"/><circle cx="42" cy="32" r="3.1"/><circle cx="12" cy="42" r="3.1"/><circle cx="42" cy="42" r="3.1"/><circle cx="12" cy="52" r="3.1"/><circle cx="22" cy="52" r="3.1"/><circle cx="32" cy="52" r="3.1"/><circle cx="42" cy="52" r="3.1"/></g><circle cx="52" cy="12" r="3.1" fill="#d83a32"/></svg>`;
 const FOLDER_SVG = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true" focusable="false"><path d="M1.5 3.5h4.2l1.3 1.5h7.5v7.5h-13z"/></svg>`;
 const BRANCH_SVG = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true" focusable="false"><circle cx="4" cy="3.5" r="1.5"/><circle cx="4" cy="12.5" r="1.5"/><circle cx="12" cy="5.5" r="1.5"/><path d="M4 5v6M12 7c0 2.5-3 3-8 4"/></svg>`;
-
-function persistTabs() {
-  localStorage.setItem("ditch-open-tabs", JSON.stringify(state.openTabIds));
-}
 
 function showToast(msg: string) {
   state.toast = msg;
@@ -207,69 +41,6 @@ function showToast(msg: string) {
       render();
     }
   }, 3200);
-}
-
-function fmtTime(ms?: number): string {
-  if (!ms) return "--";
-  try {
-    return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  } catch {
-    return "--";
-  }
-}
-
-function fmtNum(n: number): string {
-  return n.toLocaleString();
-}
-
-function fmtBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  const gib = bytes / (1024 * 1024 * 1024);
-  if (gib >= 1) return `${gib.toFixed(gib >= 10 ? 1 : 2)} GB`;
-  const mib = bytes / (1024 * 1024);
-  if (mib >= 1) return `${mib.toFixed(mib >= 100 ? 0 : 1)} MB`;
-  return `${Math.round(bytes / 1024)} KB`;
-}
-
-function fmtNs(ns: number): string {
-  if (!Number.isFinite(ns) || ns <= 0) return "0 us";
-  if (ns >= 1_000_000) return `${(ns / 1_000_000).toFixed(1)} ms`;
-  return `${Math.round(ns / 1_000)} us`;
-}
-
-function residencyLabel(policy: ResidencyPolicy): string {
-  if (policy === "full_ram") return "Full RAM";
-  if (policy === "hybrid_kv_budget") return "KV Budget";
-  return "SSD Stream";
-}
-
-function residencyClass(policy: ResidencyPolicy): string {
-  return policy === "full_ram" ? "ok" : "warn";
-}
-
-function approxTokens(text: string): number {
-  return text.length ? Math.ceil(text.length / 4) : 0;
-}
-
-function selectedDiscoveredModel(): DiscoveredModel | null {
-  if (!state.selectedModelPath) return null;
-  return state.discoveredModels.find((m) => m.path === state.selectedModelPath) ?? null;
-}
-
-function engineStatusLine(): string {
-  const eng = state.telemetry?.engine;
-  if (!eng) {
-    const backend = state.config?.engine_backend ?? "auto";
-    const power = state.config?.power_mode ?? "balanced";
-    return `${backend} · ${power}`;
-  }
-  const bits = [
-    eng.active_backend || "auto",
-    eng.worker_threads ? `${eng.worker_threads}t` : null,
-    eng.power_mode || "balanced",
-    eng.bottleneck || null,
-  ].filter(Boolean);
-  return bits.join(" · ");
 }
 
 function copyText(btn: HTMLButtonElement, text: string) {
@@ -288,76 +59,6 @@ function copyText(btn: HTMLButtonElement, text: string) {
   } else {
     showToast("Clipboard unavailable");
   }
-}
-
-function projectBaseName(p: string): string {
-  const parts = p.replace(/\\/g, "/").split("/").filter(Boolean);
-  return parts[parts.length - 1] || p || "Project";
-}
-
-function renderDiffWithLines(diff: string): string {
-  return diff
-    .split("\n")
-    .map((line, i) => {
-      const cls =
-        line.startsWith("+") && !line.startsWith("+++")
-          ? "diff-add"
-          : line.startsWith("-") && !line.startsWith("---")
-          ? "diff-del"
-          : line.startsWith("@@")
-          ? "diff-hunk"
-          : "";
-      return `<div class="diff-line ${cls}"><span class="diff-ln">${i + 1}</span><span>${esc(line)}</span></div>`;
-    })
-    .join("");
-}
-
-function renderCodeWithLines(content: string): string {
-  return content
-    .split("\n")
-    .slice(0, 600)
-    .map((line, i) => `<div class="diff-line"><span class="diff-ln">${i + 1}</span><span>${esc(line)}</span></div>`)
-    .join("");
-}
-
-function renderMarkdown(text: string): string {
-  const parts = text.split(/```/);
-  return parts
-    .map((chunk, i) => {
-      if (i % 2 === 1) {
-        const nl = chunk.indexOf("\n");
-        const lang = nl >= 0 ? chunk.slice(0, nl).trim() || "code" : "code";
-        const code = nl >= 0 ? chunk.slice(nl + 1) : chunk;
-        return `<div class="code-block-wrap"><div class="code-block-head"><span>${esc(lang)}</span><button type="button" class="copy-btn" data-copy-code aria-label="Copy ${esc(lang)} code">Copy</button></div><pre><code>${esc(code)}</code></pre></div>`;
-      }
-      return chunk
-        .split(/\n{2,}/)
-        .filter((p) => p.trim().length > 0)
-        .map((block) => {
-          const lines = block.split("\n");
-          if (lines.every((l) => /^[-*]\s+/.test(l.trim()))) {
-            return `<ul>${lines.map((l) => `<li>${inlineMd(l.trim().slice(2))}</li>`).join("")}</ul>`;
-          }
-          if (/^###\s+/.test(block)) return `<h3>${inlineMd(block.slice(4))}</h3>`;
-          if (/^##\s+/.test(block)) return `<h2>${inlineMd(block.slice(3))}</h2>`;
-          if (/^#\s+/.test(block)) return `<h1>${inlineMd(block.slice(2))}</h1>`;
-          return `<p>${inlineMd(block)}</p>`;
-        })
-        .join("");
-    })
-    .join("");
-}
-
-function inlineMd(s: string): string {
-  return esc(s)
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
-    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-}
-
-function statusClass(status: string): string {
-  if (status === "succeeded") return "status-ok";
-  if (status === "denied" || status === "failed") return "status-err";
-  return "status-warn";
 }
 
 function activeSlashMatches() {
@@ -380,95 +81,6 @@ function activeMentionMatches(): string[] {
   if (!m) return [];
   const q = m.query.toLowerCase();
   return state.files.filter((f) => !q || f.toLowerCase().includes(q)).slice(0, 8);
-}
-
-function hwGridHtml(): string {
-  const tel = state.telemetry;
-  const cpuPct = tel?.cpu_usage_percent != null ? Math.min(100, Math.max(0, tel.cpu_usage_percent)) : null;
-  const ramPct = tel && tel.memory_total_mib > 0 ? Math.min(100, (tel.memory_used_mib / tel.memory_total_mib) * 100) : null;
-  const batPct = tel?.battery_percent != null ? Math.min(100, Math.max(0, tel.battery_percent)) : null;
-  const barCls = (pct: number | null, invert = false) => {
-    if (pct == null) return "";
-    if (invert) return pct <= 15 ? "err" : pct <= 30 ? "warn" : "";
-    return pct >= 90 ? "err" : pct >= 75 ? "warn" : "";
-  };
-  const ramVal = tel ? `${(tel.memory_used_mib / 1024).toFixed(1)}/${(tel.memory_total_mib / 1024).toFixed(0)}G` : "--";
-  return `
-    <div class="hw-bar-row">
-      <span class="lbl">CPU</span>
-      <span class="hw-track" aria-hidden="true"><span class="hw-fill ${barCls(cpuPct)}" style="width:${cpuPct != null ? cpuPct.toFixed(0) : 0}%;"></span></span>
-      <span class="val">${cpuPct != null ? `${cpuPct.toFixed(0)}%` : "--"}</span>
-    </div>
-    <div class="hw-bar-row">
-      <span class="lbl">RAM</span>
-      <span class="hw-track" aria-hidden="true"><span class="hw-fill ${barCls(ramPct)}" style="width:${ramPct != null ? ramPct.toFixed(0) : 0}%;"></span></span>
-      <span class="val">${ramVal}</span>
-    </div>
-    <div class="hw-bar-row">
-      <span class="lbl">BAT</span>
-      <span class="hw-track" aria-hidden="true"><span class="hw-fill ${barCls(batPct, true)}" style="width:${batPct != null ? batPct.toFixed(0) : 0}%;"></span></span>
-      <span class="val">${batPct != null ? `${batPct}%${tel?.on_ac_power ? "+" : ""}` : "--"}</span>
-    </div>
-    <div class="hw-temp-row">
-      <span class="lbl">TEMP</span>
-      <span class="val">${tel?.max_temp_celsius != null ? `${tel.max_temp_celsius.toFixed(0)}C` : "--"}</span>
-    </div>
-  `;
-}
-
-function liveStreamInnerHtml(): string {
-  return `
-    <div class="msg-head"><span class="msg-role">Assistant</span><span class="status-warn">streaming...</span></div>
-    ${state.streamingReasoning && state.prefs.showReasoning ? `<details class="thinking"><summary>Reasoning</summary><pre class="tool-body">${esc(state.streamingReasoning)}</pre></details>` : ""}
-    ${state.streamingText ? `<div class="msg-body">${renderMarkdown(state.streamingText)}</div>` : ""}
-    ${Array.from(state.liveTools.values())
-      .map(
-        (t) => `<details class="tool-card" open>
-          <summary><span>${esc(t.name)}</span><span class="${statusClass(t.status)}">${esc(t.status)}</span></summary>
-          ${t.diff ? `<div class="tool-body">${renderDiffWithLines(t.diff)}</div>` : t.output ? `<pre class="tool-body">${esc(t.output)}</pre>` : ""}
-        </details>`,
-      )
-      .join("")}
-  `;
-}
-
-function patchTelemetryDom() {
-  const tel = state.telemetry;
-  const grid = document.getElementById("hw-grid");
-  if (grid) grid.innerHTML = hwGridHtml();
-  const engLine = document.getElementById("btn-engine-status");
-  if (engLine) engLine.textContent = engineStatusLine();
-  const label = document.getElementById("server-status-label");
-  if (label) label.textContent = tel?.inference_reachable ? "Online" : "Offline";
-  const dot = document.querySelector("#btn-server-status .status-dot");
-  if (dot) {
-    dot.classList.toggle("online", Boolean(tel?.inference_reachable));
-    dot.classList.toggle("warn", !tel?.inference_reachable);
-  }
-}
-
-function patchLiveStreamDom() {
-  const tr = document.getElementById("transcript");
-  if (!tr) {
-    render();
-    return;
-  }
-  const nearBottom = tr.scrollHeight - tr.scrollTop - tr.clientHeight < 80;
-  let el = document.getElementById("live-stream-msg");
-  if (!el) {
-    const inner = tr.querySelector(".transcript-inner");
-    if (!inner) {
-      render();
-      return;
-    }
-    el = document.createElement("article");
-    el.id = "live-stream-msg";
-    el.className = "msg";
-    const strip = inner.querySelector(".summary-strip");
-    inner.insertBefore(el, strip ?? null);
-  }
-  el.innerHTML = liveStreamInnerHtml();
-  if (nearBottom) tr.scrollTop = tr.scrollHeight;
 }
 
 function applyTheme() {
@@ -652,15 +264,20 @@ function renderServerPopover(): string {
   } else if (state.serverPopTab === "engine") {
     const eng = tel?.engine;
     const caps = eng?.capabilities;
+    const hw = eng?.hardware;
+    const hasF16c = Boolean(caps?.has_f16c || hw?.has_f16c);
     const capItems: [string, boolean][] = [
       ["AVX2", Boolean(caps?.has_avx2)],
       ["AVX-512", Boolean(caps?.has_avx512)],
-      ...(caps?.has_f16c ? [["F16C", true] as [string, boolean]] : []),
+      ...(hasF16c ? [["F16C", true] as [string, boolean]] : []),
       ["NEON", Boolean(caps?.has_neon)],
       ["Vulkan", Boolean(caps?.has_vulkan)],
       ["MLX", Boolean(caps?.has_mlx)],
       ["NPU", Boolean(caps?.has_npu)],
     ];
+    const hasHwDetails = Boolean(
+      hw?.physical_cores != null || hw?.vulkan_device || hw?.vulkan_memory_bytes != null,
+    );
     body = `
       <div class="ctx-grid">
         <div class="ctx-stat"><div class="ctx-stat-k">Backend</div><div class="ctx-stat-v">${esc(eng?.active_backend ?? state.config?.engine_backend ?? "auto")}</div></div>
@@ -669,7 +286,17 @@ function renderServerPopover(): string {
         <div class="ctx-stat"><div class="ctx-stat-k">Bottleneck</div><div class="ctx-stat-v">${esc(eng?.bottleneck ?? "idle")}</div></div>
         <div class="ctx-stat"><div class="ctx-stat-k">KV Quant</div><div class="ctx-stat-v">${esc(eng?.kv_quant ?? state.config?.kv_quant ?? "f32")}</div></div>
         <div class="ctx-stat"><div class="ctx-stat-k">Reserve</div><div class="ctx-stat-v">${state.config?.memory_reserve_mb ?? 512} MB</div></div>
+        ${hw?.physical_cores != null ? `<div class="ctx-stat"><div class="ctx-stat-k">Physical Cores</div><div class="ctx-stat-v">${hw.physical_cores}</div></div>` : ""}
+        ${hw?.vulkan_memory_bytes != null ? `<div class="ctx-stat"><div class="ctx-stat-k">Vulkan Mem</div><div class="ctx-stat-v">${fmtBytes(hw.vulkan_memory_bytes)}</div></div>` : ""}
       </div>
+      ${
+        hasHwDetails && hw?.vulkan_device
+          ? `<div class="ctx-stat" style="font-size:11.5px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <span style="color:var(--text-muted);flex-shrink:0;">Vulkan Device</span>
+              <span style="font-family:var(--font-mono);color:var(--text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(hw.vulkan_device)}</span>
+            </div>`
+          : ""
+      }
       <div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;">Capabilities</div>
       <div class="cap-list">
         ${capItems.map(([label, on]) => `<span class="cap-tag ${on ? "on" : ""}">${esc(label)}: ${on ? "yes" : "no"}</span>`).join("")}
@@ -1040,426 +667,6 @@ function renderTerminalDrawer(): string {
   `;
 }
 
-function renderApprovalModal(req: PendingApproval): string {
-  return `
-    <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Approval required">
-      <div class="modal">
-        <h2>Approval required: ${esc(req.summary)}</h2>
-        <div style="font-size:11.5px;font-family:var(--font-mono);color:var(--text-muted);">Tool: ${esc(req.tool_name)} · SHA-256: ${esc(req.args_sha256.slice(0, 16))}</div>
-        ${req.diff_preview ? `<div class="tool-body" style="border:1px solid var(--border);border-radius:8px;">${renderDiffWithLines(req.diff_preview)}</div>` : `<pre class="tool-body" style="border:1px solid var(--border);border-radius:8px;">${esc(req.args_json)}</pre>`}
-        <div class="modal-actions">
-          <button type="button" class="btn btn-danger" id="btn-deny-approval">Deny</button>
-          <button type="button" class="btn btn-primary" id="btn-allow-approval">Approve once</button>
-        </div>
-      </div>
-    </div>`;
-}
-
-function renderSettingsModal(): string {
-  const p = state.prefs;
-  const sw = (id: string, on: boolean, label: string) =>
-    `<button type="button" class="switch ${on ? "on" : ""}" data-switch="${id}" role="switch" aria-checked="${on}" aria-label="${esc(label)}"></button>`;
-
-  let heading = "General";
-  let content = "";
-  if (state.settingsTab === "general") {
-    heading = "General";
-    content = `
-      <div class="setting-row"><div><div class="setting-label">New layout</div><div class="setting-desc">Multi-tabbed session header and centered home canvas</div></div>${sw("newLayout", p.newLayout, "New layout")}</div>
-      <div class="setting-row"><div><label class="setting-label" for="pref-language">Language</label><div class="setting-desc">Interface display language</div></div>
-        <select class="pill-select" id="pref-language"><option ${p.language === "English" ? "selected" : ""}>English</option></select>
-      </div>
-      <div class="setting-row"><div><div class="setting-label">Auto-accept permissions</div><div class="setting-desc">Automatically approve file writes and shell commands without prompting</div></div>${sw("autoAccept", p.autoAccept, "Auto-accept permissions")}</div>
-      <div class="setting-row"><div><label class="setting-label" for="pref-shell">Terminal shell</label><div class="setting-desc">Shell used by the integrated bottom terminal drawer</div></div>
-        <select class="pill-select" id="pref-shell">
-          ${["auto", "bash", "sh", "zsh"].map((sh) => `<option value="${sh}" ${p.terminalShell === sh ? "selected" : ""}>${sh === "auto" ? "Auto (Default)" : sh}</option>`).join("")}
-        </select>
-      </div>
-      <div class="setting-row"><div><div class="setting-label">Show reasoning summaries</div><div class="setting-desc">Display collapsible reasoning blocks on assistant messages</div></div>${sw("showReasoning", p.showReasoning, "Show reasoning summaries")}</div>
-      <div class="setting-row"><div><div class="setting-label">Expand shell tool parts</div><div class="setting-desc">Keep shell command outputs expanded by default in the transcript</div></div>${sw("expandShellTools", p.expandShellTools, "Expand shell tool parts")}</div>
-    `;
-  } else if (state.settingsTab === "display") {
-    heading = "Display";
-    content = `
-      <div class="setting-row"><div><div class="setting-label">Theme</div><div class="setting-desc">Charcoal dark canvas or light paper surface</div></div>
-        <button type="button" class="btn" id="btn-theme-toggle">${p.theme === "dark" ? "Dark" : "Light"}</button>
-      </div>
-      <div class="setting-row"><div><div class="setting-label">Pinch to zoom</div><div class="setting-desc">Allow Ctrl/trackpad zoom scaling inside the workspace</div></div>${sw("pinchToZoom", p.pinchToZoom, "Pinch to zoom")}</div>
-      <div class="setting-row"><div><div class="setting-label">Zoom level</div><div class="setting-desc">Current UI scale: ${Math.round(state.zoom * 100)}%</div></div>
-        <div style="display:flex;gap:6px;">
-          <button type="button" class="btn" id="btn-zoom-out" aria-label="Zoom out">-</button>
-          <button type="button" class="btn" id="btn-zoom-reset" aria-label="Reset zoom to 100%">100%</button>
-          <button type="button" class="btn" id="btn-zoom-in" aria-label="Zoom in">+</button>
-        </div>
-      </div>
-    `;
-  } else if (state.settingsTab === "advanced") {
-    heading = "Advanced";
-    content = `
-      <div class="setting-row"><div><div class="setting-label">File tree</div><div class="setting-desc">Enable the right-side Files / Git Changes inspector panel</div></div>${sw("showFileTree", p.showFileTree, "File tree")}</div>
-      <div class="setting-row"><div><div class="setting-label">Command palette</div><div class="setting-desc">Show command palette button in the title bar</div></div>${sw("showCommandPalette", p.showCommandPalette, "Command palette")}</div>
-      <div class="setting-row"><div><div class="setting-label">Server status</div><div class="setting-desc">Show server / MCP status button in the title bar</div></div>${sw("showServerStatus", p.showServerStatus, "Server status")}</div>
-      <div class="setting-row"><div><div class="setting-label">Show agent</div><div class="setting-desc">Show Build / Plan agent selector inside the composer</div></div>${sw("showAgent", p.showAgent, "Show agent")}</div>
-    `;
-  } else if (state.settingsTab === "shortcuts") {
-    heading = "Shortcuts";
-    content = `
-      ${SHORTCUTS.map((s) => `<div class="setting-row"><span class="setting-label">${esc(s.label)}</span><code style="font-family:var(--font-mono);font-size:12px;color:var(--text-primary);">${esc(s.keys)}</code></div>`).join("")}
-    `;
-  } else if (state.settingsTab === "servers") {
-    heading = "Built-in Engine & Pairing";
-    const backend = state.config?.engine_backend ?? "auto";
-    const powerMode = state.config?.power_mode ?? "balanced";
-    const kvQuant = state.config?.kv_quant ?? "f32";
-    const doryLoops = Math.min(4, Math.max(1, state.config?.dory_loops ?? 1));
-    const memReserve = state.config?.memory_reserve_mb ?? 512;
-    const ssdOffload = Boolean(state.config?.ssd_offload);
-    const modelsDirVal = state.modelsDirInput || state.modelsDir || state.config?.models_dir || "";
-    content = `
-      ${state.settingsError ? `<div class="msg msg-error">${esc(state.settingsError)}</div>` : ""}
-      <div class="field">
-        <label for="cfg-models-dir">Models folder</label>
-        <div class="model-dir-bar">
-          <input id="cfg-models-dir" value="${esc(modelsDirVal)}" placeholder="/absolute/path/to/gguf-models" style="flex:1;font-family:var(--font-mono);" />
-          <button type="button" class="btn" id="btn-cfg-scan-models" ${state.modelsDirLoading ? "disabled" : ""}>${state.modelsDirLoading ? "Scanning..." : "Scan"}</button>
-        </div>
-        ${state.modelsDirError ? `<div class="state-msg err" style="padding:2px 0;">${esc(state.modelsDirError)}</div>` : state.modelsDir ? `<div style="font-size:11px;color:var(--text-muted);">${state.discoveredModels.length} GGUF model${state.discoveredModels.length === 1 ? "" : "s"} found.</div>` : ""}
-      </div>
-      <div class="field">
-        <label for="cfg-engine-endpoint">Inference endpoint (locked to built-in engine)</label>
-        <input id="cfg-engine-endpoint" value="ditch-engine://local" readonly aria-readonly="true" style="font-family:var(--font-mono);color:var(--text-muted);" />
-      </div>
-      <div class="field">
-        <label for="cfg-model">Default model</label>
-        <input id="cfg-model" value="${esc(state.config?.model ?? state.model)}" />
-      </div>
-      <div class="field">
-        <label for="cfg-context-limit">Context limit (tokens)</label>
-        <input id="cfg-context-limit" type="number" min="256" value="${state.config?.context_limit ?? 128000}" />
-      </div>
-      <div class="field">
-        <label for="cfg-engine-backend">Engine backend</label>
-        <select id="cfg-engine-backend">
-          ${(["auto", "cpu", "vulkan", "mlx", "npu"] as const)
-            .map((b) => `<option value="${b}" ${backend === b ? "selected" : ""}>${b}</option>`)
-            .join("")}
-        </select>
-      </div>
-      <div class="field">
-        <label for="cfg-power-mode">Power mode</label>
-        <select id="cfg-power-mode">
-          ${(["performance", "balanced", "battery", "quiet"] as const)
-            .map((m) => `<option value="${m}" ${powerMode === m ? "selected" : ""}>${m}</option>`)
-            .join("")}
-        </select>
-      </div>
-      <div class="field">
-        <label for="cfg-kv-quant">KV cache precision</label>
-        <select id="cfg-kv-quant">
-          ${(["f32", "f16", "q8_0"] as KvQuant[])
-            .map((q) => `<option value="${q}" ${kvQuant === q ? "selected" : ""}>${q}</option>`)
-            .join("")}
-        </select>
-      </div>
-      <div class="field">
-        <label for="cfg-dory-loops">Dory loop count (1 to 4)</label>
-        <input id="cfg-dory-loops" type="number" min="1" max="4" step="1" value="${doryLoops}" />
-      </div>
-      <div class="field">
-        <label for="cfg-memory-reserve">Memory reserve (MB)</label>
-        <input id="cfg-memory-reserve" type="number" min="0" step="128" value="${memReserve}" />
-      </div>
-      <div class="setting-row">
-        <div>
-          <label class="setting-label" for="cfg-ssd-offload">SSD offload</label>
-          <div class="setting-desc">Stream weights that exceed available RAM from local storage</div>
-        </div>
-        <input id="cfg-ssd-offload" type="checkbox" ${ssdOffload ? "checked" : ""} />
-      </div>
-      <div class="modal-actions" style="justify-content:flex-start;">
-        <button type="button" class="btn btn-primary" id="btn-save-settings">Save engine settings</button>
-        <button type="button" class="btn" id="btn-reset-engine-defaults">Reset defaults</button>
-      </div>
-      <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px;">
-        <div class="setting-label" style="margin-bottom:6px;">Android companion pairing</div>
-        <button type="button" class="btn" id="btn-pair-start">Generate pairing code</button>
-        ${
-          state.pairInfo
-            ? `<div class="pair-box" style="margin-top:8px;text-align:center;">
-                ${state.pairInfo.qr_svg ? `<div style="display:inline-block;background:#fff;padding:10px;border-radius:6px;margin-bottom:8px;">${state.pairInfo.qr_svg}</div><br/>` : ""}
-                <span>Scan with your phone camera to connect instantly.</span><br/>
-                Code: <strong>${esc(state.pairInfo.code)}</strong> · ${esc(state.pairInfo.suggested_url)}<br/>
-                <span style="color:var(--text-muted);">Expires in 5 minutes.</span>
-              </div>`
-            : ""
-        }
-        ${
-          state.devices.length
-            ? `<div style="margin-top:8px;display:flex;flex-direction:column;gap:4px;">${state.devices
-                .map(
-                  (d) =>
-                    `<div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;"><span>${esc(d.name)}</span><button type="button" class="btn btn-danger" data-revoke="${d.id}">Revoke</button></div>`,
-                )
-                .join("")}</div>`
-            : ""
-        }
-      </div>
-    `;
-  } else if (state.settingsTab === "providers") {
-    heading = "Built-in Engine";
-    const backend = state.config?.engine_backend ?? "auto";
-    const powerMode = state.config?.power_mode ?? "balanced";
-    const doryLoops = Math.min(4, Math.max(1, state.config?.dory_loops ?? 1));
-    const memReserve = state.config?.memory_reserve_mb ?? 512;
-    const ssdOffload = Boolean(state.config?.ssd_offload);
-    content = `
-      <div style="font-size:12px;color:var(--text-muted);">Inference is locked to the local built-in ditch-engine. External API providers are disabled.</div>
-      <div class="ctx-stat" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
-        <div style="min-width:0;">
-          <div style="font-weight:500;font-size:13px;">ditch-engine <span style="color:var(--text-muted);font-size:11px;">(built-in local)</span></div>
-          <div style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;">ditch-engine://local</div>
-          <div style="font-size:11px;color:var(--text-muted);margin-top:4px;font-variant-numeric:tabular-nums;">Backend: ${esc(backend)} · Power: ${esc(powerMode)} · Loops: ${doryLoops} · Reserve: ${memReserve} MB · SSD offload: ${ssdOffload ? "on" : "off"}</div>
-        </div>
-        <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-          <span class="status-dot online" aria-hidden="true"></span>
-          <span style="font-size:11px;color:var(--success);">Active</span>
-          <button type="button" class="btn" data-set-tab="servers" style="min-height:26px;padding:2px 8px;font-size:11px;">Configure</button>
-        </div>
-      </div>
-    `;
-  } else {
-    heading = "Models";
-    content = `
-      <div style="font-size:12px;color:var(--text-muted);">Active model: <code style="color:var(--text-primary);">${esc(state.model)}</code></div>
-      <div class="palette-list">
-        ${
-          state.modelsLoading
-            ? `<div class="state-msg">Loading available models...</div>`
-            : state.modelsError
-            ? `<div class="state-msg err">Could not load models: ${esc(state.modelsError)}. Check Built-in Engine settings in Servers.</div>`
-            : state.models.length
-            ? state.models
-                .map(
-                  (m) =>
-                    `<button type="button" class="palette-item" data-model="${esc(m.id)}"><span>${esc(m.id)}</span><span style="color:var(--text-muted);font-size:11px;">${esc(m.provider)}</span></button>`,
-                )
-                .join("")
-            : `<div class="state-msg">No models reported by ditch-engine yet. Check Built-in Engine settings in Servers.</div>`
-        }
-      </div>
-    `;
-  }
-
-  return `
-    <div class="modal-backdrop" id="modal-close">
-      <div class="modal settings-modal" role="dialog" aria-modal="true" aria-label="Settings">
-        <nav class="settings-nav" aria-label="Settings categories">
-          <div class="settings-group">Desktop</div>
-          ${(["general", "display", "advanced", "shortcuts"] as SettingsTab[])
-            .map(
-              (t) =>
-                `<button type="button" class="settings-nav-btn ${state.settingsTab === t ? "active" : ""}" data-set-tab="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`,
-            )
-            .join("")}
-          <div class="settings-group">Server</div>
-          ${(["servers", "providers", "models"] as SettingsTab[])
-            .map(
-              (t) =>
-                `<button type="button" class="settings-nav-btn ${state.settingsTab === t ? "active" : ""}" data-set-tab="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`,
-            )
-            .join("")}
-          <div class="settings-nav-foot">Ditch dGPU · v${esc(state.version)}</div>
-        </nav>
-        <div class="settings-content">
-          <div class="settings-content-head">
-            <h2>${heading}</h2>
-            <button type="button" class="btn" id="btn-modal-cancel" style="min-height:28px;padding:2px 10px;">Close</button>
-          </div>
-          ${content}
-        </div>
-      </div>
-    </div>
-  `;
-}
-
-function renderModal(): string {
-  if (state.modal === "settings") return renderSettingsModal();
-
-  if (state.modal === "palette") {
-    const cmds = [
-      { id: "new", label: "New session tab", hint: "Ctrl+N" },
-      { id: "home", label: "Go to home canvas", hint: "" },
-      { id: "terminal", label: "Toggle terminal drawer", hint: "/terminal" },
-      { id: "compact", label: "Compact session context", hint: "/compact" },
-      { id: "init", label: "Generate AGENTS.md", hint: "/init" },
-      { id: "mode", label: "Switch Build / Plan mode", hint: "Tab" },
-      { id: "models", label: "Select model", hint: "" },
-      { id: "files", label: "Attach project file", hint: "" },
-      { id: "projects", label: "Switch / add project folder", hint: "" },
-      { id: "theme", label: "Toggle dark / light theme", hint: "" },
-      { id: "settings", label: "Settings & companion pairing", hint: "" },
-      ...(state.active ? [{ id: "delete", label: "Delete current session", hint: "" }] : []),
-    ].filter((c) => !state.modalQuery || c.label.toLowerCase().includes(state.modalQuery.toLowerCase()));
-    return `<div class="modal-backdrop" id="modal-close"><div class="modal" role="dialog" aria-modal="true" aria-label="Command palette">
-      <h2>Command palette</h2>
-      <div class="field"><label class="sr-only" for="modal-query">Filter commands</label><input id="modal-query" placeholder="Filter commands..." value="${esc(state.modalQuery)}" /></div>
-      <div class="palette-list">${cmds.length ? cmds.map((c) => `<button type="button" class="palette-item" data-cmd="${c.id}"><span>${esc(c.label)}</span><span style="color:var(--text-muted);font-family:var(--font-mono);font-size:11px;">${esc(c.hint)}</span></button>`).join("") : `<div class="state-msg">No commands match "${esc(state.modalQuery)}".</div>`}</div>
-      <div class="modal-actions"><button type="button" class="btn" id="btn-modal-cancel">Close</button></div>
-    </div></div>`;
-  }
-
-  if (state.modal === "models") {
-    const q = state.modalQuery.toLowerCase();
-    const discovered = state.discoveredModels.filter(
-      (m) =>
-        !q ||
-        m.name.toLowerCase().includes(q) ||
-        m.family.toLowerCase().includes(q) ||
-        m.relative_path.toLowerCase().includes(q),
-    );
-    const focusedModel =
-      discovered.find((m) => m.path === state.hoveredModel) ??
-      discovered.find((m) => m.path === state.selectedModelPath) ??
-      discovered[0] ??
-      null;
-    const totalRamBytes =
-      state.telemetry?.engine?.capabilities?.total_ram_bytes ||
-      (state.telemetry?.memory_total_mib ? state.telemetry.memory_total_mib * 1024 * 1024 : 0);
-    const memDenom = focusedModel
-      ? Math.max(
-          totalRamBytes,
-          focusedModel.file_size_bytes +
-            focusedModel.kv_bytes_estimate +
-            focusedModel.recurrent_bytes_estimate +
-            focusedModel.reserve_bytes,
-          1,
-        )
-      : 1;
-    const segPct = (v: number) => (focusedModel ? Math.max(0, Math.min(100, (v / memDenom) * 100)).toFixed(1) : "0");
-    return `<div class="modal-backdrop" id="modal-close"><div class="modal model-library-modal" role="dialog" aria-modal="true" aria-label="Model library">
-      <h2>Model library</h2>
-      <div class="field">
-        <label for="models-dir-input">Models folder</label>
-        <div class="model-dir-bar">
-          <input id="models-dir-input" class="input" placeholder="/absolute/path/to/gguf-models" value="${esc(state.modelsDirInput)}" style="flex:1;font-family:var(--font-mono);" />
-          <button type="button" class="btn btn-primary" id="btn-scan-models-dir" ${state.modelsDirLoading ? "disabled" : ""}>${state.modelsDirLoading ? "Scanning..." : "Scan folder"}</button>
-        </div>
-      </div>
-      <div class="field"><label class="sr-only" for="modal-query">Filter discovered models</label><input id="modal-query" placeholder="Filter models by name or family..." value="${esc(state.modalQuery)}" /></div>
-      <div class="model-library-grid">
-        <div class="model-list-col">
-          ${
-            state.modelsDirLoading
-              ? `<div class="state-msg">Scanning folder for GGUF models...</div>`
-              : state.modelsDirError
-              ? `<div class="state-msg err">Scan failed: ${esc(state.modelsDirError)}. Check the folder path and try again.</div>`
-              : discovered.length === 0
-              ? `<div class="state-msg">${
-                  !state.modelsDir
-                    ? "No models folder set. Enter a local folder path above and click Scan folder."
-                    : q
-                    ? `No models match "${esc(state.modalQuery)}".`
-                    : `No GGUF models found in ${esc(state.modelsDir)}.`
-                }</div>`
-              : discovered
-                  .map(
-                    (m) => `<button type="button" class="model-row ${focusedModel?.path === m.path ? "active" : ""}" data-select-gguf="${esc(m.path)}">
-                      <div class="model-row-top">
-                        <span class="model-row-name">${esc(m.name)}</span>
-                        <span class="residency-tag ${residencyClass(m.residency_policy)}">${esc(residencyLabel(m.residency_policy))}</span>
-                      </div>
-                      <div class="model-row-meta">
-                        <span>${esc(m.family || m.architecture || "unknown")}</span>
-                        <span>${esc(m.quant_summary || "unknown")}</span>
-                        <span>${fmtBytes(m.file_size_bytes)}</span>
-                      </div>
-                    </button>`,
-                  )
-                  .join("")
-          }
-        </div>
-        <div class="model-meta-card">
-          ${
-            focusedModel
-              ? `<div style="font-weight:600;font-size:12px;word-break:break-word;">${esc(focusedModel.name)}</div>
-                <div class="model-meta-row"><span>Family</span><span>${esc(focusedModel.family || focusedModel.architecture)}</span></div>
-                <div class="model-meta-row"><span>Quant</span><span>${esc(focusedModel.quant_summary || "--")}</span></div>
-                <div class="model-meta-row"><span>Context</span><span>${fmtNum(focusedModel.context_length)}</span></div>
-                <div class="model-meta-row"><span>Layers</span><span>${focusedModel.layer_count}</span></div>
-                ${focusedModel.expert_count > 0 ? `<div class="model-meta-row"><span>Experts</span><span>${focusedModel.expert_used_count}/${focusedModel.expert_count}</span></div>` : ""}
-                ${focusedModel.ssm_state_size > 0 ? `<div class="model-meta-row"><span>SSM state</span><span>${fmtNum(focusedModel.ssm_state_size)}</span></div>` : ""}
-                <div class="model-meta-row"><span>Residency</span><span>${esc(residencyLabel(focusedModel.residency_policy))}</span></div>
-                <div class="mem-plan">
-                  <div class="model-meta-row"><span>Memory plan</span><span>${totalRamBytes ? `vs ${fmtBytes(totalRamBytes)}` : "estimated"}</span></div>
-                  <div class="mem-plan-bar" aria-label="Memory plan breakdown">
-                    <span class="mem-seg-weights" style="width:${segPct(focusedModel.file_size_bytes)}%;" title="Weights ${fmtBytes(focusedModel.file_size_bytes)}"></span>
-                    <span class="mem-seg-kv" style="width:${segPct(focusedModel.kv_bytes_estimate)}%;" title="KV Cache ${fmtBytes(focusedModel.kv_bytes_estimate)}"></span>
-                    ${focusedModel.recurrent_bytes_estimate > 0 ? `<span class="mem-seg-rec" style="width:${segPct(focusedModel.recurrent_bytes_estimate)}%;" title="Recurrent ${fmtBytes(focusedModel.recurrent_bytes_estimate)}"></span>` : ""}
-                    <span class="mem-seg-reserve" style="width:${segPct(focusedModel.reserve_bytes)}%;" title="OS Reserve ${fmtBytes(focusedModel.reserve_bytes)}"></span>
-                  </div>
-                  <div class="mem-legend">
-                    <span class="mem-legend-item"><span class="mem-swatch mem-seg-weights" aria-hidden="true"></span>Weights ${fmtBytes(focusedModel.file_size_bytes)}</span>
-                    <span class="mem-legend-item"><span class="mem-swatch mem-seg-kv" aria-hidden="true"></span>KV ${fmtBytes(focusedModel.kv_bytes_estimate)}</span>
-                    <span class="mem-legend-item"><span class="mem-swatch mem-seg-rec" aria-hidden="true"></span>Rec ${fmtBytes(focusedModel.recurrent_bytes_estimate)}</span>
-                    <span class="mem-legend-item"><span class="mem-swatch mem-seg-reserve" aria-hidden="true"></span>Reserve ${fmtBytes(focusedModel.reserve_bytes)}</span>
-                  </div>
-                </div>
-                <button type="button" class="btn btn-primary" id="btn-activate-gguf" data-path="${esc(focusedModel.path)}" style="margin-top:auto;">Activate in harness</button>`
-              : `<div class="state-msg">Select a scanned GGUF model to inspect its architecture and memory plan.</div>`
-          }
-        </div>
-      </div>
-      <div class="modal-actions" style="justify-content:space-between;">
-        <button type="button" class="btn" id="btn-manage-models">Engine settings</button>
-        <button type="button" class="btn" id="btn-modal-cancel">Close</button>
-      </div>
-    </div></div>`;
-  }
-
-  if (state.modal === "files") {
-    const list = state.files.filter((f) => !state.modalQuery || f.toLowerCase().includes(state.modalQuery.toLowerCase())).slice(0, 80);
-    return `<div class="modal-backdrop" id="modal-close"><div class="modal" role="dialog" aria-modal="true" aria-label="Attach file">
-      <h2>Attach project file</h2>
-      <div class="field"><label class="sr-only" for="modal-query">Filter project files</label><input id="modal-query" placeholder="Filter project files..." value="${esc(state.modalQuery)}" /></div>
-      <div class="palette-list">
-        ${
-          state.filesLoading
-            ? `<div class="state-msg">Loading project files...</div>`
-            : state.filesError
-            ? `<div class="state-msg err">Could not load files: ${esc(state.filesError)}. Verify ditchd is running.</div>`
-            : list.length === 0
-            ? `<div class="state-msg">${state.modalQuery ? `No files match "${esc(state.modalQuery)}".` : "No files found in workspace root."}</div>`
-            : list.map((f) => `<button type="button" class="palette-item" data-file="${esc(f)}"><span style="font-family:var(--font-mono);font-size:12px;">${esc(f)}</span></button>`).join("")
-        }
-      </div>
-      <div class="modal-actions"><button type="button" class="btn" id="btn-modal-cancel">Close</button></div>
-    </div></div>`;
-  }
-
-  return `<div class="modal-backdrop" id="modal-close"><div class="modal" role="dialog" aria-modal="true" aria-label="Projects">
-    <h2>Projects & Workspaces</h2>
-    <div class="palette-list">
-      ${state.projects.length === 0 ? `<div class="state-msg">No saved projects yet. Add an absolute folder path below.</div>` : ""}
-      ${state.projects
-        .map(
-          (pr) => `<button type="button" class="palette-item" data-select-proj="${esc(pr.path)}">
-            <div><div style="font-weight:500;">${esc(pr.name)}</div><div style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">${esc(pr.path)}</div></div>
-            <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">${esc(pr.is_git ? pr.branch || "git" : "No Git")}</span>
-          </button>`,
-        )
-        .join("")}
-    </div>
-    <div class="field">
-      <label for="new-proj-path">Add project folder path</label>
-      <div style="display:flex;gap:8px;">
-        <input id="new-proj-path" class="input" placeholder="/absolute/path/to/project" value="${esc(state.newProjectPath)}" />
-        <button type="button" class="btn btn-primary" id="btn-add-project">Add</button>
-      </div>
-    </div>
-    <div class="modal-actions"><button type="button" class="btn" id="btn-modal-cancel">Close</button></div>
-  </div></div>`;
-}
-
 function render() {
   applyTheme();
   const pendingApproval = state.approvals[0];
@@ -1668,7 +875,6 @@ function bindEvents() {
     el?.setSelectionRange(el.value.length, el.value.length);
   });
 
-  // Tabs & Sessions
   document.querySelectorAll<HTMLButtonElement>("[data-sid]").forEach((el) => {
     el.addEventListener("click", () => void selectSession(el.dataset.sid!));
   });
@@ -1694,7 +900,6 @@ function bindEvents() {
     });
   });
 
-  // Attachments
   document.querySelectorAll<HTMLButtonElement>("[data-rm-file]").forEach((el) => {
     el.addEventListener("click", () => {
       state.attachments = state.attachments.filter((f) => f !== el.dataset.rmFile);
@@ -1832,7 +1037,6 @@ function bindEvents() {
     render();
   });
 
-  // Inspector
   document.querySelectorAll<HTMLButtonElement>("[data-insp-tab]").forEach((el) => {
     el.addEventListener("click", async () => {
       state.inspectorTab = el.dataset.inspTab as InspectorTab;
@@ -1874,7 +1078,6 @@ function bindEvents() {
     render();
   });
 
-  // Terminal
   document.querySelectorAll<HTMLButtonElement>("[data-term-tab]").forEach((el) => {
     el.addEventListener("click", () => {
       state.activeTermId = el.dataset.termTab!;
@@ -1912,7 +1115,6 @@ function bindEvents() {
     (document.getElementById("terminal-input") as HTMLInputElement | null)?.focus();
   });
 
-  // Approvals
   const approval = state.approvals[0];
   if (approval) {
     document.getElementById("btn-allow-approval")?.addEventListener("click", async () => {
@@ -1927,7 +1129,6 @@ function bindEvents() {
     });
   }
 
-  // Modal controls
   document.getElementById("btn-modal-cancel")?.addEventListener("click", () => {
     state.modal = "none";
     render();
@@ -2014,7 +1215,6 @@ function bindEvents() {
     });
   });
 
-  // Projects
   document.querySelectorAll<HTMLButtonElement>("[data-select-proj]").forEach((el) => {
     el.addEventListener("click", async () => {
       const res = await api.selectProject(el.dataset.selectProj!);
@@ -2041,7 +1241,6 @@ function bindEvents() {
     }
   });
 
-  // Settings events
   document.querySelectorAll<HTMLButtonElement>("[data-set-tab]").forEach((el) => {
     el.addEventListener("click", async () => {
       state.settingsTab = el.dataset.setTab as SettingsTab;
@@ -2412,11 +1611,11 @@ function connectEvents() {
       if (msg.type === "message_delta" && msg.session_id === aid) {
         state.busy = true;
         state.streamingText += msg.delta;
-        patchLiveStreamDom();
+        patchLiveStreamDom(render);
       } else if (msg.type === "reasoning_delta" && msg.session_id === aid) {
         state.busy = true;
         state.streamingReasoning += msg.delta;
-        patchLiveStreamDom();
+        patchLiveStreamDom(render);
       } else if (msg.type === "tool_updated" && msg.session_id === aid) {
         state.liveTools.set(msg.tool_call_id, {
           id: msg.tool_call_id,
@@ -2426,7 +1625,7 @@ function connectEvents() {
           diff: msg.diff,
           duration_ms: msg.duration_ms,
         });
-        patchLiveStreamDom();
+        patchLiveStreamDom(render);
       } else if (msg.type === "message_completed" && aid && msg.session_id === aid) {
         state.busy = false;
         state.streamingText = "";

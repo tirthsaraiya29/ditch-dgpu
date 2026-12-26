@@ -1,0 +1,54 @@
+#version 450
+
+// Non-NVIDIA Vulkan compute shader for RMSNorm: out[i] = x[i] * rsqrt(mean(x^2) + eps) * weight[i].
+// Matches backends::cpu_rmsnorm.
+//
+// Bindings:
+//   0: Input vector x (float32, length n)
+//   1: Weight vector w (float32, length n)
+//   2: Output vector out_y (float32, length n)
+// Dispatch: (1, 1, 1)
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly buffer InputX {
+    float x[];
+};
+
+layout(std430, binding = 1) readonly buffer Weight {
+    float w[];
+};
+
+layout(std430, binding = 2) writeonly buffer OutputY {
+    float out_y[];
+};
+
+layout(push_constant) uniform PushConstants {
+    uint n;
+    float eps;
+} pc;
+
+shared float s_sum[128];
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    float ss = 0.0;
+    for (uint i = tid; i < pc.n; i += 128u) {
+        float v = x[i];
+        ss += v * v;
+    }
+
+    s_sum[tid] = ss;
+    barrier();
+    for (uint stride = 64u; stride > 0u; stride >>= 1u) {
+        if (tid < stride) {
+            s_sum[tid] += s_sum[tid + stride];
+        }
+        barrier();
+    }
+
+    float inv = inversesqrt(s_sum[0] / float(pc.n) + pc.eps);
+    for (uint i = tid; i < pc.n; i += 128u) {
+        out_y[i] = x[i] * inv * w[i];
+    }
+}

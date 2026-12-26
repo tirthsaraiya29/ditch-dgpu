@@ -1,8 +1,9 @@
 use crate::auth::AuthStore;
 use ditch_core::{
-    AgentHost, AgentMode, InferenceClient, InferenceConfig, PendingApproval, ProviderEntry,
-    RuntimeConfigView, ServerEvent, SessionStore, TelemetryCollector, ToolExecutor,
+    AgentHost, AgentMode, InferenceClient, InferenceConfig, NativeEngine, PendingApproval,
+    ProviderEntry, RuntimeConfigView, ServerEvent, SessionStore, TelemetryCollector, ToolExecutor,
 };
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -13,7 +14,8 @@ use tokio::sync::{broadcast, oneshot, Mutex, RwLock};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct RuntimeConfig {
     pub api_base: String,
     pub model: String,
@@ -84,6 +86,12 @@ impl RuntimeConfig {
     }
 }
 
+impl Default for RuntimeConfig {
+    fn default() -> Self {
+        Self::from_env()
+    }
+}
+
 pub fn default_providers(_api_base: &str, model: &str, _has_api_key: bool) -> Vec<ProviderEntry> {
     vec![ProviderEntry {
         id: "ditch-engine".into(),
@@ -111,6 +119,8 @@ pub struct AppState {
     pub projects: Arc<RwLock<Vec<PathBuf>>>,
     pub providers: Arc<RwLock<Vec<ProviderEntry>>>,
     pub config: Arc<RwLock<RuntimeConfig>>,
+    pub config_path: PathBuf,
+    pub engine: Arc<Mutex<Option<NativeEngine>>>,
     pub auth: Arc<Mutex<AuthStore>>,
     pub telemetry: Arc<Mutex<TelemetryCollector>>,
     pub events: broadcast::Sender<ServerEvent>,

@@ -1,0 +1,76 @@
+#version 450
+#extension GL_EXT_shader_8bit_storage : require
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+
+// Non-NVIDIA Vulkan compute shader for Q8_0 matrix-vector multiply.
+// Matches GgufBlockQ8_0 (34 bytes: fp16 d, int8 qs[32]).
+// One workgroup computes one output row: y[row] = dot(W[row], x).
+//
+// Bindings:
+//   0: Weights buffer (raw bytes, packed 34-byte GgufBlockQ8_0 blocks)
+//   1: Input vector x (float32, length cols)
+//   2: Output vector y (float32, length rows)
+// Dispatch: (rows, 1, 1)
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly buffer Weights {
+    uint8_t w_bytes[];
+};
+
+layout(std430, binding = 1) readonly buffer InputX {
+    float x[];
+};
+
+layout(std430, binding = 2) writeonly buffer OutputY {
+    float y[];
+};
+
+layout(push_constant) uniform PushConstants {
+    uint rows;
+    uint cols; // Must be a multiple of 32.
+} pc;
+
+shared float s_partial[64];
+
+float load_f16(uint byte_offset) {
+    uint lo = uint(w_bytes[byte_offset]);
+    uint hi = uint(w_bytes[byte_offset + 1u]);
+    return unpackHalf2x16(lo | (hi << 8u)).x;
+}
+
+void main() {
+    uint row = gl_WorkGroupID.x;
+    if (row >= pc.rows) return;
+
+    uint tid = gl_LocalInvocationID.x;
+    uint blocks_per_row = pc.cols / 32u;
+    uint row_byte_base = row * blocks_per_row * 34u;
+
+    float acc = 0.0;
+    for (uint b = tid; b < blocks_per_row; b += 64u) {
+        uint off = row_byte_base + b * 34u;
+        float d = load_f16(off);
+        uint x_base = b * 32u;
+        float block_sum = 0.0;
+        for (uint i = 0u; i < 32u; ++i) {
+            block_sum += float(int8_t(w_bytes[off + 2u + i])) * x[x_base + i];
+        }
+        acc += block_sum * d;
+    }
+
+    s_partial[tid] = acc;
+    barrier();
+    for (uint stride = 32u; stride > 0u; stride >>= 1u) {
+        if (tid < stride) {
+            s_partial[tid] += s_partial[tid + stride];
+        }
+        barrier();
+    }
+
+    if (tid == 0u) {
+        y[row] = s_partial[0];
+    }
+}

@@ -66,6 +66,60 @@ struct DitchEngineTelemetryC {
     bottleneck: *const c_char,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct DitchModelProbeC {
+    gguf_version: u32,
+    context_length: u32,
+    layer_count: u32,
+    embedding_dim: u32,
+    head_count: u32,
+    kv_head_count: u32,
+    expert_count: u32,
+    expert_used_count: u32,
+    sliding_window: u32,
+    ssm_state_size: u32,
+    vocab_size: u32,
+    family: u32,
+    residency_policy: u32,
+    fits_in_ram: u32,
+    file_size_bytes: u64,
+    weights_bytes: u64,
+    kv_bytes_estimate: u64,
+    recurrent_bytes_estimate: u64,
+    reserve_bytes: u64,
+    architecture: [c_char; 64],
+    name: [c_char; 128],
+    family_name: [c_char; 32],
+}
+
+impl Default for DitchModelProbeC {
+    fn default() -> Self {
+        unsafe { std::mem::zeroed() }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct DitchHwDetailsC {
+    physical_cores: u32,
+    logical_cores: u32,
+    has_f16c: u8,
+    has_avx2: u8,
+    has_avx512: u8,
+    has_neon: u8,
+    has_vulkan: u8,
+    reserved: [u8; 3],
+    vulkan_memory_bytes: u64,
+    vulkan_device: [c_char; 128],
+}
+
+impl Default for DitchHwDetailsC {
+    fn default() -> Self {
+        unsafe { std::mem::zeroed() }
+    }
+}
+
 enum DitchEngineOpaque {}
 
 extern "C" {
@@ -75,6 +129,16 @@ extern "C" {
     fn ditch_engine_destroy(engine: *mut DitchEngineOpaque);
     fn ditch_engine_memory_stats(engine: *const DitchEngineOpaque, out: *mut DitchMemoryStatsC) -> c_int;
     fn ditch_engine_get_telemetry(engine: *const DitchEngineOpaque, out: *mut DitchEngineTelemetryC) -> c_int;
+    fn ditch_engine_set_power_mode(engine: *mut DitchEngineOpaque, mode: c_int) -> c_int;
+    fn ditch_engine_probe_gguf_header(
+        data: *const u8,
+        size: usize,
+        file_size_bytes: u64,
+        avail_ram_bytes: u64,
+        reserve_bytes: u64,
+        out: *mut DitchModelProbeC,
+    ) -> c_int;
+    fn ditch_engine_get_hardware_details(out: *mut DitchHwDetailsC) -> c_int;
     fn ditch_status_str(status: c_int) -> *const c_char;
 }
 
@@ -118,6 +182,45 @@ pub struct NativeTelemetry {
     pub npu_ns: u64,
     pub sync_ns: u64,
     pub bottleneck: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct NativeHwDetails {
+    pub physical_cores: u32,
+    pub logical_cores: u32,
+    pub has_f16c: bool,
+    pub has_avx2: bool,
+    pub has_avx512: bool,
+    pub has_neon: bool,
+    pub has_vulkan: bool,
+    pub vulkan_memory_bytes: u64,
+    pub vulkan_device: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct NativeModelProbe {
+    pub gguf_version: u32,
+    pub context_length: u32,
+    pub layer_count: u32,
+    pub embedding_dim: u32,
+    pub head_count: u32,
+    pub kv_head_count: u32,
+    pub expert_count: u32,
+    pub expert_used_count: u32,
+    pub sliding_window: u32,
+    pub ssm_state_size: u32,
+    pub vocab_size: u32,
+    pub family: u32,
+    pub residency_policy: u32,
+    pub fits_in_ram: bool,
+    pub file_size_bytes: u64,
+    pub weights_bytes: u64,
+    pub kv_bytes_estimate: u64,
+    pub recurrent_bytes_estimate: u64,
+    pub reserve_bytes: u64,
+    pub architecture: String,
+    pub name: String,
+    pub family_name: String,
 }
 
 pub struct NativeEngine {
@@ -169,6 +272,23 @@ fn power_mode_name(code: c_int) -> &'static str {
     }
 }
 
+fn parse_power_mode(power_mode: &str) -> Result<c_int> {
+    match power_mode {
+        "performance" => Ok(0),
+        "balanced" => Ok(1),
+        "battery" => Ok(2),
+        "quiet" => Ok(3),
+        other => bail!("invalid power_mode: {other}"),
+    }
+}
+
+fn fixed_cstr(buf: &[c_char]) -> String {
+    // C API guarantees NUL-termination via copy_cstr.
+    unsafe { CStr::from_ptr(buf.as_ptr()) }
+        .to_string_lossy()
+        .into_owned()
+}
+
 impl NativeEngine {
     pub fn probe_capabilities() -> Result<NativeCapabilities> {
         let mut raw = DitchCapabilitiesC::default();
@@ -191,16 +311,75 @@ impl NativeEngine {
         })
     }
 
+    pub fn hardware_details() -> Result<NativeHwDetails> {
+        let mut raw = DitchHwDetailsC::default();
+        let st = unsafe { ditch_engine_get_hardware_details(&mut raw) };
+        if st != 0 {
+            bail!("ditch_engine_get_hardware_details failed: {}", status_message(st));
+        }
+        Ok(NativeHwDetails {
+            physical_cores: raw.physical_cores,
+            logical_cores: raw.logical_cores,
+            has_f16c: raw.has_f16c != 0,
+            has_avx2: raw.has_avx2 != 0,
+            has_avx512: raw.has_avx512 != 0,
+            has_neon: raw.has_neon != 0,
+            has_vulkan: raw.has_vulkan != 0,
+            vulkan_memory_bytes: raw.vulkan_memory_bytes,
+            vulkan_device: fixed_cstr(&raw.vulkan_device),
+        })
+    }
+
+    pub fn probe_gguf_header(
+        data: &[u8],
+        file_size_bytes: u64,
+        avail_ram_bytes: u64,
+        reserve_bytes: u64,
+    ) -> Result<NativeModelProbe> {
+        let mut raw = DitchModelProbeC::default();
+        let st = unsafe {
+            ditch_engine_probe_gguf_header(
+                data.as_ptr(),
+                data.len(),
+                file_size_bytes,
+                avail_ram_bytes,
+                reserve_bytes,
+                &mut raw,
+            )
+        };
+        if st != 0 {
+            bail!("ditch_engine_probe_gguf_header failed: {}", status_message(st));
+        }
+        Ok(NativeModelProbe {
+            gguf_version: raw.gguf_version,
+            context_length: raw.context_length,
+            layer_count: raw.layer_count,
+            embedding_dim: raw.embedding_dim,
+            head_count: raw.head_count,
+            kv_head_count: raw.kv_head_count,
+            expert_count: raw.expert_count,
+            expert_used_count: raw.expert_used_count,
+            sliding_window: raw.sliding_window,
+            ssm_state_size: raw.ssm_state_size,
+            vocab_size: raw.vocab_size,
+            family: raw.family,
+            residency_policy: raw.residency_policy,
+            fits_in_ram: raw.fits_in_ram != 0,
+            file_size_bytes: raw.file_size_bytes,
+            weights_bytes: raw.weights_bytes,
+            kv_bytes_estimate: raw.kv_bytes_estimate,
+            recurrent_bytes_estimate: raw.recurrent_bytes_estimate,
+            reserve_bytes: raw.reserve_bytes,
+            architecture: fixed_cstr(&raw.architecture),
+            name: fixed_cstr(&raw.name),
+            family_name: fixed_cstr(&raw.family_name),
+        })
+    }
+
     pub fn new(dory_loops: u8, power_mode: &str, backend: &str, memory_reserve_mb: Option<u64>) -> Result<Self> {
         let mut cfg = unsafe { ditch_default_config() };
         cfg.dory_loop_count = dory_loops;
-        cfg.power_mode = match power_mode {
-            "performance" => 0,
-            "balanced" => 1,
-            "battery" => 2,
-            "quiet" => 3,
-            other => bail!("invalid power_mode: {other}"),
-        };
+        cfg.power_mode = parse_power_mode(power_mode)?;
         cfg.backend = match backend {
             "auto" => 0,
             "cpu" => 1,
@@ -236,6 +415,15 @@ impl NativeEngine {
             peak_bytes: raw.peak_bytes,
             active_allocations: raw.active_allocations,
         })
+    }
+
+    pub fn set_power_mode(&mut self, power_mode: &str) -> Result<()> {
+        let mode = parse_power_mode(power_mode)?;
+        let st = unsafe { ditch_engine_set_power_mode(self.ptr, mode) };
+        if st != 0 {
+            bail!("ditch_engine_set_power_mode failed: {}", status_message(st));
+        }
+        Ok(())
     }
 
     pub fn telemetry(&self) -> Result<NativeTelemetry> {
@@ -300,5 +488,61 @@ mod tests {
         assert!(NativeEngine::new(0, "balanced", "auto", None).is_err());
         assert!(NativeEngine::new(5, "balanced", "auto", None).is_err());
         assert!(NativeEngine::new(1, "balanced", "cuda", None).is_err());
+    }
+
+    #[test]
+    fn v2_abi_struct_layouts_match_c_header() {
+        assert_eq!(std::mem::size_of::<DitchModelProbeC>(), 320);
+        assert_eq!(std::mem::align_of::<DitchModelProbeC>(), 8);
+        assert_eq!(std::mem::offset_of!(DitchModelProbeC, file_size_bytes), 56);
+        assert_eq!(std::mem::offset_of!(DitchModelProbeC, architecture), 96);
+        assert_eq!(std::mem::offset_of!(DitchModelProbeC, name), 160);
+        assert_eq!(std::mem::offset_of!(DitchModelProbeC, family_name), 288);
+
+        assert_eq!(std::mem::size_of::<DitchHwDetailsC>(), 152);
+        assert_eq!(std::mem::align_of::<DitchHwDetailsC>(), 8);
+        assert_eq!(std::mem::offset_of!(DitchHwDetailsC, has_f16c), 8);
+        assert_eq!(std::mem::offset_of!(DitchHwDetailsC, vulkan_memory_bytes), 16);
+        assert_eq!(std::mem::offset_of!(DitchHwDetailsC, vulkan_device), 24);
+    }
+
+    #[test]
+    fn v2_hardware_details_power_mode_and_gguf_probe() {
+        let hw = NativeEngine::hardware_details().unwrap();
+        assert!(hw.physical_cores >= 1);
+        assert!(hw.logical_cores >= hw.physical_cores);
+
+        let mut engine = NativeEngine::new(1, "balanced", "auto", Some(256)).unwrap();
+        engine.set_power_mode("quiet").unwrap();
+        assert_eq!(engine.telemetry().unwrap().power_mode, "quiet");
+        assert!(engine.set_power_mode("turbo").is_err());
+
+        let mut gguf = Vec::new();
+        let push_str = |b: &mut Vec<u8>, s: &str| {
+            b.extend_from_slice(&(s.len() as u64).to_le_bytes());
+            b.extend_from_slice(s.as_bytes());
+        };
+        gguf.extend_from_slice(&0x4655_4747u32.to_le_bytes());
+        gguf.extend_from_slice(&3u32.to_le_bytes());
+        gguf.extend_from_slice(&0u64.to_le_bytes());
+        gguf.extend_from_slice(&2u64.to_le_bytes());
+        push_str(&mut gguf, "general.architecture");
+        gguf.extend_from_slice(&8u32.to_le_bytes());
+        push_str(&mut gguf, "qwen3");
+        push_str(&mut gguf, "general.name");
+        gguf.extend_from_slice(&8u32.to_le_bytes());
+        push_str(&mut gguf, "qwen3-probe");
+
+        let probe = NativeEngine::probe_gguf_header(
+            &gguf,
+            gguf.len() as u64,
+            16 * 1024 * 1024 * 1024,
+            512 * 1024 * 1024,
+        )
+        .unwrap();
+        assert_eq!(probe.gguf_version, 3);
+        assert_eq!(probe.architecture, "qwen3");
+        assert_eq!(probe.name, "qwen3-probe");
+        assert!(probe.fits_in_ram);
     }
 }
