@@ -207,10 +207,24 @@ static void detect_simd(HardwareInfo& info) noexcept {
 }
 
 HardwareInfo probe_hardware() noexcept {
-    HardwareInfo info;
-    unsigned hw = std::thread::hardware_concurrency();
-    info.logical_cores = hw > 0 ? hw : 1u;
-    info.physical_cores = detect_physical_cores(info.logical_cores);
+    static const HardwareInfo base = []() {
+        HardwareInfo info;
+        unsigned hw = std::thread::hardware_concurrency();
+        info.logical_cores = hw > 0 ? hw : 1u;
+        info.physical_cores = detect_physical_cores(info.logical_cores);
+        detect_simd(info);
+#if defined(DITCH_ENABLE_VULKAN)
+        info.has_vulkan = true;
+#endif
+#if defined(DITCH_ENABLE_MLX)
+        info.has_mlx = true;
+#endif
+#if defined(DITCH_ENABLE_NPU)
+        info.has_npu = false; /* Hardware-verified NPU runtime required before reporting true. */
+#endif
+        return info;
+    }();
+    HardwareInfo info = base;
 
 #if defined(_WIN32)
     MEMORYSTATUSEX ms{};
@@ -246,16 +260,6 @@ HardwareInfo probe_hardware() noexcept {
         info.available_ram_bytes = static_cast<uint64_t>(avail) * static_cast<uint64_t>(page_size);
     }
 #endif
-#endif
-    detect_simd(info);
-#if defined(DITCH_ENABLE_VULKAN)
-    info.has_vulkan = true;
-#endif
-#if defined(DITCH_ENABLE_MLX)
-    info.has_mlx = true;
-#endif
-#if defined(DITCH_ENABLE_NPU)
-    info.has_npu = false; /* Hardware-verified NPU runtime required before reporting true. */
 #endif
     return info;
 }

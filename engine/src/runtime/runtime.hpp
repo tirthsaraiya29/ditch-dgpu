@@ -24,6 +24,7 @@ struct LoadedModel {
     ditch::model::ModelManifest manifest;
     ditch::cache::KvQuantMode kv_mode = ditch::cache::KvQuantMode::F32;
     uint32_t loaded_max_context = 0;
+    bool in_ram = false;
     std::string loaded_model_path;
 };
 
@@ -47,6 +48,7 @@ struct ditch_engine {
     std::shared_ptr<const ditch::runtime::LoadedModel> active_model;
     std::string last_load_error;
     std::atomic<bool> model_loaded{false};
+    std::atomic<bool> model_in_ram{false};
 };
 
 struct ditch_session {

@@ -20,6 +20,8 @@ public:
 
     ditch_status_t open(const std::string& path, bool sequential = false) noexcept;
     void close() noexcept;
+    void advise_willneed() const noexcept;
+    void prefault_pages() const noexcept;
 
     const uint8_t* data() const noexcept { return data_; }
     size_t size() const noexcept { return size_; }

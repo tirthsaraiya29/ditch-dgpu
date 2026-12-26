@@ -142,6 +142,34 @@ void MmapFile::close() noexcept {
     size_ = 0;
 }
 
+void MmapFile::advise_willneed() const noexcept {
+#if !defined(_WIN32) && defined(MADV_WILLNEED)
+    if (data_ && size_ > 0) {
+        ::madvise(const_cast<uint8_t*>(data_), size_, MADV_WILLNEED);
+    }
+#endif
+}
+
+void MmapFile::prefault_pages() const noexcept {
+    if (!data_ || size_ == 0) {
+        return;
+    }
+    advise_willneed();
+    size_t step = 4096;
+#if !defined(_WIN32)
+    long ps = ::sysconf(_SC_PAGESIZE);
+    if (ps > 0) {
+        step = static_cast<size_t>(ps);
+    }
+#endif
+    volatile uint8_t sink = 0;
+    for (size_t off = 0; off < size_; off += step) {
+        sink ^= data_[off];
+    }
+    sink ^= data_[size_ - 1];
+    (void)sink;
+}
+
 const uint8_t* MmapFile::slice(uint64_t offset, uint64_t len) const noexcept {
     if (!data_ || offset > static_cast<uint64_t>(size_) || len > static_cast<uint64_t>(size_) - offset) {
         return nullptr;

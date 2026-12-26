@@ -20,7 +20,7 @@ ditch_engine_config_t ditch_default_config(void) {
     cfg.memory_reserve_bytes = 512ull * 1024ull * 1024ull;
     cfg.kv_cache_budget_bytes = 256ull * 1024ull * 1024ull;
     cfg.dory_loop_count = 1;
-    cfg.allow_ssd_stream = 1;
+    cfg.allow_ssd_stream = 0;
     return cfg;
 }
 
@@ -90,7 +90,9 @@ ditch_status_t ditch_engine_get_telemetry(const ditch_engine_t* engine, ditch_en
         ? engine->config.max_threads
         : ditch::backends::recommended_threads(engine->hw.physical_cores, engine->config.power_mode);
     out->dory_loop_count = engine->config.dory_loop_count;
-    out->ssd_stream_enabled = engine->config.allow_ssd_stream;
+    out->ssd_stream_enabled = engine->model_loaded.load(std::memory_order_acquire)
+        ? (engine->model_in_ram.load(std::memory_order_acquire) ? 0 : engine->config.allow_ssd_stream)
+        : engine->config.allow_ssd_stream;
 
     ditch::runtime::StageTimings tm{};
     tm.io_ns = engine->io_ns.load(std::memory_order_acquire);
@@ -385,9 +387,20 @@ ditch_status_t ditch_engine_load_model(
     loaded->loaded_max_context = target_ctx;
     loaded->loaded_model_path = model_path;
 
+    // Load model pages into RAM when it fits within available memory minus reserve.
+    const auto hw = ditch::core::probe_hardware();
+    const uint64_t reserve = engine->config.memory_reserve_bytes;
+    const uint64_t avail = hw.available_ram_bytes > reserve ? (hw.available_ram_bytes - reserve) : 0;
+    const bool fits_in_ram = (avail > 0 && static_cast<uint64_t>(loaded->mmap_file->size()) <= avail);
+    if (fits_in_ram) {
+        loaded->mmap_file->prefault_pages();
+    }
+    loaded->in_ram = fits_in_ram;
+
     std::lock_guard<std::mutex> lock(engine->model_mu);
     engine->active_model = std::move(loaded);
     engine->last_load_error.clear();
+    engine->model_in_ram.store(fits_in_ram, std::memory_order_release);
     engine->model_loaded.store(true, std::memory_order_release);
     copy_cstr(err_buf, err_cap, "");
     return DITCH_OK;
@@ -397,6 +410,7 @@ ditch_status_t ditch_engine_unload_model(ditch_engine_t* engine) {
     if (!engine) return DITCH_ERR_INVALID_ARG;
     std::lock_guard<std::mutex> lock(engine->model_mu);
     engine->model_loaded.store(false, std::memory_order_release);
+    engine->model_in_ram.store(false, std::memory_order_release);
     engine->active_model.reset();
     engine->last_load_error.clear();
     return DITCH_OK;
