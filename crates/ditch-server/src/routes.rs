@@ -13,10 +13,10 @@ use axum::{
     Json, Router,
 };
 use ditch_core::{
-    git_diff_path, git_info, git_init, run_agent_turn, workspace_status, write_agents_md,
-    AgentMode, FileDiff, HealthResponse, Message, MessageRole, PairingCompleteRequest,
-    PendingApproval, ProjectEntry, ProviderEntry, ServerEvent, Session, ToolAction,
-    PROTOCOL_MAJOR, PROTOCOL_MINOR,
+    git_diff_path, git_info, git_init, probe_gguf_file, run_agent_turn, scan_models_dir,
+    workspace_status, write_agents_md, AgentMode, FileDiff, HealthResponse, Message, MessageRole,
+    PairingCompleteRequest, PendingApproval, ProjectEntry, ProviderEntry, ServerEvent, Session,
+    ToolAction, PROTOCOL_MAJOR, PROTOCOL_MINOR,
 };
 use futures_util::{stream, StreamExt};
 use serde::Deserialize;
@@ -50,6 +50,8 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/v1/sessions/{id}/context", get(session_context))
         .route("/v1/sessions/{id}/compact", post(compact_session))
         .route("/v1/models", get(list_models))
+        .route("/v1/models/dir", get(get_models_dir).post(set_models_dir))
+        .route("/v1/models/select", post(select_model))
         .route("/v1/providers", get(list_providers).post(upsert_provider))
         .route("/v1/config", get(get_config).patch(update_config))
         .route("/v1/telemetry", get(get_telemetry))
@@ -503,6 +505,12 @@ async fn session_diff(
     Json(diffs).into_response()
 }
 
+fn available_ram_bytes() -> u64 {
+    ditch_core::NativeEngine::probe_capabilities()
+        .map(|c| c.available_ram_bytes)
+        .unwrap_or(0)
+}
+
 async fn list_models(
     State(state): State<AppState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -512,6 +520,36 @@ async fn list_models(
         return resp;
     }
     let cfg = state.config.read().await.clone();
+    let reserve_bytes = cfg.memory_reserve_mb.saturating_mul(1024 * 1024);
+    if let Some(ref dir) = cfg.models_dir {
+        let dir_path = PathBuf::from(dir);
+        let avail = available_ram_bytes();
+        return match tokio::task::spawn_blocking(move || scan_models_dir(&dir_path, avail, reserve_bytes)).await {
+            Ok(Ok(models)) => Json(serde_json::json!({
+                "active_model": cfg.model,
+                "endpoint": cfg.api_base,
+                "context_limit": cfg.context_limit,
+                "models_dir": cfg.models_dir,
+                "selected_model_path": cfg.selected_model_path,
+                "kv_quant": cfg.kv_quant,
+                "models": models,
+            }))
+            .into_response(),
+            Ok(Err(err)) => Json(serde_json::json!({
+                "active_model": cfg.model,
+                "endpoint": cfg.api_base,
+                "context_limit": cfg.context_limit,
+                "models_dir": cfg.models_dir,
+                "selected_model_path": cfg.selected_model_path,
+                "kv_quant": cfg.kv_quant,
+                "models": [],
+                "error": format!("{err:#}"),
+            }))
+            .into_response(),
+            Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
+        };
+    }
+
     let Ok(client) = state.inference_client(&cfg) else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "invalid inference client config").into_response();
     };
@@ -520,6 +558,9 @@ async fn list_models(
             "active_model": cfg.model,
             "endpoint": cfg.api_base,
             "context_limit": cfg.context_limit,
+            "models_dir": cfg.models_dir,
+            "selected_model_path": cfg.selected_model_path,
+            "kv_quant": cfg.kv_quant,
             "models": models
         }))
         .into_response(),
@@ -529,12 +570,152 @@ async fn list_models(
                 "active_model": cfg.model,
                 "endpoint": cfg.api_base,
                 "context_limit": cfg.context_limit,
+                "models_dir": cfg.models_dir,
+                "selected_model_path": cfg.selected_model_path,
+                "kv_quant": cfg.kv_quant,
                 "models": [],
                 "error": format!("{err:#}")
             })),
         )
             .into_response(),
     }
+}
+
+async fn get_models_dir(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(resp) = authorize(&state, addr, &headers).await {
+        return resp;
+    }
+    let cfg = state.config.read().await.clone();
+    let Some(ref dir) = cfg.models_dir else {
+        return Json(serde_json::json!({
+            "models_dir": null,
+            "selected_model_path": cfg.selected_model_path,
+            "models": [],
+        }))
+        .into_response();
+    };
+    let dir_path = PathBuf::from(dir);
+    let avail = available_ram_bytes();
+    let reserve_bytes = cfg.memory_reserve_mb.saturating_mul(1024 * 1024);
+    match tokio::task::spawn_blocking(move || scan_models_dir(&dir_path, avail, reserve_bytes)).await {
+        Ok(Ok(models)) => Json(serde_json::json!({
+            "models_dir": cfg.models_dir,
+            "selected_model_path": cfg.selected_model_path,
+            "models": models,
+        }))
+        .into_response(),
+        Ok(Err(err)) => Json(serde_json::json!({
+            "models_dir": cfg.models_dir,
+            "selected_model_path": cfg.selected_model_path,
+            "models": [],
+            "error": format!("{err:#}"),
+        }))
+        .into_response(),
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ModelPathBody {
+    path: String,
+}
+
+async fn set_models_dir(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<ModelPathBody>,
+) -> Response {
+    if let Err(resp) = authorize(&state, addr, &headers).await {
+        return resp;
+    }
+    let trimmed = body.path.trim();
+    if trimmed.is_empty() {
+        return (StatusCode::BAD_REQUEST, "path must not be empty").into_response();
+    }
+    let canonical = match std::fs::canonicalize(trimmed) {
+        Ok(p) if p.is_dir() => p,
+        Ok(_) => return (StatusCode::BAD_REQUEST, "path is not a directory").into_response(),
+        Err(err) => return (StatusCode::BAD_REQUEST, format!("invalid models directory: {err}")).into_response(),
+    };
+    let reserve_bytes = state.config.read().await.memory_reserve_mb.saturating_mul(1024 * 1024);
+    let avail = available_ram_bytes();
+    let scan_path = canonical.clone();
+    let models = match tokio::task::spawn_blocking(move || scan_models_dir(&scan_path, avail, reserve_bytes)).await {
+        Ok(Ok(m)) => m,
+        Ok(Err(err)) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}")).into_response();
+        }
+        Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
+    };
+    let canonical_str = canonical.display().to_string();
+    state.config.write().await.models_dir = Some(canonical_str.clone());
+    Json(serde_json::json!({
+        "models_dir": canonical_str,
+        "models": models,
+    }))
+    .into_response()
+}
+
+async fn select_model(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<ModelPathBody>,
+) -> Response {
+    if let Err(resp) = authorize(&state, addr, &headers).await {
+        return resp;
+    }
+    let (models_dir, reserve_bytes) = {
+        let cfg = state.config.read().await;
+        (cfg.models_dir.clone(), cfg.memory_reserve_mb.saturating_mul(1024 * 1024))
+    };
+    let Some(models_dir) = models_dir else {
+        return (StatusCode::BAD_REQUEST, "models_dir is not configured").into_response();
+    };
+    let Ok(canonical_dir) = std::fs::canonicalize(&models_dir) else {
+        return (StatusCode::BAD_REQUEST, "configured models_dir does not exist").into_response();
+    };
+    let raw_path = PathBuf::from(body.path.trim());
+    let candidate = if raw_path.is_absolute() {
+        raw_path
+    } else {
+        canonical_dir.join(raw_path)
+    };
+    let canonical_model = match std::fs::canonicalize(&candidate) {
+        Ok(p) => p,
+        Err(err) => return (StatusCode::BAD_REQUEST, format!("invalid model path: {err}")).into_response(),
+    };
+    // Enforce strict containment so traversal or escaping symlinks cannot select arbitrary files.
+    if !canonical_model.starts_with(&canonical_dir) {
+        return (StatusCode::FORBIDDEN, "model path escapes configured models_dir").into_response();
+    }
+    if !canonical_model.is_file() {
+        return (StatusCode::BAD_REQUEST, "selected path is not a file").into_response();
+    }
+    let avail = available_ram_bytes();
+    let probe_path = canonical_model.clone();
+    let model_info = match tokio::task::spawn_blocking(move || probe_gguf_file(&probe_path, avail, reserve_bytes)).await {
+        Ok(Ok(info)) => info,
+        Ok(Err(err)) => return (StatusCode::BAD_REQUEST, format!("{err:#}")).into_response(),
+        Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
+    };
+    let selected_path = canonical_model.display().to_string();
+    {
+        let mut cfg = state.config.write().await;
+        cfg.selected_model_path = Some(selected_path.clone());
+        cfg.model = model_info.name.clone();
+    }
+    Json(serde_json::json!({
+        "active_model": model_info.name,
+        "selected_model_path": selected_path,
+        "model_info": model_info,
+    }))
+    .into_response()
 }
 
 async fn list_providers(
@@ -574,6 +755,9 @@ fn config_json(cfg: &crate::state::RuntimeConfig) -> serde_json::Value {
         obj.insert("dory_loops".into(), serde_json::json!(cfg.dory_loops));
         obj.insert("memory_reserve_mb".into(), serde_json::json!(cfg.memory_reserve_mb));
         obj.insert("ssd_offload".into(), serde_json::json!(cfg.ssd_offload));
+        obj.insert("models_dir".into(), serde_json::json!(cfg.models_dir));
+        obj.insert("selected_model_path".into(), serde_json::json!(cfg.selected_model_path));
+        obj.insert("kv_quant".into(), serde_json::json!(cfg.kv_quant));
     }
     v
 }
@@ -605,6 +789,9 @@ struct UpdateConfigBody {
     dory_loops: Option<u8>,
     memory_reserve_mb: Option<u64>,
     ssd_offload: Option<bool>,
+    models_dir: Option<String>,
+    selected_model_path: Option<String>,
+    kv_quant: Option<String>,
 }
 
 async fn update_config(
@@ -694,6 +881,39 @@ async fn update_config(
     if let Some(offload) = body.ssd_offload {
         next.ssd_offload = offload;
     }
+    if let Some(dir) = body.models_dir {
+        let trimmed = dir.trim();
+        if trimmed.is_empty() {
+            next.models_dir = None;
+        } else {
+            let Ok(canonical) = std::fs::canonicalize(trimmed) else {
+                return (StatusCode::BAD_REQUEST, "models_dir does not exist").into_response();
+            };
+            if !canonical.is_dir() {
+                return (StatusCode::BAD_REQUEST, "models_dir is not a directory").into_response();
+            }
+            next.models_dir = Some(canonical.display().to_string());
+        }
+    }
+    if let Some(selected) = body.selected_model_path {
+        let trimmed = selected.trim();
+        next.selected_model_path = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_owned())
+        };
+    }
+    if let Some(kv_quant) = body.kv_quant {
+        let normalized = kv_quant.trim().to_ascii_lowercase();
+        if !matches!(normalized.as_str(), "f32" | "f16" | "q8_0") {
+            return (
+                StatusCode::BAD_REQUEST,
+                format!("unknown kv_quant '{kv_quant}': expected f32, f16, or q8_0"),
+            )
+                .into_response();
+        }
+        next.kv_quant = normalized;
+    }
     if let Err(err) = next.inference_config().validate() {
         return (StatusCode::BAD_REQUEST, format!("{err:#}")).into_response();
     }
@@ -736,6 +956,9 @@ async fn get_telemetry(
             "dory_loops": cfg.dory_loops,
             "memory_reserve_mb": cfg.memory_reserve_mb,
             "ssd_offload": cfg.ssd_offload,
+            "models_dir": cfg.models_dir,
+            "selected_model_path": cfg.selected_model_path,
+            "kv_quant": cfg.kv_quant,
             "capabilities": caps,
             "telemetry": native,
         }));
@@ -1302,5 +1525,112 @@ mod tests {
         assert_eq!(bad_loops.status(), StatusCode::BAD_REQUEST);
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn write_tiny_gguf(path: &std::path::Path, arch: &str, name: &str) {
+        let mut buf = Vec::new();
+        let push_str = |b: &mut Vec<u8>, s: &str| {
+            b.extend_from_slice(&(s.len() as u64).to_le_bytes());
+            b.extend_from_slice(s.as_bytes());
+        };
+        buf.extend_from_slice(&0x4655_4747u32.to_le_bytes());
+        buf.extend_from_slice(&3u32.to_le_bytes());
+        buf.extend_from_slice(&0u64.to_le_bytes());
+        buf.extend_from_slice(&2u64.to_le_bytes());
+        push_str(&mut buf, "general.architecture");
+        buf.extend_from_slice(&8u32.to_le_bytes());
+        push_str(&mut buf, arch);
+        push_str(&mut buf, "general.name");
+        buf.extend_from_slice(&8u32.to_le_bytes());
+        push_str(&mut buf, name);
+        std::fs::write(path, buf).unwrap();
+    }
+
+    #[tokio::test]
+    async fn models_dir_select_traversal_and_kv_quant() {
+        let (state, dir) = test_state("models");
+        let outside = std::env::temp_dir().join(format!("ditch-routes-outside-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&outside).unwrap();
+        let models_dir = dir.join("models");
+        std::fs::create_dir_all(&models_dir).unwrap();
+        let valid_model = models_dir.join("qwen3.gguf");
+        let outside_model = outside.join("secret.gguf");
+        write_tiny_gguf(&valid_model, "qwen3", "qwen3-test");
+        write_tiny_gguf(&outside_model, "qwen3", "secret");
+
+        let addr: SocketAddr = "127.0.0.1:12345".parse().unwrap();
+
+        let set_resp = set_models_dir(
+            State(state.clone()),
+            ConnectInfo(addr),
+            HeaderMap::new(),
+            Json(ModelPathBody { path: models_dir.display().to_string() }),
+        )
+        .await;
+        assert_eq!(set_resp.status(), StatusCode::OK);
+        let set_json: serde_json::Value =
+            serde_json::from_slice(&axum::body::to_bytes(set_resp.into_body(), 64 * 1024).await.unwrap()).unwrap();
+        assert_eq!(set_json["models"].as_array().unwrap().len(), 1);
+        assert_eq!(set_json["models"][0]["family"], "qwen3");
+
+        let select_resp = select_model(
+            State(state.clone()),
+            ConnectInfo(addr),
+            HeaderMap::new(),
+            Json(ModelPathBody { path: valid_model.display().to_string() }),
+        )
+        .await;
+        assert_eq!(select_resp.status(), StatusCode::OK);
+        let sel_json: serde_json::Value =
+            serde_json::from_slice(&axum::body::to_bytes(select_resp.into_body(), 64 * 1024).await.unwrap()).unwrap();
+        assert_eq!(sel_json["active_model"], "qwen3-test");
+
+        let escape_resp = select_model(
+            State(state.clone()),
+            ConnectInfo(addr),
+            HeaderMap::new(),
+            Json(ModelPathBody { path: outside_model.display().to_string() }),
+        )
+        .await;
+        assert_eq!(escape_resp.status(), StatusCode::FORBIDDEN);
+
+        let traversal_resp = select_model(
+            State(state.clone()),
+            ConnectInfo(addr),
+            HeaderMap::new(),
+            Json(ModelPathBody {
+                path: format!("../../{}/secret.gguf", outside.file_name().unwrap().to_string_lossy()),
+            }),
+        )
+        .await;
+        assert!(matches!(traversal_resp.status(), StatusCode::FORBIDDEN | StatusCode::BAD_REQUEST));
+
+        for valid_kv in ["f32", "f16", "q8_0"] {
+            let resp = update_config(
+                State(state.clone()),
+                ConnectInfo(addr),
+                HeaderMap::new(),
+                Json(UpdateConfigBody {
+                    kv_quant: Some(valid_kv.into()),
+                    ..Default::default()
+                }),
+            )
+            .await;
+            assert_eq!(resp.status(), StatusCode::OK, "kv_quant={valid_kv} should succeed");
+        }
+        let bad_kv = update_config(
+            State(state),
+            ConnectInfo(addr),
+            HeaderMap::new(),
+            Json(UpdateConfigBody {
+                kv_quant: Some("int2".into()),
+                ..Default::default()
+            }),
+        )
+        .await;
+        assert_eq!(bad_kv.status(), StatusCode::BAD_REQUEST);
+
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(outside);
     }
 }

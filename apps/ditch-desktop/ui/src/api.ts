@@ -82,6 +82,73 @@ export interface PendingApproval {
   expires_at_unix_ms: number;
 }
 
+export type KvQuant = "f32" | "f16" | "q8_0";
+export type ResidencyPolicy = "full_ram" | "hybrid_kv_budget" | "ssd_stream_experts";
+
+export interface DiscoveredModel {
+  path: string;
+  relative_path: string;
+  name: string;
+  family: string;
+  architecture: string;
+  file_size_bytes: number;
+  context_length: number;
+  layer_count: number;
+  embedding_dim: number;
+  head_count: number;
+  kv_head_count: number;
+  expert_count: number;
+  expert_used_count: number;
+  sliding_window: number;
+  ssm_state_size: number;
+  vocab_size: number;
+  kv_bytes_estimate: number;
+  recurrent_bytes_estimate: number;
+  reserve_bytes: number;
+  residency_policy: ResidencyPolicy;
+  fits_in_ram: boolean;
+  quant_summary: string;
+}
+
+export interface ModelsDirResponse {
+  models_dir: string | null;
+  selected_model_path: string | null;
+  models: DiscoveredModel[];
+  error?: string;
+}
+
+export interface EngineCapabilities {
+  logical_cores: number;
+  total_ram_bytes: number;
+  available_ram_bytes: number;
+  has_sse2?: boolean;
+  has_avx2?: boolean;
+  has_avx512?: boolean;
+  has_f16c?: boolean;
+  has_neon?: boolean;
+  has_vulkan?: boolean;
+  has_mlx?: boolean;
+  has_npu?: boolean;
+}
+
+export interface EngineTelemetry {
+  active_backend: string;
+  power_mode: string;
+  worker_threads: number;
+  dory_loop_count: number;
+  ssd_stream_enabled: boolean;
+  bottleneck: string;
+  io_ns: number;
+  cpu_ns: number;
+  vk_ns: number;
+  npu_ns: number;
+  sync_ns: number;
+  models_dir?: string | null;
+  selected_model_path?: string | null;
+  kv_quant?: KvQuant;
+  capabilities?: EngineCapabilities;
+}
+
 export interface TelemetrySnapshot {
   cpu_usage_percent: number | null;
   cpu_cores: number;
@@ -93,6 +160,7 @@ export interface TelemetrySnapshot {
   inference_endpoint: string;
   inference_reachable: boolean;
   active_model: string | null;
+  engine?: EngineTelemetry;
 }
 
 export interface RuntimeConfig {
@@ -108,6 +176,9 @@ export interface RuntimeConfig {
   dory_loops?: number;
   memory_reserve_mb?: number;
   ssd_offload?: boolean;
+  models_dir?: string | null;
+  selected_model_path?: string | null;
+  kv_quant?: KvQuant;
   theme: "dark" | "light" | "system";
 }
 
@@ -194,9 +265,27 @@ export const api = {
     }),
   abort: (id: string) => json<{ cancelled: boolean }>(`/v1/sessions/${id}/abort`, { method: "POST" }),
   models: () =>
-    json<{ active_model: string; endpoint: string; context_limit?: number; models: { id: string; owned_by?: string }[]; error?: string }>(
-      "/v1/models",
-    ),
+    json<{
+      active_model: string;
+      endpoint: string;
+      context_limit?: number;
+      models_dir?: string | null;
+      selected_model_path?: string | null;
+      kv_quant?: KvQuant;
+      models: (DiscoveredModel | { id: string; owned_by?: string })[];
+      error?: string;
+    }>("/v1/models"),
+  modelsDir: () => json<ModelsDirResponse>("/v1/models/dir"),
+  setModelsDir: (path: string) =>
+    json<{ models_dir: string; models: DiscoveredModel[]; error?: string }>("/v1/models/dir", {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    }),
+  selectModelFile: (path: string) =>
+    json<{ active_model: string; selected_model_path: string; model_info: DiscoveredModel }>("/v1/models/select", {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    }),
   providers: () => json<ProviderEntry[]>("/v1/providers"),
   upsertProvider: (p: ProviderEntry) =>
     json<ProviderEntry[]>("/v1/providers", { method: "POST", body: JSON.stringify(p) }),
@@ -231,6 +320,9 @@ export const api = {
       dory_loops: number;
       memory_reserve_mb: number;
       ssd_offload: boolean;
+      models_dir: string | null;
+      selected_model_path: string | null;
+      kv_quant: KvQuant;
       theme: string;
     }>,
   ) => json<RuntimeConfig>("/v1/config", { method: "PATCH", body: JSON.stringify(body) }),

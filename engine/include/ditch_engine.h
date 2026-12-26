@@ -119,6 +119,56 @@ uint64_t ditch_session_committed_tokens(const ditch_session_t* session);
 
 const char* ditch_status_str(ditch_status_t status);
 
+/* Harness-only header probe and detailed hardware info (ABI 0.1 additive). */
+typedef struct ditch_model_probe {
+    uint32_t gguf_version;
+    uint32_t context_length;
+    uint32_t layer_count;
+    uint32_t embedding_dim;
+    uint32_t head_count;
+    uint32_t kv_head_count;
+    uint32_t expert_count;
+    uint32_t expert_used_count;
+    uint32_t sliding_window;
+    uint32_t ssm_state_size;
+    uint32_t vocab_size;
+    uint32_t family;
+    uint32_t residency_policy;
+    uint32_t fits_in_ram;
+    uint64_t file_size_bytes;
+    uint64_t weights_bytes;
+    uint64_t kv_bytes_estimate;
+    uint64_t recurrent_bytes_estimate;
+    uint64_t reserve_bytes;
+    char architecture[64];
+    char name[128];
+    char family_name[32];
+} ditch_model_probe_t;
+
+ditch_status_t ditch_engine_probe_gguf_header(
+    const uint8_t* data,
+    size_t size,
+    uint64_t file_size_bytes,
+    uint64_t avail_ram_bytes,
+    uint64_t reserve_bytes,
+    ditch_model_probe_t* out
+);
+
+typedef struct ditch_hw_details {
+    uint32_t physical_cores;
+    uint32_t logical_cores;
+    uint8_t has_f16c;
+    uint8_t has_avx2;
+    uint8_t has_avx512;
+    uint8_t has_neon;
+    uint8_t has_vulkan;
+    uint8_t reserved[3];
+    uint64_t vulkan_memory_bytes;
+    char vulkan_device[128];
+} ditch_hw_details_t;
+
+ditch_status_t ditch_engine_get_hardware_details(ditch_hw_details_t* out);
+
 #ifdef __cplusplus
 }
 #endif

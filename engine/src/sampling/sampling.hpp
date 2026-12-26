@@ -12,6 +12,7 @@ struct SamplerConfig {
     float top_p = 1.0f;
     float min_p = 0.0f;
     float repeat_penalty = 1.0f;
+    float logit_softcap = 0.0f;
     uint64_t seed = 42;
 };
 

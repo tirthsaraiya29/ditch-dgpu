@@ -16,6 +16,13 @@ int32_t sample_token(
     }
 
     std::vector<float> work = logits;
+    if (cfg.logit_softcap > 0.0f) {
+        const float cap = cfg.logit_softcap;
+        const float inv_cap = 1.0f / cap;
+        for (float& v : work) {
+            v = cap * std::tanh(v * inv_cap);
+        }
+    }
     if (cfg.repeat_penalty > 1.0f) {
         for (int32_t tok : recent_tokens) {
             if (tok >= 0 && static_cast<size_t>(tok) < work.size()) {
@@ -35,13 +42,16 @@ int32_t sample_token(
 
     std::vector<int32_t> indices(work.size());
     std::iota(indices.begin(), indices.end(), 0);
-    std::sort(indices.begin(), indices.end(), [&](int32_t a, int32_t b) {
+    auto cmp_desc = [&](int32_t a, int32_t b) {
         return work[static_cast<size_t>(a)] > work[static_cast<size_t>(b)];
-    });
+    };
 
     size_t keep = work.size();
     if (cfg.top_k > 0 && cfg.top_k < keep) {
         keep = cfg.top_k;
+        std::partial_sort(indices.begin(), indices.begin() + static_cast<ptrdiff_t>(keep), indices.end(), cmp_desc);
+    } else {
+        std::sort(indices.begin(), indices.end(), cmp_desc);
     }
     indices.resize(keep);
 

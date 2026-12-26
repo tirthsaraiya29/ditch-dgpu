@@ -18,6 +18,9 @@ pub struct InferenceConfig {
     pub power_mode: Option<String>,
     pub backend: Option<String>,
     pub memory_reserve_mb: Option<u64>,
+    pub models_dir: Option<String>,
+    pub selected_model_path: Option<String>,
+    pub kv_quant: Option<String>,
 }
 
 pub const BUILTIN_ENGINE_URI: &str = "ditch-engine://local";
@@ -33,6 +36,9 @@ impl Default for InferenceConfig {
             power_mode: Some("balanced".into()),
             backend: Some("auto".into()),
             memory_reserve_mb: Some(512),
+            models_dir: None,
+            selected_model_path: None,
+            kv_quant: None,
         }
     }
 }
@@ -70,6 +76,12 @@ impl InferenceConfig {
                 bail!(
                     "unknown backend '{backend}': expected auto, cpu, vulkan, mlx, or npu"
                 );
+            }
+        }
+        if let Some(ref kv_quant) = self.kv_quant {
+            let normalized = kv_quant.trim().to_ascii_lowercase();
+            if !matches!(normalized.as_str(), "f32" | "f16" | "q8_0") {
+                bail!("unknown kv_quant '{kv_quant}': expected f32, f16, or q8_0");
             }
         }
         Ok(())
@@ -201,8 +213,13 @@ impl InferenceClient {
                 .as_ref()
                 .map(|t| t.active_backend.as_str())
                 .unwrap_or(backend);
+            if let Some(ref selected) = self.config.selected_model_path {
+                bail!(
+                    "built-in ditch-engine ready (model='{model}', backend='{active_backend}', power_mode='{power_mode}', dory_loops={dory_loops}, memory_reserve_mb={memory_reserve_mb}), selected checkpoint '{selected}' is not yet loaded into the runtime"
+                );
+            }
             bail!(
-                "built-in ditch-engine ready (model='{model}', backend='{active_backend}', power_mode='{power_mode}', dory_loops={dory_loops}, memory_reserve_mb={memory_reserve_mb}), but no local GGUF checkpoint is loaded for this session"
+                "built-in ditch-engine ready (model='{model}', backend='{active_backend}', power_mode='{power_mode}', dory_loops={dory_loops}, memory_reserve_mb={memory_reserve_mb}); choose a models folder and select a local GGUF checkpoint in the harness"
             );
         }
 

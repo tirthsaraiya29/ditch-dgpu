@@ -1,7 +1,11 @@
 #include "ditch_engine.h"
+#include "arch/registry.hpp"
+#include "model/gguf_loader.hpp"
 #include "runtime/runtime.hpp"
 #include "runtime/scheduler.hpp"
+#include <cstring>
 #include <new>
+#include <string>
 
 extern "C" {
 
@@ -199,6 +203,80 @@ const char* ditch_status_str(ditch_status_t status) {
         case DITCH_ERR_CACHE_MISMATCH: return "cache key mismatch";
     }
     return "unknown";
+}
+
+static void copy_cstr(char* dst, size_t dst_size, const char* src) noexcept {
+    if (!dst || dst_size == 0) return;
+    if (!src) {
+        dst[0] = '\0';
+        return;
+    }
+    std::strncpy(dst, src, dst_size - 1);
+    dst[dst_size - 1] = '\0';
+}
+
+ditch_status_t ditch_engine_probe_gguf_header(
+    const uint8_t* data,
+    size_t size,
+    uint64_t file_size_bytes,
+    uint64_t avail_ram_bytes,
+    uint64_t reserve_bytes,
+    ditch_model_probe_t* out
+) {
+    if (!data || size == 0 || !out) return DITCH_ERR_INVALID_ARG;
+    *out = ditch_model_probe_t{};
+
+    ditch::model::ModelManifest manifest;
+    std::string err;
+    ditch_status_t st = ditch::model::parse_gguf_bytes(data, size, manifest, err);
+    if (st != DITCH_OK) return st;
+
+    const auto profile = ditch::arch::lookup_arch_profile(manifest.architecture, manifest.model_name);
+    const uint32_t target_ctx = manifest.context_length > 0 ? manifest.context_length : 4096u;
+    const auto plan = ditch::arch::compute_memory_plan(manifest, profile, avail_ram_bytes, reserve_bytes, target_ctx);
+
+    out->gguf_version = manifest.gguf_version;
+    out->context_length = manifest.context_length;
+    out->layer_count = manifest.layer_count;
+    out->embedding_dim = manifest.embedding_dim;
+    out->head_count = manifest.head_count;
+    out->kv_head_count = manifest.kv_head_count;
+    out->expert_count = manifest.expert_count;
+    out->expert_used_count = manifest.expert_used_count;
+    out->sliding_window = manifest.sliding_window > 0 ? manifest.sliding_window : profile.default_sliding_window;
+    out->ssm_state_size = manifest.ssm_state_size;
+    out->vocab_size = static_cast<uint32_t>(manifest.vocab_size);
+    out->family = static_cast<uint32_t>(manifest.family);
+    out->residency_policy = static_cast<uint32_t>(plan.strategy);
+    out->fits_in_ram = plan.fits_in_ram ? 1u : 0u;
+    out->file_size_bytes = file_size_bytes;
+    out->weights_bytes = plan.active_weight_bytes + plan.expert_bytes;
+    out->kv_bytes_estimate = plan.kv_cache_bytes;
+    out->recurrent_bytes_estimate = plan.recurrent_state_bytes;
+    out->reserve_bytes = plan.reserve_bytes;
+    copy_cstr(out->architecture, sizeof(out->architecture), manifest.architecture.c_str());
+    copy_cstr(out->name, sizeof(out->name), manifest.model_name.c_str());
+    copy_cstr(out->family_name, sizeof(out->family_name), profile.name);
+    return DITCH_OK;
+}
+
+ditch_status_t ditch_engine_get_hardware_details(ditch_hw_details_t* out) {
+    if (!out) return DITCH_ERR_INVALID_ARG;
+    *out = ditch_hw_details_t{};
+
+    const auto hw = ditch::core::probe_hardware();
+    const auto vk = ditch::backends::probe_vulkan();
+
+    out->physical_cores = hw.physical_cores;
+    out->logical_cores = hw.logical_cores;
+    out->has_f16c = hw.has_f16c ? 1 : 0;
+    out->has_avx2 = hw.has_avx2 ? 1 : 0;
+    out->has_avx512 = hw.has_avx512 ? 1 : 0;
+    out->has_neon = hw.has_neon ? 1 : 0;
+    out->has_vulkan = vk.available ? 1 : 0;
+    out->vulkan_memory_bytes = vk.available ? vk.reported_memory_bytes : 0;
+    copy_cstr(out->vulkan_device, sizeof(out->vulkan_device), vk.available ? vk.device_name.c_str() : "");
+    return DITCH_OK;
 }
 
 } // extern "C"

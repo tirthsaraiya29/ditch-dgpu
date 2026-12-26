@@ -261,5 +261,20 @@ int main() {
     auto ids = tok.encode(input, true);
     assert(ids.front() == tok.specials().bos);
     assert(tok.decode(ids) == "<|bos|>" + input);
+
+    // BPE load_vocab() merges, UTF-8 byte fallback, and special token preservation.
+    ditch::model::Tokenizer bpe;
+    std::vector<std::string> vocab{
+        "<unk>", "<|bos|>", "<|eos|>", "<|eot|>", "<think>", "</think>", "<tool_call>", "</tool_call>",
+        "h", "e", "l", "o", "he", "ll", "hello"
+    };
+    std::vector<std::string> merges{"h e", "l l", "he ll", "hell o"};
+    bpe.load_vocab(vocab, {}, merges);
+    assert(bpe.has_vocab());
+    auto bpe_ids = bpe.encode("<think>he</think>lo!", false);
+    assert(bpe.decode(bpe_ids) == "<think>he</think>lo!");
+    assert(bpe_ids.front() == 4); /* <think> */
+    assert(bpe_ids[1] == 12);     /* merged "he" */
+    assert(bpe_ids[2] == 5);      /* </think> */
     return 0;
 }

@@ -17,7 +17,7 @@ int main(int argc, char** argv) {
                       << "Standalone thin-laptop inference engine (non-NVIDIA, no model loaded by default).\n";
             return 0;
         } else if (arg == "--model") {
-            std::cerr << "Model loading skipped in this build (no checkpoint validation run).\n";
+            std::cerr << "Model execution is harness-only in this build (header probe via ditch_engine_probe_gguf_header; no weights loaded).\n";
             return 0;
         }
     }

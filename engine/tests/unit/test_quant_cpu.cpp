@@ -136,5 +136,91 @@ int main() {
 
     ditch::backends::cpu_swiglu(a.data(), b.data(), out.data(), n);
     assert(std::isfinite(out[0]) && std::isfinite(out[n - 1]));
+
+    // Q4_K / Q6_K AVX2 vs scalar parity (varied scales and nibbles).
+    for (int i = 0; i < 12; ++i) q4k.scales[i] = static_cast<uint8_t>((i * 7 + 3) & 0xFF);
+    for (int i = 0; i < 128; ++i) q4k.qs[i] = static_cast<uint8_t>((i * 13 + 5) & 0xFF);
+    for (int i = 0; i < 256; ++i) b256[i] = std::sin(static_cast<float>(i) * 0.11f);
+    float q4k_ref = ditch::quant::dot_q4_k_f32(&q4k, b256.data(), 1);
+    float q4k_disp = ditch::backends::cpu_dot_q4_k_f32_dispatch(&q4k, b256.data(), 1);
+    assert(std::fabs(q4k_ref - q4k_disp) < 1e-2f);
+
+    for (int i = 0; i < 16; ++i) q6k.scales[i] = static_cast<int8_t>((i % 9) - 4);
+    for (int i = 0; i < 128; ++i) q6k.ql[i] = static_cast<uint8_t>((i * 17 + 1) & 0xFF);
+    for (int i = 0; i < 64; ++i) q6k.qh[i] = static_cast<uint8_t>((i * 29 + 3) & 0xFF);
+    float q6k_ref = ditch::quant::dot_q6_k_f32(&q6k, b256.data(), 1);
+    float q6k_disp = ditch::backends::cpu_dot_q6_k_f32_dispatch(&q6k, b256.data(), 1);
+    assert(std::fabs(q6k_ref - q6k_disp) < 1e-2f);
+
+#if defined(DITCH_HAS_AVX2)
+    float q4k_avx = ditch::backends::cpu_dot_q4_k_f32_avx2(&q4k, b256.data(), 1);
+    float q6k_avx = ditch::backends::cpu_dot_q6_k_f32_avx2(&q6k, b256.data(), 1);
+    assert(std::fabs(q4k_ref - q4k_avx) < 1e-2f);
+    assert(std::fabs(q6k_ref - q6k_avx) < 1e-2f);
+
+    std::vector<float> rms_avx(n, 0.0f);
+    ditch::backends::cpu_rmsnorm_avx2(a.data(), w.data(), rms_avx.data(), n, 1e-5f);
+    ditch::backends::cpu_rmsnorm(a.data(), w.data(), out.data(), n, 1e-5f);
+    for (size_t i = 0; i < n; ++i) {
+        assert(std::fabs(rms_avx[i] - out[i]) < 1e-5f);
+    }
+#endif
+
+    // RoPE precomputed table parity with cpu_rope.
+    const size_t head_dim = 16;
+    const uint32_t max_pos = 8;
+    std::vector<float> cos_tab(max_pos * (head_dim / 2));
+    std::vector<float> sin_tab(max_pos * (head_dim / 2));
+    ditch::backends::cpu_rope_precompute(head_dim, max_pos, 10000.0f, cos_tab.data(), sin_tab.data());
+    std::vector<float> qk_ref(head_dim), qk_tab(head_dim);
+    for (size_t i = 0; i < head_dim; ++i) qk_ref[i] = qk_tab[i] = static_cast<float>(i + 1) * 0.25f;
+    ditch::backends::cpu_rope(qk_ref.data(), head_dim, 5, 10000.0f);
+    ditch::backends::cpu_rope_apply_table(qk_tab.data(), head_dim, 5, cos_tab.data(), sin_tab.data());
+    for (size_t i = 0; i < head_dim; ++i) {
+        assert(std::fabs(qk_ref[i] - qk_tab[i]) < 1e-6f);
+    }
+
+    // GeGLU parity against reference formula.
+    std::vector<float> ge_out(4, 0.0f), ge_gate{0.0f, 1.0f, -1.0f, 2.0f}, ge_up{1.0f, 2.0f, 3.0f, 0.5f};
+    ditch::backends::cpu_geglu(ge_gate.data(), ge_up.data(), ge_out.data(), 4);
+    assert(std::fabs(ge_out[0]) < 1e-6f);
+    assert(ge_out[1] > 1.5f && ge_out[1] < 1.8f);
+    assert(ge_out[2] < 0.0f && ge_out[2] > -0.6f);
+    assert(std::isfinite(ge_out[3]));
+
+    // Softmax sums to 1 and preserves argmax, handles large offsets.
+    std::vector<float> sm_in{1000.0f, 1002.0f, 1001.0f}, sm_out(3, 0.0f);
+    ditch::backends::cpu_softmax_f32(sm_in.data(), sm_out.data(), 3);
+    float sm_sum = sm_out[0] + sm_out[1] + sm_out[2];
+    assert(std::fabs(sm_sum - 1.0f) < 1e-5f);
+    assert(sm_out[1] > sm_out[2] && sm_out[2] > sm_out[0]);
+
+    // Conv1D depthwise causal step shifts state and applies bias.
+    std::vector<float> conv_state(2 * 3, 0.0f);
+    std::vector<float> conv_wt{1.0f, 2.0f, 3.0f, 0.5f, 0.5f, 1.0f};
+    std::vector<float> conv_bias{0.1f, -0.1f};
+    std::vector<float> conv_in1{1.0f, 2.0f}, conv_in2{2.0f, 4.0f}, conv_out(2, 0.0f);
+    ditch::backends::cpu_conv1d_step(conv_in1.data(), conv_state.data(), conv_wt.data(), conv_bias.data(), conv_out.data(), 2, 3);
+    assert(std::fabs(conv_out[0] - (3.0f + 0.1f)) < 1e-5f);
+    assert(std::fabs(conv_out[1] - (2.0f - 0.1f)) < 1e-5f);
+    ditch::backends::cpu_conv1d_step(conv_in2.data(), conv_state.data(), conv_wt.data(), conv_bias.data(), conv_out.data(), 2, 3);
+    assert(std::fabs(conv_out[0] - (2.0f * 1.0f + 3.0f * 2.0f + 0.1f)) < 1e-5f);
+    assert(std::fabs(conv_out[1] - (0.5f * 2.0f + 1.0f * 4.0f - 0.1f)) < 1e-5f);
+
+    // SSM selective scan step updates recurrent state cleanly.
+    std::vector<float> ssm_x{1.0f, -0.5f};
+    std::vector<float> ssm_dt{0.1f, 0.2f};
+    std::vector<float> ssm_A{-1.0f, -2.0f, -1.0f, -2.0f};
+    std::vector<float> ssm_B{0.5f, 1.0f};
+    std::vector<float> ssm_C{1.0f, 0.5f};
+    std::vector<float> ssm_D{0.25f, 0.5f};
+    std::vector<float> ssm_state(4, 0.0f), ssm_out(2, 0.0f);
+    ditch::backends::cpu_ssm_selective_scan_step(
+        ssm_x.data(), ssm_dt.data(), ssm_A.data(), ssm_B.data(), ssm_C.data(), ssm_D.data(),
+        ssm_state.data(), ssm_out.data(), 2, 2
+    );
+    assert(std::fabs(ssm_state[0] - 0.05f) < 1e-6f);
+    assert(std::fabs(ssm_state[1] - 0.10f) < 1e-6f);
+    assert(std::fabs(ssm_out[0] - (0.25f + 0.05f * 1.0f + 0.10f * 0.5f)) < 1e-5f);
     return 0;
 }

@@ -11,6 +11,8 @@ use ditch_core::SessionStore;
 struct Args {
     #[arg(long, default_value = "http://127.0.0.1:4190", global = true)]
     server: String,
+    #[arg(long, global = true)]
+    models_dir: Option<std::path::PathBuf>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -105,6 +107,9 @@ async fn main() -> Result<()> {
                     println!("MLX / NPU:          {} / {}", caps.has_mlx, caps.has_npu);
                 }
                 Err(e) => println!("Engine probe error: {e}"),
+            }
+            if let Some(ref models_dir) = args.models_dir {
+                println!("Models dir:         {}", models_dir.display());
             }
             println!(
                 "Model:              {}",

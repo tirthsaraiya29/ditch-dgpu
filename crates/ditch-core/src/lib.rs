@@ -3,6 +3,7 @@ mod agent;
 mod approval;
 mod audit;
 mod inference;
+mod model_catalog;
 mod native_engine;
 mod plan;
 mod project;
@@ -23,6 +24,7 @@ pub use inference::{
     CompletionSummary, InferenceClient, InferenceConfig, StreamEvent, StreamUsage,
     BUILTIN_ENGINE_URI,
 };
+pub use model_catalog::{probe_gguf_file, scan_models_dir, DiscoveredModel};
 pub use native_engine::{NativeCapabilities, NativeEngine, NativeMemoryStats, NativeTelemetry};
 pub use plan::{AgentPlan, PlanStep, StepRisk};
 pub use project::Project;

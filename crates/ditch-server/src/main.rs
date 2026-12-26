@@ -26,6 +26,8 @@ struct Args {
     #[arg(long)]
     model: Option<String>,
     #[arg(long)]
+    models_dir: Option<PathBuf>,
+    #[arg(long)]
     static_dir: Option<PathBuf>,
     #[arg(long)]
     print_pair_code: bool,
@@ -40,6 +42,10 @@ async fn main() -> Result<()> {
     let mut cfg = RuntimeConfig::from_env();
     if let Some(model) = args.model {
         cfg.model = model;
+    }
+    if let Some(models_dir) = args.models_dir {
+        let canonical = std::fs::canonicalize(&models_dir).unwrap_or(models_dir);
+        cfg.models_dir = Some(canonical.display().to_string());
     }
 
     let auth_path = store.root().parent().unwrap_or(store.root()).join("devices.json");

@@ -3,10 +3,13 @@ import {
   type AgentMode,
   type ContextTelemetry,
   type DeviceInfo,
+  type DiscoveredModel,
   type GitInfo,
+  type KvQuant,
   type PendingApproval,
   type ProjectEntry,
   type ProviderEntry,
+  type ResidencyPolicy,
   type RuntimeConfig,
   type Session,
   type TelemetrySnapshot,
@@ -16,7 +19,7 @@ import {
 type ModalKind = "none" | "palette" | "settings" | "files" | "models" | "projects";
 type SettingsTab = "general" | "display" | "advanced" | "shortcuts" | "servers" | "providers" | "models";
 type InspectorTab = "files" | "context";
-type ServerPopTab = "mcp" | "lsp" | "plugins";
+type ServerPopTab = "mcp" | "lsp" | "plugins" | "engine";
 type EffortLevel = "default" | "low" | "medium" | "high";
 
 interface DesktopPrefs {
@@ -91,6 +94,9 @@ const SLASH_COMMANDS = [
 const SHORTCUTS = [
   { label: "Command palette", keys: "Ctrl+K / Cmd+K" },
   { label: "New session tab", keys: "Ctrl+N" },
+  { label: "Close active tab", keys: "Ctrl+W" },
+  { label: "Switch open tab 1..9", keys: "Ctrl+1..9" },
+  { label: "Toggle sidebar", keys: "Ctrl+B / Cmd+B" },
   { label: "Toggle terminal drawer", keys: "Ctrl+`" },
   { label: "Toggle Build / Plan mode", keys: "Tab (empty composer)" },
   { label: "Send message", keys: "Enter" },
@@ -131,6 +137,14 @@ const state = {
   mode: "build" as AgentMode,
   model: "ditch-local",
   models: [] as { id: string; provider: string; ownedBy?: string }[],
+  modelsDir: null as string | null,
+  modelsDirInput: "",
+  selectedModelPath: null as string | null,
+  discoveredModels: [] as DiscoveredModel[],
+  modelsDirLoading: false,
+  modelsDirError: "",
+  focusModelsDirInput: false,
+  settingsError: "",
   modelsLoading: false,
   modelsError: "",
   hoveredModel: null as string | null,
@@ -208,6 +222,74 @@ function fmtNum(n: number): string {
   return n.toLocaleString();
 }
 
+function fmtBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const gib = bytes / (1024 * 1024 * 1024);
+  if (gib >= 1) return `${gib.toFixed(gib >= 10 ? 1 : 2)} GB`;
+  const mib = bytes / (1024 * 1024);
+  if (mib >= 1) return `${mib.toFixed(mib >= 100 ? 0 : 1)} MB`;
+  return `${Math.round(bytes / 1024)} KB`;
+}
+
+function fmtNs(ns: number): string {
+  if (!Number.isFinite(ns) || ns <= 0) return "0 us";
+  if (ns >= 1_000_000) return `${(ns / 1_000_000).toFixed(1)} ms`;
+  return `${Math.round(ns / 1_000)} us`;
+}
+
+function residencyLabel(policy: ResidencyPolicy): string {
+  if (policy === "full_ram") return "Full RAM";
+  if (policy === "hybrid_kv_budget") return "KV Budget";
+  return "SSD Stream";
+}
+
+function residencyClass(policy: ResidencyPolicy): string {
+  return policy === "full_ram" ? "ok" : "warn";
+}
+
+function approxTokens(text: string): number {
+  return text.length ? Math.ceil(text.length / 4) : 0;
+}
+
+function selectedDiscoveredModel(): DiscoveredModel | null {
+  if (!state.selectedModelPath) return null;
+  return state.discoveredModels.find((m) => m.path === state.selectedModelPath) ?? null;
+}
+
+function engineStatusLine(): string {
+  const eng = state.telemetry?.engine;
+  if (!eng) {
+    const backend = state.config?.engine_backend ?? "auto";
+    const power = state.config?.power_mode ?? "balanced";
+    return `${backend} · ${power}`;
+  }
+  const bits = [
+    eng.active_backend || "auto",
+    eng.worker_threads ? `${eng.worker_threads}t` : null,
+    eng.power_mode || "balanced",
+    eng.bottleneck || null,
+  ].filter(Boolean);
+  return bits.join(" · ");
+}
+
+function copyText(btn: HTMLButtonElement, text: string) {
+  const markCopied = () => {
+    const orig = btn.dataset.origLabel || btn.textContent || "Copy";
+    btn.dataset.origLabel = orig;
+    btn.textContent = "Copied";
+    btn.classList.add("copied");
+    window.setTimeout(() => {
+      btn.textContent = orig;
+      btn.classList.remove("copied");
+    }, 1500);
+  };
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(text).then(markCopied).catch(() => showToast("Copy failed"));
+  } else {
+    showToast("Clipboard unavailable");
+  }
+}
+
 function projectBaseName(p: string): string {
   const parts = p.replace(/\\/g, "/").split("/").filter(Boolean);
   return parts[parts.length - 1] || p || "Project";
@@ -244,8 +326,9 @@ function renderMarkdown(text: string): string {
     .map((chunk, i) => {
       if (i % 2 === 1) {
         const nl = chunk.indexOf("\n");
+        const lang = nl >= 0 ? chunk.slice(0, nl).trim() || "code" : "code";
         const code = nl >= 0 ? chunk.slice(nl + 1) : chunk;
-        return `<pre><code>${esc(code)}</code></pre>`;
+        return `<div class="code-block-wrap"><div class="code-block-head"><span>${esc(lang)}</span><button type="button" class="copy-btn" data-copy-code aria-label="Copy ${esc(lang)} code">Copy</button></div><pre><code>${esc(code)}</code></pre></div>`;
       }
       return chunk
         .split(/\n{2,}/)
@@ -301,11 +384,35 @@ function activeMentionMatches(): string[] {
 
 function hwGridHtml(): string {
   const tel = state.telemetry;
+  const cpuPct = tel?.cpu_usage_percent != null ? Math.min(100, Math.max(0, tel.cpu_usage_percent)) : null;
+  const ramPct = tel && tel.memory_total_mib > 0 ? Math.min(100, (tel.memory_used_mib / tel.memory_total_mib) * 100) : null;
+  const batPct = tel?.battery_percent != null ? Math.min(100, Math.max(0, tel.battery_percent)) : null;
+  const barCls = (pct: number | null, invert = false) => {
+    if (pct == null) return "";
+    if (invert) return pct <= 15 ? "err" : pct <= 30 ? "warn" : "";
+    return pct >= 90 ? "err" : pct >= 75 ? "warn" : "";
+  };
+  const ramVal = tel ? `${(tel.memory_used_mib / 1024).toFixed(1)}/${(tel.memory_total_mib / 1024).toFixed(0)}G` : "--";
   return `
-    <span class="lbl">CPU</span><span>${tel?.cpu_usage_percent != null ? `${tel.cpu_usage_percent.toFixed(0)}%` : "--"}</span>
-    <span class="lbl">RAM</span><span>${tel ? `${tel.memory_used_mib}/${tel.memory_total_mib}M` : "--"}</span>
-    <span class="lbl">BAT</span><span>${tel?.battery_percent != null ? `${tel.battery_percent}%${tel.on_ac_power ? " AC" : ""}` : "--"}</span>
-    <span class="lbl">TEMP</span><span>${tel?.max_temp_celsius != null ? `${tel.max_temp_celsius.toFixed(0)}°C` : "--"}</span>
+    <div class="hw-bar-row">
+      <span class="lbl">CPU</span>
+      <span class="hw-track" aria-hidden="true"><span class="hw-fill ${barCls(cpuPct)}" style="width:${cpuPct != null ? cpuPct.toFixed(0) : 0}%;"></span></span>
+      <span class="val">${cpuPct != null ? `${cpuPct.toFixed(0)}%` : "--"}</span>
+    </div>
+    <div class="hw-bar-row">
+      <span class="lbl">RAM</span>
+      <span class="hw-track" aria-hidden="true"><span class="hw-fill ${barCls(ramPct)}" style="width:${ramPct != null ? ramPct.toFixed(0) : 0}%;"></span></span>
+      <span class="val">${ramVal}</span>
+    </div>
+    <div class="hw-bar-row">
+      <span class="lbl">BAT</span>
+      <span class="hw-track" aria-hidden="true"><span class="hw-fill ${barCls(batPct, true)}" style="width:${batPct != null ? batPct.toFixed(0) : 0}%;"></span></span>
+      <span class="val">${batPct != null ? `${batPct}%${tel?.on_ac_power ? "+" : ""}` : "--"}</span>
+    </div>
+    <div class="hw-temp-row">
+      <span class="lbl">TEMP</span>
+      <span class="val">${tel?.max_temp_celsius != null ? `${tel.max_temp_celsius.toFixed(0)}C` : "--"}</span>
+    </div>
   `;
 }
 
@@ -329,6 +436,8 @@ function patchTelemetryDom() {
   const tel = state.telemetry;
   const grid = document.getElementById("hw-grid");
   if (grid) grid.innerHTML = hwGridHtml();
+  const engLine = document.getElementById("btn-engine-status");
+  if (engLine) engLine.textContent = engineStatusLine();
   const label = document.getElementById("server-status-label");
   if (label) label.textContent = tel?.inference_reachable ? "Online" : "Offline";
   const dot = document.querySelector("#btn-server-status .status-dot");
@@ -440,6 +549,7 @@ function renderComposerCard(isHome: boolean): string {
           </select>
         </div>
         <div class="composer-tools-right">
+          <span class="composer-tok-count" id="composer-tok-count" aria-live="off">${state.input.length ? `~${approxTokens(state.input)} tok` : ""}</span>
           ${
             state.busy
               ? `<button type="button" class="send-btn stop" id="btn-stop" title="Stop generation" aria-label="Stop generation"><span aria-hidden="true">■</span></button>`
@@ -539,6 +649,40 @@ function renderServerPopover(): string {
           )
           .join("")
       : `<div class="state-msg">No language servers attached. Configure <code>lsp_servers</code> in <code>ditch.json</code> and click Reload.</div>`;
+  } else if (state.serverPopTab === "engine") {
+    const eng = tel?.engine;
+    const caps = eng?.capabilities;
+    const capItems: [string, boolean][] = [
+      ["AVX2", Boolean(caps?.has_avx2)],
+      ["AVX-512", Boolean(caps?.has_avx512)],
+      ...(caps?.has_f16c ? [["F16C", true] as [string, boolean]] : []),
+      ["NEON", Boolean(caps?.has_neon)],
+      ["Vulkan", Boolean(caps?.has_vulkan)],
+      ["MLX", Boolean(caps?.has_mlx)],
+      ["NPU", Boolean(caps?.has_npu)],
+    ];
+    body = `
+      <div class="ctx-grid">
+        <div class="ctx-stat"><div class="ctx-stat-k">Backend</div><div class="ctx-stat-v">${esc(eng?.active_backend ?? state.config?.engine_backend ?? "auto")}</div></div>
+        <div class="ctx-stat"><div class="ctx-stat-k">Threads</div><div class="ctx-stat-v">${eng?.worker_threads ?? tel?.cpu_cores ?? "--"}</div></div>
+        <div class="ctx-stat"><div class="ctx-stat-k">Power</div><div class="ctx-stat-v">${esc(eng?.power_mode ?? state.config?.power_mode ?? "balanced")}</div></div>
+        <div class="ctx-stat"><div class="ctx-stat-k">Bottleneck</div><div class="ctx-stat-v">${esc(eng?.bottleneck ?? "idle")}</div></div>
+        <div class="ctx-stat"><div class="ctx-stat-k">KV Quant</div><div class="ctx-stat-v">${esc(eng?.kv_quant ?? state.config?.kv_quant ?? "f32")}</div></div>
+        <div class="ctx-stat"><div class="ctx-stat-k">Reserve</div><div class="ctx-stat-v">${state.config?.memory_reserve_mb ?? 512} MB</div></div>
+      </div>
+      <div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;">Capabilities</div>
+      <div class="cap-list">
+        ${capItems.map(([label, on]) => `<span class="cap-tag ${on ? "on" : ""}">${esc(label)}: ${on ? "yes" : "no"}</span>`).join("")}
+      </div>
+      <div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;">Stage Timings</div>
+      <div class="engine-timings">
+        <div class="timing-cell"><div class="k">IO</div><div class="v">${fmtNs(eng?.io_ns ?? 0)}</div></div>
+        <div class="timing-cell"><div class="k">CPU</div><div class="v">${fmtNs(eng?.cpu_ns ?? 0)}</div></div>
+        <div class="timing-cell"><div class="k">VK</div><div class="v">${fmtNs(eng?.vk_ns ?? 0)}</div></div>
+        <div class="timing-cell"><div class="k">NPU</div><div class="v">${fmtNs(eng?.npu_ns ?? 0)}</div></div>
+        <div class="timing-cell"><div class="k">SYNC</div><div class="v">${fmtNs(eng?.sync_ns ?? 0)}</div></div>
+      </div>
+    `;
   } else {
     const plugins = ws?.plugins ?? [];
     const skills = ws?.skills ?? [];
@@ -554,10 +698,10 @@ function renderServerPopover(): string {
     <div class="popover" role="dialog" aria-label="Server status">
       <div class="popover-head">
         <div style="display:flex;gap:4px;">
-          ${(["mcp", "lsp", "plugins"] as ServerPopTab[])
+          ${(["mcp", "lsp", "plugins", "engine"] as ServerPopTab[])
             .map(
               (t) =>
-                `<button type="button" class="inspector-tab ${state.serverPopTab === t ? "active" : ""}" data-srv-tab="${t}">${t.toUpperCase()}</button>`,
+                `<button type="button" class="inspector-tab ${state.serverPopTab === t ? "active" : ""}" data-srv-tab="${t}">${t === "engine" ? "Engine" : t.toUpperCase()}</button>`,
             )
             .join("")}
         </div>
@@ -613,9 +757,10 @@ function renderSidebar(): string {
         }
       </div>
       <div class="sidebar-foot">
-        <div class="hw-grid" id="hw-grid" title="Thin-laptop hardware telemetry">
+        <div class="hw-bars" id="hw-grid" title="Thin-laptop hardware telemetry">
           ${hwGridHtml()}
         </div>
+        <button type="button" class="engine-status-btn" id="btn-engine-status" title="Open Built-in Engine settings">${esc(engineStatusLine())}</button>
       </div>
     </aside>
   `;
@@ -624,6 +769,21 @@ function renderSidebar(): string {
 function renderHomeCanvas(): string {
   const folderName = projectBaseName(state.projectRoot);
   const branch = state.git.is_repo ? state.git.branch || "detached" : "No Git";
+  const selected = selectedDiscoveredModel();
+  const modelsStrip = !state.modelsDir
+    ? `<div class="home-models-strip">
+        <span>No models folder set.</span>
+        <button type="button" class="btn" id="btn-home-choose-models-dir" style="min-height:26px;padding:2px 10px;font-size:11.5px;">Choose models folder</button>
+      </div>`
+    : selected
+    ? `<div class="home-models-strip">
+        <span><span class="mono">${esc(selected.name)}</span> · ${esc(selected.family || selected.architecture)} · <span class="residency-tag ${residencyClass(selected.residency_policy)}">${esc(residencyLabel(selected.residency_policy))}</span></span>
+        <button type="button" class="btn" id="btn-home-choose-models-dir" style="min-height:26px;padding:2px 10px;font-size:11.5px;">Model library</button>
+      </div>`
+    : `<div class="home-models-strip">
+        <span>${state.discoveredModels.length} GGUF model${state.discoveredModels.length === 1 ? "" : "s"} in <span class="mono">${esc(projectBaseName(state.modelsDir))}</span></span>
+        <button type="button" class="btn" id="btn-home-choose-models-dir" style="min-height:26px;padding:2px 10px;font-size:11.5px;">Select model</button>
+      </div>`;
   return `
     <div class="home-canvas">
       <div class="home-wordmark">
@@ -633,6 +793,7 @@ function renderHomeCanvas(): string {
       <div class="home-composer-shell">
         ${state.error ? `<div class="msg msg-error" style="margin-bottom:12px;">${esc(state.error)}</div>` : ""}
         ${renderComposerCard(true)}
+        ${modelsStrip}
         <div class="home-footer-strip">
           <button type="button" class="context-chip" id="btn-open-projects" title="Switch or add workspace project">
             ${FOLDER_SVG}<span>${esc(folderName)}</span>
@@ -688,7 +849,7 @@ function renderActiveTranscript(): string {
                 </details>`;
               })
               .join("");
-            return `<article class="msg"><div class="msg-head"><span class="msg-role">Assistant</span><span>${esc(metaBits)}</span></div>${body}</article>`;
+            return `<article class="msg"><div class="msg-head"><span class="msg-role">Assistant</span><span class="msg-head-right"><span>${esc(metaBits)}</span><button type="button" class="copy-btn msg-copy-btn" data-copy-msg="${esc(m.id)}" aria-label="Copy assistant message">Copy</button></span></div>${body}</article>`;
           })
           .join("")}
         ${
@@ -949,10 +1110,21 @@ function renderSettingsModal(): string {
     heading = "Built-in Engine & Pairing";
     const backend = state.config?.engine_backend ?? "auto";
     const powerMode = state.config?.power_mode ?? "balanced";
+    const kvQuant = state.config?.kv_quant ?? "f32";
     const doryLoops = Math.min(4, Math.max(1, state.config?.dory_loops ?? 1));
     const memReserve = state.config?.memory_reserve_mb ?? 512;
     const ssdOffload = Boolean(state.config?.ssd_offload);
+    const modelsDirVal = state.modelsDirInput || state.modelsDir || state.config?.models_dir || "";
     content = `
+      ${state.settingsError ? `<div class="msg msg-error">${esc(state.settingsError)}</div>` : ""}
+      <div class="field">
+        <label for="cfg-models-dir">Models folder</label>
+        <div class="model-dir-bar">
+          <input id="cfg-models-dir" value="${esc(modelsDirVal)}" placeholder="/absolute/path/to/gguf-models" style="flex:1;font-family:var(--font-mono);" />
+          <button type="button" class="btn" id="btn-cfg-scan-models" ${state.modelsDirLoading ? "disabled" : ""}>${state.modelsDirLoading ? "Scanning..." : "Scan"}</button>
+        </div>
+        ${state.modelsDirError ? `<div class="state-msg err" style="padding:2px 0;">${esc(state.modelsDirError)}</div>` : state.modelsDir ? `<div style="font-size:11px;color:var(--text-muted);">${state.discoveredModels.length} GGUF model${state.discoveredModels.length === 1 ? "" : "s"} found.</div>` : ""}
+      </div>
       <div class="field">
         <label for="cfg-engine-endpoint">Inference endpoint (locked to built-in engine)</label>
         <input id="cfg-engine-endpoint" value="ditch-engine://local" readonly aria-readonly="true" style="font-family:var(--font-mono);color:var(--text-muted);" />
@@ -982,6 +1154,14 @@ function renderSettingsModal(): string {
         </select>
       </div>
       <div class="field">
+        <label for="cfg-kv-quant">KV cache precision</label>
+        <select id="cfg-kv-quant">
+          ${(["f32", "f16", "q8_0"] as KvQuant[])
+            .map((q) => `<option value="${q}" ${kvQuant === q ? "selected" : ""}>${q}</option>`)
+            .join("")}
+        </select>
+      </div>
+      <div class="field">
         <label for="cfg-dory-loops">Dory loop count (1 to 4)</label>
         <input id="cfg-dory-loops" type="number" min="1" max="4" step="1" value="${doryLoops}" />
       </div>
@@ -998,6 +1178,7 @@ function renderSettingsModal(): string {
       </div>
       <div class="modal-actions" style="justify-content:flex-start;">
         <button type="button" class="btn btn-primary" id="btn-save-settings">Save engine settings</button>
+        <button type="button" class="btn" id="btn-reset-engine-defaults">Reset defaults</button>
       </div>
       <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px;">
         <div class="setting-label" style="margin-bottom:6px;">Android companion pairing</div>
@@ -1129,44 +1310,108 @@ function renderModal(): string {
 
   if (state.modal === "models") {
     const q = state.modalQuery.toLowerCase();
-    const list = state.models.filter((m) => !q || m.id.toLowerCase().includes(q));
-    const focusedId = state.hoveredModel || list[0]?.id || state.model;
-    const focusedObj = state.models.find((m) => m.id === focusedId);
-    return `<div class="modal-backdrop" id="modal-close"><div class="modal" style="max-width:640px;" role="dialog" aria-modal="true" aria-label="Select model">
-      <h2>Select model</h2>
-      <div class="field"><label class="sr-only" for="modal-query">Search or enter model ID</label><input id="modal-query" placeholder="Search or enter model ID..." value="${esc(state.modalQuery)}" /></div>
-      <div class="model-picker-grid">
-        <div class="palette-list">
+    const discovered = state.discoveredModels.filter(
+      (m) =>
+        !q ||
+        m.name.toLowerCase().includes(q) ||
+        m.family.toLowerCase().includes(q) ||
+        m.relative_path.toLowerCase().includes(q),
+    );
+    const focusedModel =
+      discovered.find((m) => m.path === state.hoveredModel) ??
+      discovered.find((m) => m.path === state.selectedModelPath) ??
+      discovered[0] ??
+      null;
+    const totalRamBytes =
+      state.telemetry?.engine?.capabilities?.total_ram_bytes ||
+      (state.telemetry?.memory_total_mib ? state.telemetry.memory_total_mib * 1024 * 1024 : 0);
+    const memDenom = focusedModel
+      ? Math.max(
+          totalRamBytes,
+          focusedModel.file_size_bytes +
+            focusedModel.kv_bytes_estimate +
+            focusedModel.recurrent_bytes_estimate +
+            focusedModel.reserve_bytes,
+          1,
+        )
+      : 1;
+    const segPct = (v: number) => (focusedModel ? Math.max(0, Math.min(100, (v / memDenom) * 100)).toFixed(1) : "0");
+    return `<div class="modal-backdrop" id="modal-close"><div class="modal model-library-modal" role="dialog" aria-modal="true" aria-label="Model library">
+      <h2>Model library</h2>
+      <div class="field">
+        <label for="models-dir-input">Models folder</label>
+        <div class="model-dir-bar">
+          <input id="models-dir-input" class="input" placeholder="/absolute/path/to/gguf-models" value="${esc(state.modelsDirInput)}" style="flex:1;font-family:var(--font-mono);" />
+          <button type="button" class="btn btn-primary" id="btn-scan-models-dir" ${state.modelsDirLoading ? "disabled" : ""}>${state.modelsDirLoading ? "Scanning..." : "Scan folder"}</button>
+        </div>
+      </div>
+      <div class="field"><label class="sr-only" for="modal-query">Filter discovered models</label><input id="modal-query" placeholder="Filter models by name or family..." value="${esc(state.modalQuery)}" /></div>
+      <div class="model-library-grid">
+        <div class="model-list-col">
           ${
-            state.modelsLoading
-              ? `<div class="state-msg">Loading models from ditch-engine...</div>`
-              : state.modelsError
-              ? `<div class="state-msg err">Failed to load models: ${esc(state.modelsError)}. Check server status or enter an ID manually.</div>`
-              : list.length
-              ? list
+            state.modelsDirLoading
+              ? `<div class="state-msg">Scanning folder for GGUF models...</div>`
+              : state.modelsDirError
+              ? `<div class="state-msg err">Scan failed: ${esc(state.modelsDirError)}. Check the folder path and try again.</div>`
+              : discovered.length === 0
+              ? `<div class="state-msg">${
+                  !state.modelsDir
+                    ? "No models folder set. Enter a local folder path above and click Scan folder."
+                    : q
+                    ? `No models match "${esc(state.modalQuery)}".`
+                    : `No GGUF models found in ${esc(state.modelsDir)}.`
+                }</div>`
+              : discovered
                   .map(
-                    (m) =>
-                      `<button type="button" class="palette-item" data-model="${esc(m.id)}" data-hover-model="${esc(m.id)}"><span>${esc(m.id)}</span><span style="color:var(--text-muted);font-size:11px;">${esc(m.provider)}</span></button>`,
+                    (m) => `<button type="button" class="model-row ${focusedModel?.path === m.path ? "active" : ""}" data-select-gguf="${esc(m.path)}">
+                      <div class="model-row-top">
+                        <span class="model-row-name">${esc(m.name)}</span>
+                        <span class="residency-tag ${residencyClass(m.residency_policy)}">${esc(residencyLabel(m.residency_policy))}</span>
+                      </div>
+                      <div class="model-row-meta">
+                        <span>${esc(m.family || m.architecture || "unknown")}</span>
+                        <span>${esc(m.quant_summary || "unknown")}</span>
+                        <span>${fmtBytes(m.file_size_bytes)}</span>
+                      </div>
+                    </button>`,
                   )
                   .join("")
-              : `<div class="state-msg">No models returned by endpoint. Type an ID above and click Use typed ID.</div>`
           }
         </div>
         <div class="model-meta-card">
-          <div style="font-weight:600;font-size:12px;margin-bottom:2px;">Model details</div>
-          <div class="model-meta-row"><span>Model</span><span>${esc(focusedId)}</span></div>
-          <div class="model-meta-row"><span>Provider</span><span>${esc(focusedObj?.provider ?? "active")}</span></div>
-          <div class="model-meta-row"><span>Inputs</span><span>text</span></div>
-          <div class="model-meta-row"><span>Reasoning</span><span>supported</span></div>
-          <div class="model-meta-row"><span>Context</span><span>${fmtNum(state.config?.context_limit ?? 128000)}</span></div>
+          ${
+            focusedModel
+              ? `<div style="font-weight:600;font-size:12px;word-break:break-word;">${esc(focusedModel.name)}</div>
+                <div class="model-meta-row"><span>Family</span><span>${esc(focusedModel.family || focusedModel.architecture)}</span></div>
+                <div class="model-meta-row"><span>Quant</span><span>${esc(focusedModel.quant_summary || "--")}</span></div>
+                <div class="model-meta-row"><span>Context</span><span>${fmtNum(focusedModel.context_length)}</span></div>
+                <div class="model-meta-row"><span>Layers</span><span>${focusedModel.layer_count}</span></div>
+                ${focusedModel.expert_count > 0 ? `<div class="model-meta-row"><span>Experts</span><span>${focusedModel.expert_used_count}/${focusedModel.expert_count}</span></div>` : ""}
+                ${focusedModel.ssm_state_size > 0 ? `<div class="model-meta-row"><span>SSM state</span><span>${fmtNum(focusedModel.ssm_state_size)}</span></div>` : ""}
+                <div class="model-meta-row"><span>Residency</span><span>${esc(residencyLabel(focusedModel.residency_policy))}</span></div>
+                <div class="mem-plan">
+                  <div class="model-meta-row"><span>Memory plan</span><span>${totalRamBytes ? `vs ${fmtBytes(totalRamBytes)}` : "estimated"}</span></div>
+                  <div class="mem-plan-bar" aria-label="Memory plan breakdown">
+                    <span class="mem-seg-weights" style="width:${segPct(focusedModel.file_size_bytes)}%;" title="Weights ${fmtBytes(focusedModel.file_size_bytes)}"></span>
+                    <span class="mem-seg-kv" style="width:${segPct(focusedModel.kv_bytes_estimate)}%;" title="KV Cache ${fmtBytes(focusedModel.kv_bytes_estimate)}"></span>
+                    ${focusedModel.recurrent_bytes_estimate > 0 ? `<span class="mem-seg-rec" style="width:${segPct(focusedModel.recurrent_bytes_estimate)}%;" title="Recurrent ${fmtBytes(focusedModel.recurrent_bytes_estimate)}"></span>` : ""}
+                    <span class="mem-seg-reserve" style="width:${segPct(focusedModel.reserve_bytes)}%;" title="OS Reserve ${fmtBytes(focusedModel.reserve_bytes)}"></span>
+                  </div>
+                  <div class="mem-legend">
+                    <span class="mem-legend-item"><span class="mem-swatch mem-seg-weights" aria-hidden="true"></span>Weights ${fmtBytes(focusedModel.file_size_bytes)}</span>
+                    <span class="mem-legend-item"><span class="mem-swatch mem-seg-kv" aria-hidden="true"></span>KV ${fmtBytes(focusedModel.kv_bytes_estimate)}</span>
+                    <span class="mem-legend-item"><span class="mem-swatch mem-seg-rec" aria-hidden="true"></span>Rec ${fmtBytes(focusedModel.recurrent_bytes_estimate)}</span>
+                    <span class="mem-legend-item"><span class="mem-swatch mem-seg-reserve" aria-hidden="true"></span>Reserve ${fmtBytes(focusedModel.reserve_bytes)}</span>
+                  </div>
+                </div>
+                <button type="button" class="btn btn-primary" id="btn-activate-gguf" data-path="${esc(focusedModel.path)}" style="margin-top:auto;">Activate in harness</button>`
+              : `<div class="state-msg">Select a scanned GGUF model to inspect its architecture and memory plan.</div>`
+          }
         </div>
       </div>
       <div class="modal-actions" style="justify-content:space-between;">
-        <button type="button" class="btn" id="btn-manage-models">Manage models</button>
-        <div style="display:flex;gap:8px;">
-          <button type="button" class="btn" id="btn-modal-cancel">Close</button>
-          <button type="button" class="btn btn-primary" id="btn-save-model">Use typed ID</button>
-        </div>
+        <button type="button" class="btn" id="btn-manage-models">Engine settings</button>
+        <button type="button" class="btn" id="btn-modal-cancel">Close</button>
       </div>
     </div></div>`;
   }
@@ -1243,6 +1488,15 @@ function render() {
   `;
 
   bindEvents();
+  const composerEl = document.getElementById("composer") as HTMLTextAreaElement | null;
+  if (composerEl) {
+    composerEl.style.height = "auto";
+    composerEl.style.height = `${Math.min(200, composerEl.scrollHeight)}px`;
+  }
+  if (state.focusModelsDirInput) {
+    state.focusModelsDirInput = false;
+    (document.getElementById("models-dir-input") as HTMLInputElement | null)?.focus();
+  }
   const tr = document.getElementById("transcript");
   if (tr && state.busy) tr.scrollTop = tr.scrollHeight;
   const termOut = document.getElementById("terminal-out");
@@ -1317,10 +1571,33 @@ function bindEvents() {
     await openSettings("general");
   });
   document.getElementById("btn-open-models")?.addEventListener("click", async () => {
-    await loadModels();
+    await Promise.all([loadModels(), loadModelsDir()]);
     state.modal = "models";
     state.modalQuery = "";
     render();
+  });
+  document.getElementById("btn-home-choose-models-dir")?.addEventListener("click", async () => {
+    await loadModelsDir();
+    state.modal = "models";
+    state.modalQuery = "";
+    state.focusModelsDirInput = true;
+    render();
+  });
+  document.getElementById("btn-engine-status")?.addEventListener("click", async () => {
+    await openSettings("servers");
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-copy-code]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const code = btn.closest(".code-block-wrap")?.querySelector("code")?.textContent ?? "";
+      copyText(btn, code);
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-copy-msg]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const msg = state.active?.messages.find((m) => m.id === btn.dataset.copyMsg);
+      const text = msg?.parts.filter((p) => p.kind === "text").map((p) => p.text).join("\n\n") || msg?.content || "";
+      copyText(btn, text);
+    });
   });
   document.getElementById("btn-open-projects")?.addEventListener("click", async () => {
     const res = await api.projects().catch(() => null);
@@ -1444,6 +1721,10 @@ function bindEvents() {
     const prevSlash = activeSlashMatches().length;
     const prevMention = Boolean(activeMentionQuery());
     state.input = composer.value;
+    composer.style.height = "auto";
+    composer.style.height = `${Math.min(200, composer.scrollHeight)}px`;
+    const tokEl = document.getElementById("composer-tok-count");
+    if (tokEl) tokEl.textContent = state.input.length ? `~${approxTokens(state.input)} tok` : "";
     state.mentionDismissed = false;
     const nextSlash = activeSlashMatches().length;
     const nextMentionQ = activeMentionQuery();
@@ -1698,10 +1979,32 @@ function bindEvents() {
     el.addEventListener("click", () => void selectModel(el.dataset.model!));
     el.addEventListener("mouseenter", () => { state.hoveredModel = el.dataset.hoverModel ?? el.dataset.model!; });
   });
+  document.getElementById("models-dir-input")?.addEventListener("input", (e) => {
+    state.modelsDirInput = (e.target as HTMLInputElement).value;
+  });
+  document.getElementById("models-dir-input")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      void scanModelsDir(state.modelsDirInput);
+    }
+  });
+  document.getElementById("btn-scan-models-dir")?.addEventListener("click", () => {
+    void scanModelsDir(state.modelsDirInput);
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-select-gguf]").forEach((el) => {
+    el.addEventListener("click", () => {
+      state.hoveredModel = el.dataset.selectGguf ?? null;
+      render();
+    });
+  });
+  document.getElementById("btn-activate-gguf")?.addEventListener("click", (e) => {
+    const path = (e.currentTarget as HTMLButtonElement).dataset.path;
+    if (path) void activateModelFile(path);
+  });
   document.getElementById("btn-save-model")?.addEventListener("click", async () => {
     if (state.modalQuery.trim()) await selectModel(state.modalQuery.trim());
   });
-  document.getElementById("btn-manage-models")?.addEventListener("click", () => void openSettings("models"));
+  document.getElementById("btn-manage-models")?.addEventListener("click", () => void openSettings("servers"));
   document.querySelectorAll<HTMLButtonElement>("[data-file]").forEach((el) => {
     el.addEventListener("click", () => {
       const f = el.dataset.file!;
@@ -1781,9 +2084,51 @@ function bindEvents() {
       render();
     });
   });
+  document.getElementById("cfg-models-dir")?.addEventListener("input", (e) => {
+    state.modelsDirInput = (e.target as HTMLInputElement).value;
+  });
+  document.getElementById("btn-cfg-scan-models")?.addEventListener("click", () => {
+    void scanModelsDir(state.modelsDirInput);
+  });
+  document.getElementById("btn-reset-engine-defaults")?.addEventListener("click", async () => {
+    state.settingsError = "";
+    try {
+      state.config = await api.updateConfig({
+        dory_loops: 1,
+        memory_reserve_mb: 512,
+        kv_quant: "f32",
+        power_mode: "balanced",
+        engine_backend: "auto",
+        ssd_offload: false,
+      });
+      showToast("Engine defaults restored");
+    } catch (err) {
+      state.settingsError = `Failed to reset defaults: ${err}`;
+    }
+    render();
+  });
   document.getElementById("btn-save-settings")?.addEventListener("click", async () => {
+    state.settingsError = "";
     const model = (document.getElementById("cfg-model") as HTMLInputElement).value.trim();
-    const context_limit = Number((document.getElementById("cfg-context-limit") as HTMLInputElement).value) || 128000;
+    const rawCtx = Number((document.getElementById("cfg-context-limit") as HTMLInputElement).value);
+    if (!Number.isFinite(rawCtx) || rawCtx < 256) {
+      state.settingsError = "Context limit must be at least 256 tokens.";
+      render();
+      return;
+    }
+    const rawLoops = Number((document.getElementById("cfg-dory-loops") as HTMLInputElement).value);
+    if (!Number.isFinite(rawLoops) || rawLoops < 1 || rawLoops > 4) {
+      state.settingsError = "Dory loop count must be between 1 and 4.";
+      render();
+      return;
+    }
+    const rawReserve = (document.getElementById("cfg-memory-reserve") as HTMLInputElement).value;
+    const memory_reserve_mb = rawReserve === "" ? 512 : Number(rawReserve);
+    if (!Number.isFinite(memory_reserve_mb) || memory_reserve_mb < 0) {
+      state.settingsError = "Memory reserve must be 0 MB or higher.";
+      render();
+      return;
+    }
     const engine_backend = (document.getElementById("cfg-engine-backend") as HTMLSelectElement).value as
       | "auto"
       | "cpu"
@@ -1795,32 +2140,99 @@ function bindEvents() {
       | "balanced"
       | "battery"
       | "quiet";
-    const rawLoops = Number((document.getElementById("cfg-dory-loops") as HTMLInputElement).value) || 1;
-    const dory_loops = Math.min(4, Math.max(1, Math.round(rawLoops)));
-    const rawReserve = (document.getElementById("cfg-memory-reserve") as HTMLInputElement).value;
-    const memory_reserve_mb = Math.max(0, rawReserve === "" ? 512 : Number(rawReserve) || 0);
+    const kv_quant = (document.getElementById("cfg-kv-quant") as HTMLSelectElement).value as KvQuant;
+    const dory_loops = Math.round(rawLoops);
     const ssd_offload = (document.getElementById("cfg-ssd-offload") as HTMLInputElement).checked;
+    const modelsDirRaw = (document.getElementById("cfg-models-dir") as HTMLInputElement | null)?.value.trim() ?? "";
     const body: Parameters<typeof api.updateConfig>[0] = {
-      context_limit,
+      context_limit: Math.round(rawCtx),
       engine_backend,
       power_mode,
+      kv_quant,
       dory_loops,
-      memory_reserve_mb,
+      memory_reserve_mb: Math.round(memory_reserve_mb),
       ssd_offload,
+      models_dir: modelsDirRaw || null,
     };
     if (model) { body.model = model; state.model = model; }
-    state.config = await api.updateConfig(body);
-    showToast("Engine settings saved");
+    try {
+      state.config = await api.updateConfig(body);
+      state.modelsDir = state.config.models_dir ?? (modelsDirRaw || null);
+      showToast("Engine settings saved");
+    } catch (err) {
+      state.settingsError = `Failed to save engine settings: ${err}`;
+    }
     render();
   });
 }
 
 async function openSettings(tab: SettingsTab) {
+  state.settingsError = "";
   state.config = await api.config().catch(() => null);
   state.devices = await api.devices().catch(() => []);
   state.providers = await api.providers().catch(() => []);
+  if (state.config?.models_dir && !state.modelsDirInput) {
+    state.modelsDirInput = state.config.models_dir;
+    state.modelsDir = state.config.models_dir;
+  }
   state.settingsTab = tab;
   state.modal = "settings";
+  render();
+}
+
+async function loadModelsDir() {
+  state.modelsDirLoading = true;
+  state.modelsDirError = "";
+  try {
+    const res = await api.modelsDir();
+    state.modelsDir = res.models_dir ?? null;
+    if (res.models_dir) state.modelsDirInput = res.models_dir;
+    state.selectedModelPath = res.selected_model_path ?? null;
+    state.discoveredModels = res.models ?? [];
+    if (res.error) state.modelsDirError = res.error;
+  } catch (err) {
+    state.modelsDirError = String(err);
+  } finally {
+    state.modelsDirLoading = false;
+  }
+}
+
+async function scanModelsDir(path: string) {
+  const trimmed = path.trim();
+  if (!trimmed) {
+    state.modelsDirError = "Enter an absolute folder path to scan.";
+    render();
+    return;
+  }
+  state.modelsDirLoading = true;
+  state.modelsDirError = "";
+  render();
+  try {
+    const res = await api.setModelsDir(trimmed);
+    state.modelsDir = res.models_dir;
+    state.modelsDirInput = res.models_dir;
+    state.discoveredModels = res.models ?? [];
+    if (res.error) state.modelsDirError = res.error;
+    else showToast(`Scanned ${state.discoveredModels.length} GGUF model${state.discoveredModels.length === 1 ? "" : "s"}`);
+  } catch (err) {
+    state.modelsDirError = String(err);
+  } finally {
+    state.modelsDirLoading = false;
+  }
+  render();
+}
+
+async function activateModelFile(path: string) {
+  try {
+    const res = await api.selectModelFile(path);
+    state.selectedModelPath = res.selected_model_path;
+    state.model = res.active_model;
+    if (state.active) await api.updateSession(state.active.id, { model: res.active_model }).catch(() => null);
+    state.modal = "none";
+    showToast(`Activated ${res.model_info?.name || res.active_model}`);
+  } catch (err) {
+    state.modelsDirError = `Could not activate model: ${err}`;
+  }
   render();
 }
 
@@ -1829,11 +2241,17 @@ async function loadModels() {
   state.modelsError = "";
   try {
     const m = await api.models();
-    state.models = m.models.map((x) => ({
-      id: x.id,
-      provider: x.owned_by || "active endpoint",
-      ownedBy: x.owned_by,
-    }));
+    state.models = m.models.map((x) => {
+      if ("path" in x) {
+        return { id: x.name, provider: x.family || x.architecture || "local gguf", ownedBy: "local" };
+      }
+      return { id: x.id, provider: x.owned_by || "active endpoint", ownedBy: x.owned_by };
+    });
+    if (m.models_dir) {
+      state.modelsDir = m.models_dir;
+      state.modelsDirInput = m.models_dir;
+    }
+    if (m.selected_model_path) state.selectedModelPath = m.selected_model_path;
     if (m.error) state.modelsError = m.error;
   } catch (err) {
     state.modelsError = String(err);
@@ -2046,6 +2464,33 @@ window.addEventListener("keydown", (e) => {
   } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
     e.preventDefault();
     void newSession();
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+    e.preventDefault();
+    state.sidebarOpen = !state.sidebarOpen;
+    if (window.innerWidth <= 900 && state.sidebarOpen) state.inspectorOpen = false;
+    render();
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "w") {
+    if (state.activeId && state.openTabIds.includes(state.activeId)) {
+      e.preventDefault();
+      const id = state.activeId;
+      state.openTabIds = state.openTabIds.filter((x) => x !== id);
+      persistTabs();
+      const nextId = state.openTabIds[state.openTabIds.length - 1] ?? null;
+      if (nextId) void selectSession(nextId);
+      else {
+        state.activeId = null;
+        state.active = null;
+        state.contextTel = null;
+        render();
+      }
+    }
+  } else if ((e.ctrlKey || e.metaKey) && e.key >= "1" && e.key <= "9") {
+    const idx = Number(e.key) - 1;
+    const targetId = state.openTabIds[idx];
+    if (targetId) {
+      e.preventDefault();
+      void selectSession(targetId);
+    }
   } else if ((e.ctrlKey || e.metaKey) && e.key === "`") {
     e.preventDefault();
     state.terminalOpen = !state.terminalOpen;
@@ -2073,7 +2518,7 @@ async function boot() {
     state.projectRoot = h.project_root;
     state.model = h.active_model || "ditch-local";
     state.version = h.version || "0.1.0";
-    const [sessions, tel, approvals, git, files, ws, cfg, projs] = await Promise.all([
+    const [sessions, tel, approvals, git, files, ws, cfg, projs, mdir] = await Promise.all([
       api.sessions(),
       api.telemetry().catch(() => null),
       api.approvals().catch(() => []),
@@ -2082,6 +2527,7 @@ async function boot() {
       api.workspaceStatus().catch(() => null),
       api.config().catch(() => null),
       api.projects().catch(() => null),
+      api.modelsDir().catch(() => null),
     ]);
     state.sessions = sessions;
     state.sessionsLoading = false;
@@ -2093,6 +2539,12 @@ async function boot() {
     state.workspace = ws;
     state.config = cfg;
     if (projs) state.projects = projs.projects;
+    if (mdir) {
+      state.modelsDir = mdir.models_dir ?? null;
+      if (mdir.models_dir) state.modelsDirInput = mdir.models_dir;
+      state.selectedModelPath = mdir.selected_model_path ?? null;
+      state.discoveredModels = mdir.models ?? [];
+    }
     state.openTabIds = state.openTabIds.filter((id) => sessions.some((s) => s.id === id));
     persistTabs();
     connectEvents();

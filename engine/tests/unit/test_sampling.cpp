@@ -30,5 +30,18 @@ int main() {
     assert(router.route_token(5, 4, 5, 6, 7) == ditch::sampling::OutputChannel::Content);
     assert(router.route_token(6, 4, 5, 6, 7) == ditch::sampling::OutputChannel::ToolCall);
     assert(router.route_token(7, 4, 5, 6, 7) == ditch::sampling::OutputChannel::Content);
+
+    // Gemma 4 logit softcap preserves ordering below saturation and bounds extreme logits.
+    std::vector<float> capped_order{15.0f, 25.0f, -1000.0f, 0.0f, 10.0f, 20.0f};
+    ditch::sampling::SamplerConfig sc;
+    sc.logit_softcap = 30.0f;
+    sc.temperature = 0.0f;
+    assert(ditch::sampling::sample_token(capped_order, {}, sc) == 1);
+    std::vector<float> extreme{1000.0f, 1005.0f, -1000.0f, 0.0f, 10.0f, 20.0f};
+    sc.temperature = 1.0f;
+    sc.top_k = 2;
+    sc.seed = 77;
+    int32_t picked = ditch::sampling::sample_token(extreme, {}, sc);
+    assert(picked == 0 || picked == 1);
     return 0;
 }

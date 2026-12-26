@@ -15,6 +15,11 @@ enum class OpKind : uint8_t {
     CausalAttention = 4,
     GatedDeltaProduct = 5, /* Dory 2.0 recurrent sequence-mixing op */
     MoERoute = 6,
+    GeGLU = 7,
+    Conv1D = 8,
+    SsmScan = 9,
+    SlidingWindowAttention = 10,
+    LogitSoftcap = 11,
 };
 
 struct GraphNode {

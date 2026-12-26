@@ -23,6 +23,13 @@ public:
     explicit Tokenizer(SpecialTokens specials = {}) noexcept;
 
     void add_token(int32_t id, const std::string& text);
+    void load_vocab(
+        const std::vector<std::string>& tokens,
+        const std::vector<float>& scores = {},
+        const std::vector<std::string>& merges = {}
+    );
+    bool has_vocab() const noexcept { return has_vocab_; }
+    size_t vocab_size() const noexcept { return id_to_token_.size(); }
     std::vector<int32_t> encode(const std::string& text, bool add_bos = false) const;
     std::string decode(const std::vector<int32_t>& ids) const;
     const SpecialTokens& specials() const noexcept { return specials_; }
@@ -31,7 +38,13 @@ private:
     SpecialTokens specials_;
     std::unordered_map<std::string, int32_t> token_to_id_;
     std::unordered_map<int32_t, std::string> id_to_token_;
+    std::unordered_map<std::string, float> token_scores_;
+    std::unordered_map<std::string, int32_t> merge_ranks_;
+    std::vector<std::string> special_texts_;
+    bool has_vocab_ = false;
     static constexpr int32_t kByteOffset = 256;
+
+    std::vector<int32_t> encode_segment(const std::string& seg) const;
 };
 
 } // namespace ditch::model

@@ -47,10 +47,27 @@ BackendCapabilities probe_vulkan() noexcept {
         if (props.vendorID == 0x10DE) {
             continue; /* Skip NVIDIA PCI vendor per non-NVIDIA backend policy. */
         }
+        VkPhysicalDeviceMemoryProperties mem_props{};
+        vkGetPhysicalDeviceMemoryProperties(pd, &mem_props);
+        uint64_t device_local_max = 0;
+        uint64_t total_heap = 0;
+        for (uint32_t h = 0; h < mem_props.memoryHeapCount; ++h) {
+            const uint64_t sz = static_cast<uint64_t>(mem_props.memoryHeaps[h].size);
+            total_heap += sz;
+            if ((mem_props.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0 && sz > device_local_max) {
+                device_local_max = sz;
+            }
+        }
+        const bool is_igpu = (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
         caps.device_name = props.deviceName;
         caps.available = true;
-        caps.shared_memory = (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
-        caps.notes = caps.shared_memory ? "Integrated Vulkan GPU (shared memory)" : "Non-NVIDIA Vulkan GPU";
+        caps.shared_memory = is_igpu;
+        caps.reported_memory_bytes = device_local_max > 0 ? device_local_max : total_heap;
+        caps.notes = (is_igpu ? "Integrated Vulkan GPU (shared memory)" : "Non-NVIDIA Vulkan GPU") +
+                     std::string(" | API ") +
+                     std::to_string(VK_API_VERSION_MAJOR(props.apiVersion)) + "." +
+                     std::to_string(VK_API_VERSION_MINOR(props.apiVersion)) + "." +
+                     std::to_string(VK_API_VERSION_PATCH(props.apiVersion));
         picked = true;
         if (caps.shared_memory) break;
     }

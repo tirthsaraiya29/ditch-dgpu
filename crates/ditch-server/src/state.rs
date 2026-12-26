@@ -28,6 +28,9 @@ pub struct RuntimeConfig {
     pub dory_loops: u8,
     pub memory_reserve_mb: u64,
     pub ssd_offload: bool,
+    pub models_dir: Option<String>,
+    pub selected_model_path: Option<String>,
+    pub kv_quant: String,
 }
 
 impl RuntimeConfig {
@@ -47,6 +50,9 @@ impl RuntimeConfig {
             dory_loops: defaults.dory_loops.unwrap_or(1),
             memory_reserve_mb: defaults.memory_reserve_mb.unwrap_or(512),
             ssd_offload: false,
+            models_dir: defaults.models_dir,
+            selected_model_path: defaults.selected_model_path,
+            kv_quant: defaults.kv_quant.unwrap_or_else(|| "f32".into()),
         }
     }
 
@@ -59,6 +65,9 @@ impl RuntimeConfig {
             power_mode: Some(self.power_mode.clone()),
             backend: Some(self.engine_backend.clone()),
             memory_reserve_mb: Some(self.memory_reserve_mb),
+            models_dir: self.models_dir.clone(),
+            selected_model_path: self.selected_model_path.clone(),
+            kv_quant: Some(self.kv_quant.clone()),
             ..Default::default()
         }
     }
