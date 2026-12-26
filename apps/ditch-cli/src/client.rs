@@ -53,7 +53,17 @@ impl ModelListEntry {
                     "hybrid_kv_budget" => "KV budget",
                     _ => "SSD stream",
                 };
-                format!("{} · {size} · {fit}", m.architecture)
+                let shard = if m.shard_count > 1 {
+                    if m.shard_incomplete {
+                        format!(" · {} shards (incomplete)", m.shard_count)
+                    } else {
+                        format!(" · {} shards", m.shard_count)
+                    }
+                } else {
+                    String::new()
+                };
+                let support = if m.engine_supported { " · ready" } else { " · unsupported" };
+                format!("{} · {} · {size} · {fit}{shard}{support}", m.architecture, m.quant_summary)
             }
             Self::Endpoint(m) => m.owned_by.clone().unwrap_or_default(),
         }
@@ -98,6 +108,10 @@ pub struct ModelsDirPayload {
 #[derive(Debug, Deserialize)]
 pub struct SelectModelPayload {
     pub active_model: String,
+    #[serde(default)]
+    pub model_loaded: bool,
+    #[serde(default)]
+    pub load_error: Option<String>,
 }
 
 fn validate_base_url(raw: &str) -> Result<(String, bool)> {

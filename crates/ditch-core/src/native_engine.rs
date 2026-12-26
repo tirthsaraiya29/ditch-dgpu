@@ -120,7 +120,37 @@ impl Default for DitchHwDetailsC {
     }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct DitchModelStatusC {
+    loaded: u8,
+    reserved: [u8; 7],
+    active_backend: c_int,
+    vocab_size: u32,
+    context_limit: u32,
+    model_path: [c_char; 512],
+    last_error: [c_char; 256],
+}
+
+impl Default for DitchModelStatusC {
+    fn default() -> Self {
+        unsafe { std::mem::zeroed() }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct DitchGenStatsC {
+    prompt_tokens: u32,
+    completion_tokens: u32,
+    duration_ns: u64,
+    reused_prefix_tokens: u64,
+}
+
+type DitchTokenCb = extern "C" fn(*const c_char, usize, *mut std::ffi::c_void);
+
 enum DitchEngineOpaque {}
+enum DitchSessionOpaque {}
 
 extern "C" {
     fn ditch_default_config() -> DitchEngineConfigC;
@@ -130,6 +160,31 @@ extern "C" {
     fn ditch_engine_memory_stats(engine: *const DitchEngineOpaque, out: *mut DitchMemoryStatsC) -> c_int;
     fn ditch_engine_get_telemetry(engine: *const DitchEngineOpaque, out: *mut DitchEngineTelemetryC) -> c_int;
     fn ditch_engine_set_power_mode(engine: *mut DitchEngineOpaque, mode: c_int) -> c_int;
+    fn ditch_engine_load_model(
+        engine: *mut DitchEngineOpaque,
+        model_path: *const c_char,
+        max_context: u32,
+        kv_quant: *const c_char,
+        err_buf: *mut c_char,
+        err_cap: usize,
+    ) -> c_int;
+    fn ditch_engine_unload_model(engine: *mut DitchEngineOpaque) -> c_int;
+    fn ditch_engine_model_status(engine: *const DitchEngineOpaque, out: *mut DitchModelStatusC) -> c_int;
+    fn ditch_session_create(
+        engine: *mut DitchEngineOpaque,
+        session_id: u64,
+        dory_loops: u8,
+        out: *mut *mut DitchSessionOpaque,
+    ) -> c_int;
+    fn ditch_session_destroy(session: *mut DitchSessionOpaque);
+    fn ditch_session_generate(
+        session: *mut DitchSessionOpaque,
+        prompt_utf8: *const c_char,
+        max_tokens: u32,
+        on_token: Option<DitchTokenCb>,
+        user_data: *mut std::ffi::c_void,
+        out_stats: *mut DitchGenStatsC,
+    ) -> c_int;
     fn ditch_engine_probe_gguf_header(
         data: *const u8,
         size: usize,
@@ -221,6 +276,24 @@ pub struct NativeModelProbe {
     pub architecture: String,
     pub name: String,
     pub family_name: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct NativeModelStatus {
+    pub loaded: bool,
+    pub active_backend: String,
+    pub vocab_size: u32,
+    pub context_limit: u32,
+    pub model_path: String,
+    pub last_error: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct NativeGenStats {
+    pub prompt_tokens: u32,
+    pub completion_tokens: u32,
+    pub duration_ns: u64,
+    pub reused_prefix_tokens: u64,
 }
 
 pub struct NativeEngine {
@@ -377,9 +450,20 @@ impl NativeEngine {
     }
 
     pub fn new(dory_loops: u8, power_mode: &str, backend: &str, memory_reserve_mb: Option<u64>) -> Result<Self> {
+        Self::new_with_options(dory_loops, power_mode, backend, memory_reserve_mb, false)
+    }
+
+    pub fn new_with_options(
+        dory_loops: u8,
+        power_mode: &str,
+        backend: &str,
+        memory_reserve_mb: Option<u64>,
+        ssd_offload: bool,
+    ) -> Result<Self> {
         let mut cfg = unsafe { ditch_default_config() };
         cfg.dory_loop_count = dory_loops;
         cfg.power_mode = parse_power_mode(power_mode)?;
+        cfg.allow_ssd_stream = if ssd_offload { 1 } else { 0 };
         cfg.backend = match backend {
             "auto" => 0,
             "cpu" => 1,
@@ -397,6 +481,111 @@ impl NativeEngine {
             bail!("ditch_engine_create failed: {}", status_message(st));
         }
         Ok(Self { ptr: raw })
+    }
+
+    pub fn load_model(&self, model_path: &str, max_context: u32, kv_quant: &str) -> Result<()> {
+        let c_path = std::ffi::CString::new(model_path)?;
+        let c_kv = std::ffi::CString::new(kv_quant)?;
+        let mut err_buf = vec![0 as c_char; 512];
+        let st = unsafe {
+            ditch_engine_load_model(
+                self.ptr,
+                c_path.as_ptr(),
+                max_context,
+                c_kv.as_ptr(),
+                err_buf.as_mut_ptr(),
+                err_buf.len(),
+            )
+        };
+        if st != 0 {
+            let detail = fixed_cstr(&err_buf);
+            if detail.is_empty() {
+                bail!("load_model failed: {}", status_message(st));
+            }
+            bail!("{detail}");
+        }
+        Ok(())
+    }
+
+    pub fn unload_model(&self) -> Result<()> {
+        let st = unsafe { ditch_engine_unload_model(self.ptr) };
+        if st != 0 {
+            bail!("unload_model failed: {}", status_message(st));
+        }
+        Ok(())
+    }
+
+    pub fn model_status(&self) -> Result<NativeModelStatus> {
+        let mut raw = DitchModelStatusC::default();
+        let st = unsafe { ditch_engine_model_status(self.ptr, &mut raw) };
+        if st != 0 {
+            bail!("model_status failed: {}", status_message(st));
+        }
+        Ok(NativeModelStatus {
+            loaded: raw.loaded != 0,
+            active_backend: backend_name(raw.active_backend).to_owned(),
+            vocab_size: raw.vocab_size,
+            context_limit: raw.context_limit,
+            model_path: fixed_cstr(&raw.model_path),
+            last_error: fixed_cstr(&raw.last_error),
+        })
+    }
+
+    pub fn generate(
+        &self,
+        prompt: &str,
+        max_tokens: u32,
+        dory_loops: u8,
+        on_token: &mut dyn FnMut(&str),
+    ) -> Result<NativeGenStats> {
+        extern "C" fn trampoline(ptr: *const c_char, len: usize, user_data: *mut std::ffi::c_void) {
+            if ptr.is_null() || len == 0 || user_data.is_null() {
+                return;
+            }
+            let bytes = unsafe { std::slice::from_raw_parts(ptr as *const u8, len) };
+            let text = String::from_utf8_lossy(bytes);
+            let cb = unsafe { &mut *(user_data as *mut &mut dyn FnMut(&str)) };
+            cb(&text);
+        }
+
+        let mut sess: *mut DitchSessionOpaque = ptr::null_mut();
+        let st = unsafe { ditch_session_create(self.ptr, 1, dory_loops.clamp(1, 4), &mut sess) };
+        if st != 0 || sess.is_null() {
+            bail!("ditch_session_create failed: {}", status_message(st));
+        }
+        struct SessGuard(*mut DitchSessionOpaque);
+        impl Drop for SessGuard {
+            fn drop(&mut self) {
+                if !self.0.is_null() {
+                    unsafe { ditch_session_destroy(self.0) };
+                }
+            }
+        }
+        let _guard = SessGuard(sess);
+
+        let c_prompt = std::ffi::CString::new(prompt)?;
+        let mut stats = DitchGenStatsC::default();
+        let mut cb_ref: &mut dyn FnMut(&str) = on_token;
+        let user_data = (&mut cb_ref as *mut &mut dyn FnMut(&str)) as *mut std::ffi::c_void;
+        let st = unsafe {
+            ditch_session_generate(
+                sess,
+                c_prompt.as_ptr(),
+                max_tokens,
+                Some(trampoline),
+                user_data,
+                &mut stats,
+            )
+        };
+        if st != 0 {
+            bail!("generate failed: {}", status_message(st));
+        }
+        Ok(NativeGenStats {
+            prompt_tokens: stats.prompt_tokens,
+            completion_tokens: stats.completion_tokens,
+            duration_ns: stats.duration_ns,
+            reused_prefix_tokens: stats.reused_prefix_tokens,
+        })
     }
 
     pub fn memory_stats(&self) -> Result<NativeMemoryStats> {

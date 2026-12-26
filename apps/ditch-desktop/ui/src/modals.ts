@@ -317,6 +317,8 @@ export function renderModelsModal(): string {
                       <span>${esc(m.family || m.architecture || "unknown")}</span>
                       <span>${esc(m.quant_summary || "unknown")}</span>
                       <span>${fmtBytes(m.file_size_bytes)}</span>
+                      ${(m.shard_count ?? 1) > 1 ? `<span>${m.shard_count} shards${m.shard_incomplete ? " (incomplete)" : ""}</span>` : ""}
+                      ${m.engine_supported === false ? `<span style="color:var(--warning);">probe only</span>` : ""}
                     </div>
                   </button>`,
                 )
@@ -327,8 +329,11 @@ export function renderModelsModal(): string {
         ${
           focusedModel
             ? `<div style="font-weight:600;font-size:12px;word-break:break-word;">${esc(focusedModel.name)}</div>
+              <div style="font-family:var(--font-mono);font-size:10.5px;color:var(--text-muted);word-break:break-all;margin-bottom:4px;">${esc(focusedModel.relative_path)}</div>
               <div class="model-meta-row"><span>Family</span><span>${esc(focusedModel.family || focusedModel.architecture)}</span></div>
               <div class="model-meta-row"><span>Quant</span><span>${esc(focusedModel.quant_summary || "--")}</span></div>
+              <div class="model-meta-row"><span>Runtime</span><span>${focusedModel.engine_supported === false ? "Unsupported" : "Ready"}</span></div>
+              ${focusedModel.unsupported_reason ? `<div class="state-msg err" style="padding:4px 0;font-size:11px;">${esc(focusedModel.unsupported_reason)}</div>` : ""}
               <div class="model-meta-row"><span>Context</span><span>${fmtNum(focusedModel.context_length)}</span></div>
               <div class="model-meta-row"><span>Layers</span><span>${focusedModel.layer_count}</span></div>
               ${focusedModel.expert_count > 0 ? `<div class="model-meta-row"><span>Experts</span><span>${focusedModel.expert_used_count}/${focusedModel.expert_count}</span></div>` : ""}

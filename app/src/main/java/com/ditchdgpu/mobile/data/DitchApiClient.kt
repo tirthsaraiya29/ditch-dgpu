@@ -109,7 +109,10 @@ class DitchApiClient(private val baseUrlProvider: () -> String, private val toke
             val text = resp.body?.string().orEmpty()
             val obj = JSONObject(text)
             val arr = obj.optJSONArray("models") ?: JSONArray()
-            val models = (0 until arr.length()).map { arr.getJSONObject(it).getString("id") }
+            val models = (0 until arr.length()).mapNotNull { idx ->
+                val item = arr.getJSONObject(idx)
+                item.optString("id").ifBlank { item.optString("name") }.takeIf { it.isNotBlank() }
+            }
             ModelCatalog(
                 activeModel = obj.optString("active_model", "local-model"),
                 endpoint = obj.optString("endpoint", ""),

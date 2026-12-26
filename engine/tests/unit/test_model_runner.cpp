@@ -242,7 +242,7 @@ void test_runner_pipeline(bool use_q8_proj) {
 
     // Determinism & in-memory vs mmap exact parity.
     ditch::runtime::KvSession s1, s2, s_mmap;
-    ditch::runtime::StageTimings t1{};
+    ditch::runtime::RunnerStageTimings t1{};
     std::vector<float> l1, l2, l_mmap;
     assert(runner_mem.eval_prompt(full_prompt, s1, l1, &t1) == DITCH_OK);
     assert(runner_mem.eval_prompt(full_prompt, s2, l2) == DITCH_OK);

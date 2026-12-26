@@ -169,6 +169,45 @@ typedef struct ditch_hw_details {
 
 ditch_status_t ditch_engine_get_hardware_details(ditch_hw_details_t* out);
 
+/* Model lifecycle and streaming generation (ABI 0.2 additive). */
+typedef void (*ditch_token_cb_t)(const char* text_utf8, size_t len, void* user_data);
+
+typedef struct ditch_model_status {
+    uint8_t loaded;
+    uint8_t reserved[7];
+    ditch_backend_kind_t active_backend;
+    uint32_t vocab_size;
+    uint32_t context_limit;
+    char model_path[512];
+    char last_error[256];
+} ditch_model_status_t;
+
+typedef struct ditch_gen_stats {
+    uint32_t prompt_tokens;
+    uint32_t completion_tokens;
+    uint64_t duration_ns;
+    uint64_t reused_prefix_tokens;
+} ditch_gen_stats_t;
+
+ditch_status_t ditch_engine_load_model(
+    ditch_engine_t* engine,
+    const char* model_path,
+    uint32_t max_context,
+    const char* kv_quant,
+    char* err_buf,
+    size_t err_cap
+);
+ditch_status_t ditch_engine_unload_model(ditch_engine_t* engine);
+ditch_status_t ditch_engine_model_status(const ditch_engine_t* engine, ditch_model_status_t* out);
+ditch_status_t ditch_session_generate(
+    ditch_session_t* session,
+    const char* prompt_utf8,
+    uint32_t max_tokens,
+    ditch_token_cb_t on_token,
+    void* user_data,
+    ditch_gen_stats_t* out_stats
+);
+
 #ifdef __cplusplus
 }
 #endif

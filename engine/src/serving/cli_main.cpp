@@ -8,17 +8,17 @@
 int main(int argc, char** argv) {
     bool json = false;
     bool bench = false;
+    std::string model_path;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--json") json = true;
         else if (arg == "--bench") bench = true;
         else if (arg == "--help" || arg == "-h") {
-            std::cout << "ditch-infer [--probe] [--bench] [--json]\n"
+            std::cout << "ditch-infer [--probe] [--bench] [--json] [--model <path>]\n"
                       << "Standalone thin-laptop inference engine (non-NVIDIA, no model loaded by default).\n";
             return 0;
-        } else if (arg == "--model") {
-            std::cerr << "Model execution is harness-only in this build (header probe via ditch_engine_probe_gguf_header; no weights loaded).\n";
-            return 0;
+        } else if (arg == "--model" && i + 1 < argc) {
+            model_path = argv[++i];
         }
     }
 
@@ -38,6 +38,18 @@ int main(int argc, char** argv) {
     ditch_memory_stats_t mem{};
     ditch_engine_memory_stats(engine.get(), &mem);
 
+    bool model_loaded = false;
+    std::string load_error;
+    if (!model_path.empty()) {
+        char err_buf[256]{};
+        ditch_status_t lst = ditch_engine_load_model(engine.get(), model_path.c_str(), 0, "f32", err_buf, sizeof(err_buf));
+        if (lst == DITCH_OK) {
+            model_loaded = true;
+        } else {
+            load_error = err_buf[0] != '\0' ? err_buf : ditch_status_str(lst);
+        }
+    }
+
     if (json || bench) {
         std::cout << "{\n"
                   << "  \"abi\": \"" << caps.abi_major << "." << caps.abi_minor << "\",\n"
@@ -53,8 +65,16 @@ int main(int argc, char** argv) {
                   << ", \"mlx\": " << (mlx.available ? "true" : "false")
                   << ", \"npu\": " << (npu.available ? "true" : "false") << "},\n"
                   << "  \"active_allocations\": " << mem.active_allocations << ",\n"
-                  << "  \"model_loaded\": false\n"
-                  << "}\n";
+                  << "  \"model_loaded\": " << (model_loaded ? "true" : "false");
+        if (!load_error.empty()) {
+            std::string escaped;
+            for (char c : load_error) {
+                if (c == '"' || c == '\\') escaped.push_back('\\');
+                if (c != '\n' && c != '\r') escaped.push_back(c);
+            }
+            std::cout << ",\n  \"load_error\": \"" << escaped << "\"";
+        }
+        std::cout << "\n}\n";
     } else {
         std::cout << "ditch-infer ABI " << caps.abi_major << "." << caps.abi_minor << "\n"
                   << "cores=" << caps.logical_cores << " ram_bytes=" << caps.total_ram_bytes << "\n"
@@ -62,6 +82,12 @@ int main(int argc, char** argv) {
                   << "vulkan=" << (vk.available ? vk.device_name : vk.notes) << "\n"
                   << "mlx=" << mlx.notes << "\n"
                   << "npu=" << npu.notes << "\n";
+        if (!model_path.empty()) {
+            std::cout << "model_loaded=" << (model_loaded ? "true" : "false") << "\n";
+            if (!load_error.empty()) {
+                std::cout << "load_error=" << load_error << "\n";
+            }
+        }
     }
-    return 0;
+    return (!model_path.empty() && !model_loaded) ? 2 : 0;
 }

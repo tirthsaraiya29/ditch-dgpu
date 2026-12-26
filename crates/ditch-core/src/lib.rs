@@ -24,7 +24,7 @@ pub use inference::{
     CompletionSummary, InferenceClient, InferenceConfig, StreamEvent, StreamUsage,
     BUILTIN_ENGINE_URI,
 };
-pub use model_catalog::{probe_gguf_file, scan_models_dir, DiscoveredModel};
+pub use model_catalog::{probe_gguf_file, scan_models_dir, scan_models_dir_with_opts, DiscoveredModel};
 pub use native_engine::{
     NativeCapabilities, NativeEngine, NativeHwDetails, NativeMemoryStats, NativeModelProbe,
     NativeTelemetry,

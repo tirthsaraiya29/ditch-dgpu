@@ -1419,13 +1419,18 @@ async function scanModelsDir(path: string) {
 }
 
 async function activateModelFile(path: string) {
+  state.modelsDirError = "";
   try {
     const res = await api.selectModelFile(path);
     state.selectedModelPath = res.selected_model_path;
     state.model = res.active_model;
     if (state.active) await api.updateSession(state.active.id, { model: res.active_model }).catch(() => null);
-    state.modal = "none";
-    showToast(`Activated ${res.model_info?.name || res.active_model}`);
+    if (res.model_loaded === false && res.load_error) {
+      state.modelsDirError = `Selected, but not loaded: ${res.load_error}`;
+    } else {
+      state.modal = "none";
+      showToast(`Activated ${res.model_info?.name || res.active_model}`);
+    }
   } catch (err) {
     state.modelsDirError = `Could not activate model: ${err}`;
   }

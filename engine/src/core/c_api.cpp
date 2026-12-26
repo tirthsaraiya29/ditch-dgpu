@@ -3,9 +3,12 @@
 #include "model/gguf_loader.hpp"
 #include "runtime/runtime.hpp"
 #include "runtime/scheduler.hpp"
+#include "sampling/sampling.hpp"
+#include <algorithm>
 #include <cstring>
 #include <new>
 #include <string>
+#include <vector>
 
 extern "C" {
 
@@ -80,9 +83,8 @@ ditch_status_t ditch_engine_memory_stats(const ditch_engine_t* engine, ditch_mem
 ditch_status_t ditch_engine_get_telemetry(const ditch_engine_t* engine, ditch_engine_telemetry_t* out) {
     if (!engine || !out) return DITCH_ERR_INVALID_ARG;
     *out = ditch_engine_telemetry_t{};
-    out->active_backend = engine->config.backend == DITCH_BACKEND_AUTO
-        ? (engine->vulkan_caps.available ? DITCH_BACKEND_VULKAN : DITCH_BACKEND_CPU)
-        : engine->config.backend;
+    // ModelRunner executes on CPU; report actual runtime backend instead of probe capability.
+    out->active_backend = DITCH_BACKEND_CPU;
     out->power_mode = engine->config.power_mode;
     out->worker_threads = engine->config.max_threads > 0
         ? engine->config.max_threads
@@ -144,10 +146,14 @@ ditch_status_t ditch_session_create(
     if (!sess) return DITCH_ERR_OUT_OF_MEMORY;
 
     ditch::cache::CacheKeyIdentity id;
-    id.model_hash = "no-model-loaded";
-    id.tokenizer_hash = "byte-fallback-v1";
-    id.context_length = 4096;
-    id.dory_loop_count = dory_loops;
+    {
+        std::lock_guard<std::mutex> lock(engine->model_mu);
+        id.model_hash = engine->loaded_model_path.empty() ? "no-model-loaded" : engine->loaded_model_path;
+        id.tokenizer_hash = engine->tokenizer.has_vocab() ? "gguf-vocab" : "byte-fallback-v1";
+        id.context_length = engine->loaded_max_context > 0 ? engine->loaded_max_context : 4096;
+        id.dory_loop_count = dory_loops;
+        sess->kv_session.mode = engine->kv_mode;
+    }
 
     sess->engine = engine;
     sess->session_id = session_id;
@@ -276,6 +282,201 @@ ditch_status_t ditch_engine_get_hardware_details(ditch_hw_details_t* out) {
     out->has_vulkan = vk.available ? 1 : 0;
     out->vulkan_memory_bytes = vk.available ? vk.reported_memory_bytes : 0;
     copy_cstr(out->vulkan_device, sizeof(out->vulkan_device), vk.available ? vk.device_name.c_str() : "");
+    return DITCH_OK;
+}
+
+static ditch::cache::KvQuantMode parse_kv_quant_mode(const char* kv_quant) noexcept {
+    if (!kv_quant) return ditch::cache::KvQuantMode::F32;
+    if (std::strcmp(kv_quant, "f16") == 0) return ditch::cache::KvQuantMode::F16;
+    if (std::strcmp(kv_quant, "q8_0") == 0) return ditch::cache::KvQuantMode::Q8_0;
+    return ditch::cache::KvQuantMode::F32;
+}
+
+ditch_status_t ditch_engine_load_model(
+    ditch_engine_t* engine,
+    const char* model_path,
+    uint32_t max_context,
+    const char* kv_quant,
+    char* err_buf,
+    size_t err_cap
+) {
+    if (!engine || !model_path || model_path[0] == '\0') {
+        copy_cstr(err_buf, err_cap, "invalid engine or model_path");
+        return DITCH_ERR_INVALID_ARG;
+    }
+    const uint64_t t_io_start = ditch::core::now_ns();
+    auto mmap = std::make_unique<ditch::memory::MmapFile>();
+    ditch_status_t st = mmap->open(model_path, false);
+    if (st != DITCH_OK) {
+        std::string msg = std::string("failed to mmap model: ") + ditch_status_str(st);
+        {
+            std::lock_guard<std::mutex> lock(engine->model_mu);
+            engine->model_loaded.store(false, std::memory_order_release);
+            engine->runner.reset();
+            engine->mmap_file.reset();
+            engine->loaded_model_path.clear();
+            engine->last_load_error = msg;
+        }
+        copy_cstr(err_buf, err_cap, msg.c_str());
+        return st;
+    }
+    engine->io_ns.store(ditch::core::now_ns() - t_io_start, std::memory_order_release);
+
+    ditch::model::ModelManifest manifest;
+    std::string err;
+    st = ditch::model::parse_gguf_bytes(mmap->data(), mmap->size(), manifest, err);
+    if (st != DITCH_OK) {
+        std::lock_guard<std::mutex> lock(engine->model_mu);
+        engine->model_loaded.store(false, std::memory_order_release);
+        engine->runner.reset();
+        engine->mmap_file.reset();
+        engine->loaded_model_path.clear();
+        engine->last_load_error = err.empty() ? ditch_status_str(st) : err;
+        copy_cstr(err_buf, err_cap, engine->last_load_error.c_str());
+        return st;
+    }
+
+    const uint32_t target_ctx = max_context > 0
+        ? max_context
+        : (manifest.context_length > 0 ? std::min<uint32_t>(manifest.context_length, 4096u) : 2048u);
+    auto runner = std::make_unique<ditch::runtime::ModelRunner>();
+    ditch::runtime::ModelRunnerConfig rcfg;
+    rcfg.max_context = target_ctx;
+    rcfg.use_geglu = (manifest.family == ditch::model::ModelFamily::Gemma4);
+    st = runner->bind(manifest, mmap->data(), mmap->size(), rcfg, err);
+    if (st != DITCH_OK) {
+        std::lock_guard<std::mutex> lock(engine->model_mu);
+        engine->model_loaded.store(false, std::memory_order_release);
+        engine->runner.reset();
+        engine->mmap_file.reset();
+        engine->loaded_model_path.clear();
+        engine->last_load_error = err.empty() ? ditch_status_str(st) : err;
+        copy_cstr(err_buf, err_cap, engine->last_load_error.c_str());
+        return st;
+    }
+
+    std::lock_guard<std::mutex> lock(engine->model_mu);
+    engine->mmap_file = std::move(mmap);
+    engine->runner = std::move(runner);
+    engine->manifest = std::move(manifest);
+    engine->kv_mode = parse_kv_quant_mode(kv_quant);
+    engine->loaded_max_context = target_ctx;
+    engine->loaded_model_path = model_path;
+    engine->last_load_error.clear();
+    engine->model_loaded.store(true, std::memory_order_release);
+    copy_cstr(err_buf, err_cap, "");
+    return DITCH_OK;
+}
+
+ditch_status_t ditch_engine_unload_model(ditch_engine_t* engine) {
+    if (!engine) return DITCH_ERR_INVALID_ARG;
+    std::lock_guard<std::mutex> lock(engine->model_mu);
+    engine->model_loaded.store(false, std::memory_order_release);
+    engine->runner.reset();
+    engine->mmap_file.reset();
+    engine->manifest = ditch::model::ModelManifest{};
+    engine->loaded_max_context = 0;
+    engine->loaded_model_path.clear();
+    engine->last_load_error.clear();
+    return DITCH_OK;
+}
+
+ditch_status_t ditch_engine_model_status(const ditch_engine_t* engine, ditch_model_status_t* out) {
+    if (!engine || !out) return DITCH_ERR_INVALID_ARG;
+    *out = ditch_model_status_t{};
+    auto* mut_engine = const_cast<ditch_engine_t*>(engine);
+    std::lock_guard<std::mutex> lock(mut_engine->model_mu);
+    out->loaded = engine->model_loaded.load(std::memory_order_acquire) ? 1u : 0u;
+    out->active_backend = DITCH_BACKEND_CPU;
+    out->vocab_size = engine->runner ? engine->runner->vocab_size() : 0u;
+    out->context_limit = engine->loaded_max_context;
+    copy_cstr(out->model_path, sizeof(out->model_path), engine->loaded_model_path.c_str());
+    copy_cstr(out->last_error, sizeof(out->last_error), engine->last_load_error.c_str());
+    return DITCH_OK;
+}
+
+ditch_status_t ditch_session_generate(
+    ditch_session_t* session,
+    const char* prompt_utf8,
+    uint32_t max_tokens,
+    ditch_token_cb_t on_token,
+    void* user_data,
+    ditch_gen_stats_t* out_stats
+) {
+    if (!session || !session->engine || !prompt_utf8 || max_tokens == 0) {
+        return DITCH_ERR_INVALID_ARG;
+    }
+    ditch_engine_t* engine = session->engine;
+    std::lock_guard<std::mutex> lock(engine->model_mu);
+    if (!engine->model_loaded.load(std::memory_order_acquire) || !engine->runner) {
+        return DITCH_ERR_UNSUPPORTED;
+    }
+
+    session->cancelled.store(false, std::memory_order_release);
+    std::vector<int32_t> tokens = engine->tokenizer.encode(prompt_utf8, true);
+    if (tokens.empty()) {
+        return DITCH_ERR_INVALID_ARG;
+    }
+    const uint32_t prompt_count = static_cast<uint32_t>(tokens.size());
+    const uint32_t vocab_size = engine->runner->vocab_size();
+    for (auto& tid : tokens) {
+        if (tid < 0 || static_cast<uint32_t>(tid) >= vocab_size) {
+            tid = 0;
+        }
+    }
+
+    std::vector<float> logits;
+    ditch::runtime::RunnerStageTimings tm{};
+    size_t reused_prefix = 0;
+    const uint64_t t_start = ditch::core::now_ns();
+    ditch::sampling::SamplerConfig scfg{};
+    scfg.temperature = 0.0f;
+
+    uint32_t generated = 0;
+    for (uint32_t step = 0; step < max_tokens; ++step) {
+        if (session->cancelled.load(std::memory_order_relaxed)) {
+            return DITCH_ERR_CANCELLED;
+        }
+        size_t step_reused = 0;
+        ditch_status_t st = engine->runner->eval_prompt(
+            tokens,
+            session->kv_session,
+            logits,
+            &tm,
+            &session->cancelled,
+            &step_reused
+        );
+        if (st != DITCH_OK) {
+            return st;
+        }
+        if (step == 0) {
+            reused_prefix = step_reused;
+        }
+        const int32_t next = ditch::sampling::sample_token(logits, tokens, scfg);
+        if (next == engine->tokenizer.specials().eos || next == engine->tokenizer.specials().eot) {
+            break;
+        }
+        tokens.push_back(next);
+        ++generated;
+        if (on_token) {
+            const std::string piece = engine->tokenizer.decode({next});
+            if (!piece.empty()) {
+                on_token(piece.data(), piece.size(), user_data);
+            }
+        }
+        if (tokens.size() >= engine->loaded_max_context) {
+            break;
+        }
+    }
+
+    const uint64_t total_ns = ditch::core::now_ns() - t_start;
+    engine->cpu_ns.store(total_ns, std::memory_order_release);
+    if (out_stats) {
+        out_stats->prompt_tokens = prompt_count;
+        out_stats->completion_tokens = generated;
+        out_stats->duration_ns = total_ns;
+        out_stats->reused_prefix_tokens = static_cast<uint64_t>(reused_prefix);
+    }
     return DITCH_OK;
 }
 

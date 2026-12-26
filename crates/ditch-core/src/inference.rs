@@ -21,6 +21,7 @@ pub struct InferenceConfig {
     pub models_dir: Option<String>,
     pub selected_model_path: Option<String>,
     pub kv_quant: Option<String>,
+    pub ssd_offload: Option<bool>,
 }
 
 pub const BUILTIN_ENGINE_URI: &str = "ditch-engine://local";
@@ -39,6 +40,7 @@ impl Default for InferenceConfig {
             models_dir: None,
             selected_model_path: None,
             kv_quant: None,
+            ssd_offload: Some(false),
         }
     }
 }
@@ -201,26 +203,55 @@ impl InferenceClient {
             let power_mode = self.config.power_mode.as_deref().unwrap_or("balanced");
             let backend = self.config.backend.as_deref().unwrap_or("auto");
             let memory_reserve_mb = self.config.memory_reserve_mb.unwrap_or(512);
-            let engine = crate::NativeEngine::new(
+            let ssd_offload = self.config.ssd_offload.unwrap_or(false);
+            let kv_quant = self.config.kv_quant.as_deref().unwrap_or("f32");
+            let Some(ref selected) = self.config.selected_model_path else {
+                bail!(
+                    "No local GGUF model selected. Use /models-dir to choose a folder and /models to select a model."
+                );
+            };
+            let engine = crate::NativeEngine::new_with_options(
                 dory_loops,
                 power_mode,
                 backend,
                 Some(memory_reserve_mb),
+                ssd_offload,
             )
             .context("initializing built-in ditch-engine")?;
-            let tm = engine.telemetry().ok();
-            let active_backend = tm
-                .as_ref()
-                .map(|t| t.active_backend.as_str())
-                .unwrap_or(backend);
-            if let Some(ref selected) = self.config.selected_model_path {
-                bail!(
-                    "built-in ditch-engine ready (model='{model}', backend='{active_backend}', power_mode='{power_mode}', dory_loops={dory_loops}, memory_reserve_mb={memory_reserve_mb}), selected checkpoint '{selected}' is not yet loaded into the runtime"
-                );
-            }
-            bail!(
-                "built-in ditch-engine ready (model='{model}', backend='{active_backend}', power_mode='{power_mode}', dory_loops={dory_loops}, memory_reserve_mb={memory_reserve_mb}); choose a models folder and select a local GGUF checkpoint in the harness"
-            );
+            engine
+                .load_model(selected, 2048, kv_quant)
+                .with_context(|| format!("loading checkpoint '{selected}'"))?;
+
+            let prompt = history
+                .iter()
+                .map(|m| format!("{:?}: {}", m.role, m.content))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let started = Instant::now();
+            let mut text = String::new();
+            let stats = engine.generate(&prompt, 256, dory_loops, &mut |piece| {
+                text.push_str(piece);
+                on_event(StreamEvent::TextDelta(piece.to_owned()));
+            })?;
+            let duration_ms = started.elapsed().as_millis() as u64;
+            let tps = if stats.duration_ns > 0 && stats.completion_tokens > 0 {
+                Some(stats.completion_tokens as f32 / (stats.duration_ns as f32 / 1e9))
+            } else {
+                None
+            };
+            let usage = StreamUsage {
+                prompt_tokens: Some(stats.prompt_tokens as u64),
+                completion_tokens: Some(stats.completion_tokens as u64),
+            };
+            on_event(StreamEvent::Usage(usage.clone()));
+            return Ok(CompletionSummary {
+                text,
+                reasoning: String::new(),
+                tool_calls: Vec::new(),
+                usage,
+                duration_ms,
+                tokens_per_sec: tps,
+            });
         }
 
         let endpoint = format!(
@@ -696,7 +727,7 @@ mod tests {
             .await
             .unwrap_err()
             .to_string();
-        assert!(err.contains("GGUF checkpoint"), "unexpected error: {err}");
+        assert!(err.contains("GGUF model"), "unexpected error: {err}");
         assert!(!err.contains("scheme"), "should not fail with reqwest scheme error: {err}");
 
         let cancel = CancellationToken::new();

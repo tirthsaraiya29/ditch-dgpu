@@ -108,6 +108,11 @@ export interface DiscoveredModel {
   residency_policy: ResidencyPolicy;
   fits_in_ram: boolean;
   quant_summary: string;
+  shard_count?: number;
+  shard_paths?: string[];
+  shard_incomplete?: boolean;
+  engine_supported?: boolean;
+  unsupported_reason?: string | null;
 }
 
 export interface ModelsDirResponse {
@@ -290,7 +295,14 @@ export const api = {
       body: JSON.stringify({ path }),
     }),
   selectModelFile: (path: string) =>
-    json<{ active_model: string; selected_model_path: string; model_info: DiscoveredModel }>("/v1/models/select", {
+    json<{
+      active_model: string;
+      selected_model_path: string;
+      model_loaded?: boolean;
+      load_error?: string | null;
+      active_backend?: string;
+      model_info: DiscoveredModel;
+    }>("/v1/models/select", {
       method: "POST",
       body: JSON.stringify({ path }),
     }),

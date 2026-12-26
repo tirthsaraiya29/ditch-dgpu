@@ -12,7 +12,7 @@
 
 namespace ditch::runtime {
 
-struct StageTimings {
+struct RunnerStageTimings {
     uint64_t embed_ns = 0;
     uint64_t norm_ns = 0;
     uint64_t attn_ns = 0;
@@ -73,7 +73,7 @@ public:
         const std::vector<int32_t>& tokens,
         KvSession& session,
         std::vector<float>& logits_out,
-        StageTimings* timings = nullptr,
+        RunnerStageTimings* timings = nullptr,
         const std::atomic<bool>* cancelled = nullptr,
         size_t* reused_prefix_out = nullptr
     ) const;

@@ -70,6 +70,7 @@ impl RuntimeConfig {
             models_dir: self.models_dir.clone(),
             selected_model_path: self.selected_model_path.clone(),
             kv_quant: Some(self.kv_quant.clone()),
+            ssd_offload: Some(self.ssd_offload),
             ..Default::default()
         }
     }
@@ -102,7 +103,7 @@ pub fn default_providers(_api_base: &str, model: &str, _has_api_key: bool) -> Ve
         kind: "builtin".into(),
         enabled: true,
         default_model: Some(model.to_owned()),
-        context_limit: Some(32_768),
+        context_limit: Some(128_000),
     }]
 }
 

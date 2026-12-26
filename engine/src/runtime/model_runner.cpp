@@ -145,9 +145,19 @@ ditch_status_t ModelRunner::bind(
         err = "invalid model buffer or context limit";
         return DITCH_ERR_INVALID_ARG;
     }
-    if (manifest.layer_count == 0 || manifest.embedding_dim == 0 || manifest.head_count == 0) {
-        err = "manifest missing layer_count, embedding_dim, or head_count";
+    if (manifest.expert_count > 1) {
+        err = "MoE architecture ('" + manifest.architecture + "') with "
+            + std::to_string(manifest.expert_count) + " experts is not yet supported by dense ModelRunner";
+        return DITCH_ERR_UNSUPPORTED;
+    }
+    if (manifest.layer_count == 0 || manifest.embedding_dim == 0) {
+        err = "manifest missing layer_count or embedding_dim";
         return DITCH_ERR_PARSE;
+    }
+    if (manifest.head_count == 0) {
+        err = "architecture ('" + manifest.architecture
+            + "') has head_count=0 (non-attention/SSM/looped model not yet supported by dense ModelRunner)";
+        return DITCH_ERR_UNSUPPORTED;
     }
 
     const uint32_t kv_heads = manifest.kv_head_count > 0 ? manifest.kv_head_count : manifest.head_count;
@@ -185,7 +195,7 @@ ditch_status_t ModelRunner::bind(
             }
         } else {
             if (ti.shape.dims.size() != 2 || !is_supported_weight_dtype(ti.dtype)) {
-                err = "expected 2D supported-dtype tensor: " + name;
+                err = "unsupported 2D dtype (" + std::to_string(static_cast<int>(ti.dtype)) + ") for tensor: " + name;
                 return false;
             }
             const uint64_t tc = static_cast<uint64_t>(ti.shape.dims[0]);
@@ -284,7 +294,7 @@ ditch_status_t ModelRunner::eval_prompt(
     const std::vector<int32_t>& tokens,
     KvSession& session,
     std::vector<float>& logits_out,
-    StageTimings* timings,
+    RunnerStageTimings* timings,
     const std::atomic<bool>* cancelled,
     size_t* reused_prefix_out
 ) const {
@@ -301,7 +311,7 @@ ditch_status_t ModelRunner::eval_prompt(
     }
 
     const uint64_t t_start = core::now_ns();
-    StageTimings local_t{};
+    RunnerStageTimings local_t{};
 
     if (session.layers.size() != layer_count_) {
         session.reset();
@@ -329,8 +339,6 @@ ditch_status_t ModelRunner::eval_prompt(
     std::vector<float> q(dim_, 0.0f);
     std::vector<float> k(kv_dim_, 0.0f);
     std::vector<float> v(kv_dim_, 0.0f);
-    std::vector<float> k_t(kv_dim_, 0.0f);
-    std::vector<float> v_t(kv_dim_, 0.0f);
     std::vector<float> attn_ctx(dim_, 0.0f);
     std::vector<float> proj(dim_, 0.0f);
     std::vector<float> gate(ffn_dim_, 0.0f);
@@ -383,19 +391,28 @@ ditch_status_t ModelRunner::eval_prompt(
             probs.resize(seq_len);
             std::fill(attn_ctx.begin(), attn_ctx.end(), 0.0f);
 
+            std::vector<float> k_cache(seq_len * kv_dim_, 0.0f);
+            std::vector<float> v_cache(seq_len * kv_dim_, 0.0f);
+            for (size_t t = 0; t < seq_len; ++t) {
+                unpack_kv(
+                    session.layers[l][t],
+                    kv_dim_,
+                    session.mode,
+                    k_cache.data() + t * kv_dim_,
+                    v_cache.data() + t * kv_dim_
+                );
+            }
             for (uint32_t h = 0; h < head_count_; ++h) {
                 const uint32_t kvh = h / gqa_ratio;
                 const float* qh = q.data() + static_cast<size_t>(h) * head_dim_;
                 for (size_t t = 0; t < seq_len; ++t) {
-                    unpack_kv(session.layers[l][t], kv_dim_, session.mode, k_t.data(), v_t.data());
-                    const float* kh = k_t.data() + static_cast<size_t>(kvh) * head_dim_;
+                    const float* kh = k_cache.data() + t * kv_dim_ + static_cast<size_t>(kvh) * head_dim_;
                     scores[t] = backends::cpu_dot_f32_dispatch(qh, kh, head_dim_) * attn_scale;
                 }
                 backends::cpu_softmax_f32(scores.data(), probs.data(), seq_len);
                 float* ch = attn_ctx.data() + static_cast<size_t>(h) * head_dim_;
                 for (size_t t = 0; t < seq_len; ++t) {
-                    unpack_kv(session.layers[l][t], kv_dim_, session.mode, k_t.data(), v_t.data());
-                    const float* vh = v_t.data() + static_cast<size_t>(kvh) * head_dim_;
+                    const float* vh = v_cache.data() + t * kv_dim_ + static_cast<size_t>(kvh) * head_dim_;
                     const float p = probs[t];
                     for (uint32_t d = 0; d < head_dim_; ++d) {
                         ch[d] += p * vh[d];

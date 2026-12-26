@@ -1,7 +1,7 @@
 //! Header-only GGUF model catalog scanner and memory residency planner.
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -39,6 +39,20 @@ pub struct DiscoveredModel {
     pub residency_policy: String,
     pub fits_in_ram: bool,
     pub quant_summary: String,
+    #[serde(default = "default_shard_count")]
+    pub shard_count: u32,
+    #[serde(default)]
+    pub shard_paths: Vec<String>,
+    #[serde(default)]
+    pub shard_incomplete: bool,
+    #[serde(default)]
+    pub engine_supported: bool,
+    #[serde(default)]
+    pub unsupported_reason: Option<String>,
+}
+
+fn default_shard_count() -> u32 {
+    1
 }
 
 #[derive(Default)]
@@ -381,27 +395,134 @@ fn parse_gguf_header_prefix(data: &[u8], file_size_bytes: u64) -> Result<ParsedH
     Ok(out)
 }
 
-fn format_quant_summary(header: &ParsedHeader) -> String {
+fn format_quant_summary(header: &ParsedHeader, file_name: &str) -> String {
     if let Some(ft) = header.file_type {
         let label = gguf_file_type_name(ft);
         if label != "UNKNOWN" {
             return label.to_owned();
         }
     }
-    if header.dtype_counts.is_empty() {
-        return "unknown".to_owned();
+    if !header.dtype_counts.is_empty() {
+        let mut ranked: Vec<(&'static str, u32)> = header
+            .dtype_counts
+            .iter()
+            .filter(|(k, _)| **k != "UNKNOWN")
+            .map(|(k, v)| (*k, *v))
+            .collect();
+        ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        match ranked.as_slice() {
+            [] => {}
+            [(only, _)] => return (*only).to_owned(),
+            [(first, _), (second, _), ..] => return format!("{first}/{second}"),
+        }
     }
-    let mut ranked: Vec<(&'static str, u32)> = header
-        .dtype_counts
-        .iter()
-        .filter(|(k, _)| **k != "UNKNOWN")
-        .map(|(k, v)| (*k, *v))
-        .collect();
-    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-    match ranked.as_slice() {
-        [] => "unknown".to_owned(),
-        [(only, _)] => (*only).to_owned(),
-        [(first, _), (second, _), ..] => format!("{first}/{second}"),
+    if let Some(inferred) = infer_quant_from_filename(file_name) {
+        return inferred.to_owned();
+    }
+    "unknown".to_owned()
+}
+
+fn infer_quant_from_filename(file_name: &str) -> Option<&'static str> {
+    let upper = file_name.to_ascii_uppercase();
+    const TOKENS: &[(&str, &str)] = &[
+        ("UD-IQ4_XS", "UD-IQ4_XS"),
+        ("UD-IQ4_NL", "UD-IQ4_NL"),
+        ("UD-Q3_K_XL", "UD-Q3_K_XL"),
+        ("IQ4_XS", "IQ4_XS"),
+        ("IQ4_NL", "IQ4_NL"),
+        ("IQ3_XXS", "IQ3_XXS"),
+        ("IQ3_XS", "IQ3_XS"),
+        ("IQ2_XXS", "IQ2_XXS"),
+        ("Q3_K_XL", "Q3_K_XL"),
+        ("Q3_K_M", "Q3_K_M"),
+        ("Q4_K_M", "Q4_K_M"),
+        ("Q4_K_S", "Q4_K_S"),
+        ("Q5_K_M", "Q5_K_M"),
+        ("Q5_K_S", "Q5_K_S"),
+        ("Q6_K", "Q6_K"),
+        ("Q8_0", "Q8_0"),
+        ("Q4_0", "Q4_0"),
+        ("BF16", "BF16"),
+        ("F16", "F16"),
+        ("F32", "F32"),
+    ];
+    for (needle, label) in TOKENS {
+        if upper.contains(needle) {
+            return Some(label);
+        }
+    }
+    if upper.contains("MIX-") {
+        return Some("mixed");
+    }
+    None
+}
+
+fn parse_shard_suffix(file_name: &str) -> Option<(String, u32, u32)> {
+    let stem = file_name
+        .strip_suffix(".gguf")
+        .or_else(|| file_name.strip_suffix(".GGUF"))?;
+    let bytes = stem.as_bytes();
+    // Expect suffix "-DDDDD-of-DDDDD" (15 bytes).
+    if bytes.len() <= 15 {
+        return None;
+    }
+    let tail = &stem[stem.len() - 15..];
+    if !tail.starts_with('-') || &tail[6..10] != "-of-" {
+        return None;
+    }
+    let idx: u32 = tail[1..6].parse().ok()?;
+    let total: u32 = tail[10..15].parse().ok()?;
+    if idx == 0 || total < 2 || idx > total {
+        return None;
+    }
+    Some((stem[..stem.len() - 15].to_owned(), idx, total))
+}
+
+fn assess_engine_support(
+    header: &ParsedHeader,
+    quant_summary: &str,
+    shard_count: u32,
+    shard_incomplete: bool,
+) -> (bool, Option<String>) {
+    if shard_incomplete {
+        return (false, Some("multi-part GGUF shard set is incomplete".into()));
+    }
+    if shard_count > 1 {
+        return (false, Some(format!("multi-part ({shard_count} shards) loading not yet supported")));
+    }
+    if header.expert_count > 1 {
+        return (
+            false,
+            Some(format!(
+                "MoE architecture ('{}', {} experts) not yet supported by dense ModelRunner",
+                header.architecture, header.expert_count
+            )),
+        );
+    }
+    if header.head_count == 0 {
+        return (
+            false,
+            Some(format!(
+                "non-attention architecture ('{}') not yet supported by dense ModelRunner",
+                header.architecture
+            )),
+        );
+    }
+    let qu = quant_summary.to_ascii_uppercase();
+    if qu.contains("IQ") || qu.contains("Q3_") || qu == "MIXED" {
+        return (
+            false,
+            Some(format!("quantization '{quant_summary}' not yet supported by ModelRunner")),
+        );
+    }
+    (true, None)
+}
+
+fn kv_bytes_per_element(kv_quant: &str) -> u64 {
+    match kv_quant.trim().to_ascii_lowercase().as_str() {
+        "q8_0" => 1,
+        "f16" => 2,
+        _ => 4,
     }
 }
 
@@ -410,6 +531,8 @@ fn compute_memory_plan(
     file_size_bytes: u64,
     available_ram_bytes: u64,
     reserve_bytes: u64,
+    target_ctx: Option<u32>,
+    kv_quant: &str,
 ) -> (u64, u64, &'static str, bool) {
     let kv_heads = if h.kv_head_count > 0 { h.kv_head_count } else { h.head_count };
     let head_dim = if h.head_count > 0 {
@@ -417,18 +540,23 @@ fn compute_memory_plan(
     } else {
         0
     };
-    let eff_ctx = if h.sliding_window > 0 && h.context_length > 0 {
-        h.context_length.min(h.sliding_window)
-    } else {
-        h.context_length
+    let capped_ctx = match target_ctx {
+        Some(limit) if limit > 0 && h.context_length > 0 => h.context_length.min(limit),
+        Some(limit) if limit > 0 => limit,
+        _ => h.context_length,
     };
-    // f16 KV baseline estimate: 2 (K+V) * layers * kv_heads * head_dim * ctx * 2 bytes.
+    let eff_ctx = if h.sliding_window > 0 && capped_ctx > 0 {
+        capped_ctx.min(h.sliding_window)
+    } else {
+        capped_ctx
+    };
+    let elem_bytes = kv_bytes_per_element(kv_quant);
     let kv_bytes_estimate = 2u64
         .saturating_mul(h.layer_count as u64)
         .saturating_mul(kv_heads as u64)
         .saturating_mul(head_dim as u64)
         .saturating_mul(eff_ctx as u64)
-        .saturating_mul(2);
+        .saturating_mul(elem_bytes);
 
     let recurrent_bytes_estimate = if h.ssm_state_size > 0 {
         let inner = h.ssm_inner_size.max(h.embedding_dim) as u64;
@@ -483,6 +611,8 @@ fn probe_with_relative(
     relative_path: String,
     available_ram_bytes: u64,
     reserve_bytes: u64,
+    target_ctx: Option<u32>,
+    kv_quant: &str,
 ) -> Result<DiscoveredModel> {
     let (prefix, file_size_bytes) = read_header_prefix(canonical_path)?;
     let header = parse_gguf_header_prefix(&prefix, file_size_bytes)?;
@@ -490,18 +620,35 @@ fn probe_with_relative(
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let shard_info = parse_shard_suffix(&file_name);
+    let shard_count = shard_info.as_ref().map(|(_, _, t)| *t).unwrap_or(1);
+    let clean_stem = shard_info
+        .as_ref()
+        .map(|(s, _, _)| s.clone())
+        .unwrap_or_else(|| {
+            canonical_path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| file_name.clone())
+        });
     let name = if header.model_name.trim().is_empty() {
-        canonical_path
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| file_name.clone())
+        clean_stem
     } else {
-        header.model_name.clone()
+        header.model_name.trim().to_owned()
     };
     let family = classify_family(&header.architecture, &header.model_name, &file_name).to_owned();
-    let quant_summary = format_quant_summary(&header);
+    let quant_summary = format_quant_summary(&header, &file_name);
     let (kv_bytes_estimate, recurrent_bytes_estimate, residency_policy, fits_in_ram) =
-        compute_memory_plan(&header, file_size_bytes, available_ram_bytes, reserve_bytes);
+        compute_memory_plan(
+            &header,
+            file_size_bytes,
+            available_ram_bytes,
+            reserve_bytes,
+            target_ctx,
+            kv_quant,
+        );
+    let (engine_supported, unsupported_reason) =
+        assess_engine_support(&header, &quant_summary, shard_count, false);
 
     Ok(DiscoveredModel {
         path: canonical_path.display().to_string(),
@@ -526,6 +673,11 @@ fn probe_with_relative(
         residency_policy: residency_policy.to_owned(),
         fits_in_ram,
         quant_summary,
+        shard_count,
+        shard_paths: vec![canonical_path.display().to_string()],
+        shard_incomplete: false,
+        engine_supported,
+        unsupported_reason,
     })
 }
 
@@ -542,7 +694,7 @@ pub fn probe_gguf_file(
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| canonical.display().to_string());
-    probe_with_relative(&canonical, rel, available_ram_bytes, reserve_bytes)
+    probe_with_relative(&canonical, rel, available_ram_bytes, reserve_bytes, None, "f16")
 }
 
 pub fn scan_models_dir(
@@ -550,21 +702,116 @@ pub fn scan_models_dir(
     available_ram_bytes: u64,
     reserve_bytes: u64,
 ) -> Result<Vec<DiscoveredModel>> {
+    scan_models_dir_with_opts(dir, available_ram_bytes, reserve_bytes, None, "f16")
+}
+
+pub fn scan_models_dir_with_opts(
+    dir: &Path,
+    available_ram_bytes: u64,
+    reserve_bytes: u64,
+    target_ctx: Option<u32>,
+    kv_quant: &str,
+) -> Result<Vec<DiscoveredModel>> {
     let canonical_root =
         fs::canonicalize(dir).with_context(|| format!("resolving models dir {}", dir.display()))?;
     if !canonical_root.is_dir() {
         bail!("models path is not a directory: {}", canonical_root.display());
     }
 
-    let mut out = Vec::new();
+    let mut seen_canonical = HashSet::new();
+    let mut raw = Vec::new();
     walk_models(
         &canonical_root,
         &canonical_root,
         0,
         available_ram_bytes,
         reserve_bytes,
-        &mut out,
+        target_ctx,
+        kv_quant,
+        &mut seen_canonical,
+        &mut raw,
     );
+
+    // Group multi-part shards into a single logical entry using the first shard.
+    let mut shard_groups: BTreeMap<String, Vec<(u32, u32, DiscoveredModel)>> = BTreeMap::new();
+    let mut out = Vec::new();
+    for m in raw {
+        let fname = Path::new(&m.relative_path)
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if let Some((stem, idx, total)) = parse_shard_suffix(&fname) {
+            let parent = Path::new(&m.relative_path)
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let key = format!("{parent}/{stem}|{total}");
+            shard_groups.entry(key).or_default().push((idx, total, m));
+        } else {
+            out.push(m);
+        }
+    }
+
+    for (_, mut parts) in shard_groups {
+        parts.sort_by_key(|(idx, _, _)| *idx);
+        let total = parts[0].1;
+        let present = parts.len() as u32;
+        let total_size: u64 = parts.iter().map(|(_, _, m)| m.file_size_bytes).sum();
+        let shard_paths: Vec<String> = parts.iter().map(|(_, _, m)| m.path.clone()).collect();
+        let (_, _, mut primary) = parts.remove(0);
+        primary.file_size_bytes = total_size;
+        primary.shard_count = total;
+        primary.shard_paths = shard_paths;
+        primary.shard_incomplete = present < total;
+        if primary.shard_incomplete {
+            primary.engine_supported = false;
+            primary.unsupported_reason = Some(format!(
+                "multi-part GGUF incomplete ({present}/{total} shards present)"
+            ));
+        }
+        // Recompute fit with combined shard size.
+        let usable = available_ram_bytes.saturating_sub(reserve_bytes);
+        let total_full = primary
+            .file_size_bytes
+            .saturating_add(primary.kv_bytes_estimate)
+            .saturating_add(primary.recurrent_bytes_estimate);
+        primary.fits_in_ram = total_full <= usable;
+        primary.residency_policy = if primary.fits_in_ram {
+            "full_ram".to_owned()
+        } else if primary.expert_count > 0 && primary.file_size_bytes > usable {
+            "ssd_stream_experts".to_owned()
+        } else {
+            "hybrid_kv_budget".to_owned()
+        };
+        out.push(primary);
+    }
+
+    // Disambiguate colliding internal GGUF names using the filename stem.
+    let mut name_counts: HashMap<String, usize> = HashMap::new();
+    for m in &out {
+        *name_counts.entry(m.name.clone()).or_insert(0) += 1;
+    }
+    for m in &mut out {
+        if name_counts.get(&m.name).copied().unwrap_or(0) > 1 {
+            let fname = Path::new(&m.relative_path)
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let stem = parse_shard_suffix(&fname)
+                .map(|(s, _, _)| s)
+                .unwrap_or_else(|| {
+                    fname
+                        .strip_suffix(".gguf")
+                        .or_else(|| fname.strip_suffix(".GGUF"))
+                        .unwrap_or(&fname)
+                        .to_owned()
+                });
+            if !stem.is_empty() && stem != m.name {
+                m.name = stem;
+            }
+        }
+    }
+
     out.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
     Ok(out)
 }
@@ -575,6 +822,9 @@ fn walk_models(
     depth: usize,
     available_ram_bytes: u64,
     reserve_bytes: u64,
+    target_ctx: Option<u32>,
+    kv_quant: &str,
+    seen_canonical: &mut HashSet<PathBuf>,
     out: &mut Vec<DiscoveredModel>,
 ) {
     if depth > MAX_SCAN_DEPTH {
@@ -611,6 +861,9 @@ fn walk_models(
                     depth + 1,
                     available_ram_bytes,
                     reserve_bytes,
+                    target_ctx,
+                    kv_quant,
+                    seen_canonical,
                     out,
                 );
             }
@@ -624,12 +877,22 @@ fn walk_models(
         if !is_gguf {
             continue;
         }
+        if !seen_canonical.insert(canonical.clone()) {
+            continue;
+        }
         let rel = canonical
             .strip_prefix(root)
             .unwrap_or(&canonical)
             .to_string_lossy()
             .replace('\\', "/");
-        if let Ok(model) = probe_with_relative(&canonical, rel, available_ram_bytes, reserve_bytes) {
+        if let Ok(model) = probe_with_relative(
+            &canonical,
+            rel,
+            available_ram_bytes,
+            reserve_bytes,
+            target_ctx,
+            kv_quant,
+        ) {
             out.push(model);
         }
     }
@@ -818,5 +1081,40 @@ mod tests {
 
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(outside);
+    }
+
+    #[test]
+    fn infers_quant_and_parses_shard_suffix() {
+        assert_eq!(infer_quant_from_filename("Cyber-Tiel-UD-IQ4_XS.gguf"), Some("UD-IQ4_XS"));
+        assert_eq!(infer_quant_from_filename("North-UD-IQ4_NL.gguf"), Some("UD-IQ4_NL"));
+        assert_eq!(infer_quant_from_filename("Qwen4-IQ3_XXS-00001-of-00002.gguf"), Some("IQ3_XXS"));
+        assert_eq!(infer_quant_from_filename("Inkling-Mix-12G.gguf"), Some("mixed"));
+        assert_eq!(
+            parse_shard_suffix("Qwen4-35B-A3B-UD-Q3_K_XL-00001-of-00002.gguf"),
+            Some(("Qwen4-35B-A3B-UD-Q3_K_XL".into(), 1, 2))
+        );
+        assert_eq!(parse_shard_suffix("single-model.gguf"), None);
+    }
+
+    #[test]
+    fn deduplicates_symlinks_and_groups_shards() {
+        let root = std::env::temp_dir().join(format!("ditch-shards-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let s1 = build_synthetic_gguf("llama", "ShardModel", 8192, 4, 256, 8, 8, 0, 0, 0, 0, 12);
+        let s2 = build_synthetic_gguf("llama", "ShardModel", 8192, 4, 256, 8, 8, 0, 0, 0, 0, 12);
+        let p1 = root.join("Demo-00001-of-00002.gguf");
+        let p2 = root.join("Demo-00002-of-00002.gguf");
+        fs::write(&p1, &s1).unwrap();
+        fs::write(&p2, &s2).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&p2, root.join("Alias-00002-of-00002.gguf")).unwrap();
+
+        let found = scan_models_dir_with_opts(&root, 1 << 32, 0, Some(2048), "q8_0").unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].shard_count, 2);
+        assert!(!found[0].shard_incomplete);
+        assert_eq!(found[0].file_size_bytes, (s1.len() + s2.len()) as u64);
+        assert!(!found[0].engine_supported);
+        let _ = fs::remove_dir_all(&root);
     }
 }

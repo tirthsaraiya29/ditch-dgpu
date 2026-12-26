@@ -453,7 +453,13 @@ async fn handle_key(client: &DaemonClient, state: &mut AppState, key: KeyEvent) 
                                 if let Some(sid) = state.active_session_id() {
                                     let _ = client.update_session(sid, None, Some(res.active_model.clone()), None).await;
                                 }
-                                state.status_msg = format!("Model set to {}", res.active_model);
+                                if res.model_loaded {
+                                    state.status_msg = format!("Loaded {}", res.active_model);
+                                } else if let Some(err) = res.load_error {
+                                    state.status_msg = format!("Selected {} (not loaded): {err}", res.active_model);
+                                } else {
+                                    state.status_msg = format!("Selected {} (not loaded)", res.active_model);
+                                }
                             }
                             Err(e) => {
                                 state.status_msg = format!("Failed to select model: {e}");

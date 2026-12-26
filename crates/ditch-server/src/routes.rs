@@ -13,7 +13,7 @@ use axum::{
     Json, Router,
 };
 use ditch_core::{
-    git_diff_path, git_info, git_init, probe_gguf_file, run_agent_turn, scan_models_dir,
+    git_diff_path, git_info, git_init, probe_gguf_file, run_agent_turn, scan_models_dir_with_opts,
     workspace_status, write_agents_md, AgentMode, FileDiff, HealthResponse, Message, MessageRole,
     PairingCompleteRequest, PendingApproval, ProjectEntry, ProviderEntry, ServerEvent, Session,
     ToolAction, PROTOCOL_MAJOR, PROTOCOL_MINOR,
@@ -524,7 +524,11 @@ async fn list_models(
     if let Some(ref dir) = cfg.models_dir {
         let dir_path = PathBuf::from(dir);
         let avail = available_ram_bytes();
-        return match tokio::task::spawn_blocking(move || scan_models_dir(&dir_path, avail, reserve_bytes)).await {
+        let target_ctx = Some(cfg.context_limit.min(u32::MAX as u64) as u32);
+        let kv_quant = cfg.kv_quant.clone();
+        return match tokio::task::spawn_blocking(move || {
+            scan_models_dir_with_opts(&dir_path, avail, reserve_bytes, target_ctx, &kv_quant)
+        }).await {
             Ok(Ok(models)) => Json(serde_json::json!({
                 "active_model": cfg.model,
                 "endpoint": cfg.api_base,
@@ -601,7 +605,11 @@ async fn get_models_dir(
     let dir_path = PathBuf::from(dir);
     let avail = available_ram_bytes();
     let reserve_bytes = cfg.memory_reserve_mb.saturating_mul(1024 * 1024);
-    match tokio::task::spawn_blocking(move || scan_models_dir(&dir_path, avail, reserve_bytes)).await {
+    let target_ctx = Some(cfg.context_limit.min(u32::MAX as u64) as u32);
+    let kv_quant = cfg.kv_quant.clone();
+    match tokio::task::spawn_blocking(move || {
+        scan_models_dir_with_opts(&dir_path, avail, reserve_bytes, target_ctx, &kv_quant)
+    }).await {
         Ok(Ok(models)) => Json(serde_json::json!({
             "models_dir": cfg.models_dir,
             "selected_model_path": cfg.selected_model_path,
@@ -668,10 +676,19 @@ async fn set_models_dir(
         Ok(_) => return (StatusCode::BAD_REQUEST, "path is not a directory").into_response(),
         Err(err) => return (StatusCode::BAD_REQUEST, format!("invalid models directory: {err}")).into_response(),
     };
-    let reserve_bytes = state.config.read().await.memory_reserve_mb.saturating_mul(1024 * 1024);
+    let (reserve_bytes, target_ctx, kv_quant) = {
+        let cfg = state.config.read().await;
+        (
+            cfg.memory_reserve_mb.saturating_mul(1024 * 1024),
+            Some(cfg.context_limit.min(u32::MAX as u64) as u32),
+            cfg.kv_quant.clone(),
+        )
+    };
     let avail = available_ram_bytes();
     let scan_path = canonical.clone();
-    let models = match tokio::task::spawn_blocking(move || scan_models_dir(&scan_path, avail, reserve_bytes)).await {
+    let models = match tokio::task::spawn_blocking(move || {
+        scan_models_dir_with_opts(&scan_path, avail, reserve_bytes, target_ctx, &kv_quant)
+    }).await {
         Ok(Ok(m)) => m,
         Ok(Err(err)) => {
             return (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}")).into_response();
@@ -723,7 +740,7 @@ async fn select_model(
         Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
     };
     let selected_path = canonical_model.display().to_string();
-    {
+    let cfg_snapshot = {
         let mut cfg = state.config.write().await;
         let mut next = cfg.clone();
         next.selected_model_path = Some(selected_path.clone());
@@ -731,11 +748,43 @@ async fn select_model(
         if let Err(err) = crate::config_store::save_config(&state.config_path, &next) {
             return (StatusCode::INTERNAL_SERVER_ERROR, format!("failed saving config: {err}")).into_response();
         }
-        *cfg = next;
-    }
+        *cfg = next.clone();
+        next
+    };
+    let (model_loaded, load_error, active_backend) = {
+        let mut guard = state.engine.lock().await;
+        if guard.is_none() {
+            *guard = ditch_core::NativeEngine::new_with_options(
+                cfg_snapshot.dory_loops,
+                &cfg_snapshot.power_mode,
+                &cfg_snapshot.engine_backend,
+                Some(cfg_snapshot.memory_reserve_mb),
+                cfg_snapshot.ssd_offload,
+            )
+            .ok();
+        }
+        if let Some(ref engine) = *guard {
+            let max_ctx = cfg_snapshot.context_limit.min(4096) as u32;
+            match engine.load_model(&selected_path, max_ctx, &cfg_snapshot.kv_quant) {
+                Ok(()) => {
+                    let backend = engine
+                        .model_status()
+                        .map(|s| s.active_backend)
+                        .unwrap_or_else(|_| "cpu".into());
+                    (true, None, backend)
+                }
+                Err(err) => (false, Some(format!("{err:#}")), "cpu".into()),
+            }
+        } else {
+            (false, Some("failed to initialize native engine".into()), "cpu".into())
+        }
+    };
     Json(serde_json::json!({
         "active_model": model_info.name,
         "selected_model_path": selected_path,
+        "model_loaded": model_loaded,
+        "load_error": load_error,
+        "active_backend": active_backend,
         "model_info": model_info,
     }))
     .into_response()
@@ -951,12 +1000,28 @@ async fn update_config(
     if let Err(err) = crate::config_store::save_config(&state.config_path, &next) {
         return (StatusCode::INTERNAL_SERVER_ERROR, format!("failed saving config: {err}")).into_response();
     }
+    let rebuild_engine = next.engine_backend != cfg.engine_backend
+        || next.dory_loops != cfg.dory_loops
+        || next.memory_reserve_mb != cfg.memory_reserve_mb
+        || next.ssd_offload != cfg.ssd_offload
+        || next.kv_quant != cfg.kv_quant;
     let power_changed = next.power_mode != cfg.power_mode;
     let new_power = next.power_mode.clone();
+    let cfg_snapshot = next.clone();
     *cfg = next;
     let json = config_json(&cfg);
     drop(cfg);
-    if power_changed {
+    if rebuild_engine {
+        let mut guard = state.engine.lock().await;
+        *guard = ditch_core::NativeEngine::new_with_options(
+            cfg_snapshot.dory_loops,
+            &cfg_snapshot.power_mode,
+            &cfg_snapshot.engine_backend,
+            Some(cfg_snapshot.memory_reserve_mb),
+            cfg_snapshot.ssd_offload,
+        )
+        .ok();
+    } else if power_changed {
         if let Some(ref mut engine) = *state.engine.lock().await {
             let _ = engine.set_power_mode(&new_power);
         }
@@ -986,18 +1051,22 @@ async fn get_telemetry(
     if let Some(obj) = v.as_object_mut() {
         let caps = ditch_core::NativeEngine::probe_capabilities().ok();
         let hardware = ditch_core::NativeEngine::hardware_details().ok();
-        let native = {
+        let (native, model_status) = {
             let mut guard = state.engine.lock().await;
             if guard.is_none() {
-                *guard = ditch_core::NativeEngine::new(
+                *guard = ditch_core::NativeEngine::new_with_options(
                     cfg.dory_loops,
                     &cfg.power_mode,
                     &cfg.engine_backend,
                     Some(cfg.memory_reserve_mb),
+                    cfg.ssd_offload,
                 )
                 .ok();
             }
-            guard.as_ref().and_then(|e| e.telemetry().ok())
+            (
+                guard.as_ref().and_then(|e| e.telemetry().ok()),
+                guard.as_ref().and_then(|e| e.model_status().ok()),
+            )
         };
         obj.insert("engine".into(), serde_json::json!({
             "backend": cfg.engine_backend,
@@ -1008,6 +1077,9 @@ async fn get_telemetry(
             "models_dir": cfg.models_dir,
             "selected_model_path": cfg.selected_model_path,
             "kv_quant": cfg.kv_quant,
+            "model_loaded": model_status.as_ref().map(|s| s.loaded).unwrap_or(false),
+            "loaded_model_path": model_status.as_ref().map(|s| s.model_path.clone()).unwrap_or_default(),
+            "load_error": model_status.as_ref().map(|s| s.last_error.clone()).filter(|e| !e.is_empty()),
             "capabilities": caps,
             "hardware": hardware,
             "telemetry": native,
