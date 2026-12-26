@@ -398,7 +398,8 @@ fn draw_slash_popup(frame: &mut Frame, state: &AppState, composer_rect: Rect) {
     if items.is_empty() {
         return;
     }
-    let visible = items.len().min(10) as u16;
+    let max_h = (composer_rect.y as usize).min(18).max(1);
+    let visible = items.len().min(max_h) as u16;
     let h = visible;
     let w = composer_rect.width;
     let y = composer_rect.y.saturating_sub(h);
@@ -813,11 +814,11 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
             frame.render_widget(Block::default().style(Style::default().bg(t.elevated)), popup);
             let inner = Rect { x: popup.x + 2, y: popup.y + 1, width: popup.width.saturating_sub(4), height: popup.height.saturating_sub(2) };
             draw_modal_header(frame, &t, Rect { height: 1, ..inner }, "Select model", query, "esc");
-            let list_area = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
+            let list_area = Rect { y: inner.y + 2, height: inner.height.saturating_sub(4), ..inner };
             let models = state.filtered_models(query);
             let lines: Vec<Line<'static>> = if models.is_empty() {
                 vec![Line::from(Span::styled(
-                    "No models returned by endpoint. Type a model ID and press Enter.",
+                    "No models found. Press ctrl+f to set a models folder.",
                     Style::default().fg(t.text_muted),
                 ))]
             } else {
@@ -834,6 +835,51 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
                     .collect()
             };
             frame.render_widget(Paragraph::new(lines), list_area);
+            let foot_area = Rect { y: inner.y + inner.height.saturating_sub(1), height: 1, ..inner };
+            let dir_label = state.models_dir.as_deref().unwrap_or("not set");
+            let foot = truncate(&format!("Folder: {dir_label}  (ctrl+f: change)"), foot_area.width as usize);
+            frame.render_widget(
+                Paragraph::new(Span::styled(foot, Style::default().fg(t.text_muted))),
+                foot_area,
+            );
+        }
+        Modal::ModelsDir { input, error } => {
+            let popup = modal_rect(area, 64, 34);
+            frame.render_widget(Clear, popup);
+            frame.render_widget(Block::default().style(Style::default().bg(t.elevated)), popup);
+            let inner = Rect { x: popup.x + 2, y: popup.y + 1, width: popup.width.saturating_sub(4), height: popup.height.saturating_sub(2) };
+            draw_modal_header(frame, &t, Rect { height: 1, ..inner }, "Select model folder", "", "esc");
+            let mut body: Vec<Line<'static>> = vec![
+                Line::from(Span::styled(
+                    "Enter path to a local folder containing GGUF models:",
+                    Style::default().fg(t.text_secondary),
+                )),
+                Line::from(""),
+                Line::from(vec![
+                    Span::styled(input.clone(), Style::default().fg(t.text).bg(t.panel)),
+                    Span::styled(" ", Style::default().fg(t.bg).bg(t.text)),
+                ]),
+                Line::from(""),
+            ];
+            if !error.is_empty() {
+                body.push(Line::from(Span::styled(
+                    truncate(error, inner.width as usize),
+                    Style::default().fg(t.error),
+                )));
+            } else {
+                let current = state.models_dir.as_deref().unwrap_or("none");
+                body.push(Line::from(Span::styled(
+                    truncate(&format!("Current: {current}"), inner.width as usize),
+                    Style::default().fg(t.text_muted),
+                )));
+            }
+            let body_area = Rect { y: inner.y + 2, height: inner.height.saturating_sub(3), ..inner };
+            frame.render_widget(Paragraph::new(body), body_area);
+            let foot_area = Rect { y: inner.y + inner.height.saturating_sub(1), height: 1, ..inner };
+            frame.render_widget(
+                Paragraph::new(Span::styled("enter: scan and save   esc: cancel", Style::default().fg(t.text_muted))),
+                foot_area,
+            );
         }
         Modal::Files { query, selected } => {
             let popup = modal_rect(area, 58, 55);
@@ -885,6 +931,7 @@ fn draw_modal(frame: &mut Frame, state: &AppState, area: Rect) {
                 kv_line(&t, "Daemon", if state.daemon_ok { "online" } else { "offline" }, if state.daemon_ok { t.success } else { t.error }),
                 kv_line(&t, "Inference", &state.endpoint, if state.endpoint_ok { t.success } else { t.warn }),
                 kv_line(&t, "Model", &state.model, t.text),
+                kv_line(&t, "Models folder", state.models_dir.as_deref().unwrap_or("not set"), t.text_secondary),
                 kv_line(&t, "Provider", &state.provider, t.text_secondary),
                 kv_line(&t, "Agent", if state.mode == AgentMode::Build { "Build" } else { "Plan" }, t.accent),
                 kv_line(&t, "Variant", state.variant(), t.text_secondary),

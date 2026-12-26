@@ -154,6 +154,7 @@ function renderComposerCard(isHome: boolean): string {
               : ""
           }
           <button type="button" class="pill-btn" id="btn-open-models" title="Select model">${esc(state.model)}</button>
+          <button type="button" class="pill-btn" id="btn-open-models-dir" title="Select local GGUF models folder (/models-dir)" aria-label="Select model folder">${FOLDER_SVG}<span>Model folder</span></button>
           <select id="effort-select" class="pill-select" title="Reasoning effort" aria-label="Reasoning effort">
             ${(["default", "low", "medium", "high"] as EffortLevel[])
               .map((lv) => `<option value="${lv}" ${state.effort === lv ? "selected" : ""}>${lv[0].toUpperCase() + lv.slice(1)}</option>`)
@@ -783,13 +784,8 @@ function bindEvents() {
     state.modalQuery = "";
     render();
   });
-  document.getElementById("btn-home-choose-models-dir")?.addEventListener("click", async () => {
-    await loadModelsDir();
-    state.modal = "models";
-    state.modalQuery = "";
-    state.focusModelsDirInput = true;
-    render();
-  });
+  document.getElementById("btn-open-models-dir")?.addEventListener("click", () => void openModelsFolderModal());
+  document.getElementById("btn-home-choose-models-dir")?.addEventListener("click", () => void openModelsFolderModal());
   document.getElementById("btn-engine-status")?.addEventListener("click", async () => {
     await openSettings("servers");
   });
@@ -1157,7 +1153,8 @@ function bindEvents() {
       if (cmd === "compact") await runSlash("/compact");
       if (cmd === "init") await runSlash("/init");
       if (cmd === "mode") await toggleMode();
-      if (cmd === "models") { await loadModels(); state.modal = "models"; state.modalQuery = ""; }
+      if (cmd === "models") { await Promise.all([loadModels(), loadModelsDir()]); state.modal = "models"; state.modalQuery = ""; }
+      if (cmd === "models_dir") { await openModelsFolderModal(); return; }
       if (cmd === "files") { state.files = await api.files().catch(() => []); state.modal = "files"; state.modalQuery = ""; }
       if (cmd === "projects") { const r = await api.projects().catch(() => null); if (r) state.projects = r.projects; state.modal = "projects"; }
       if (cmd === "theme") { state.prefs.theme = state.prefs.theme === "dark" ? "light" : "dark"; savePrefs(state.prefs); }
@@ -1527,6 +1524,14 @@ async function selectModel(model: string) {
   render();
 }
 
+async function openModelsFolderModal() {
+  await Promise.all([loadModels(), loadModelsDir()]);
+  state.modal = "models";
+  state.modalQuery = "";
+  state.focusModelsDirInput = true;
+  render();
+}
+
 async function runSlash(cmd: string) {
   if (cmd === "/terminal") {
     state.terminalOpen = !state.terminalOpen;
@@ -1534,10 +1539,14 @@ async function runSlash(cmd: string) {
     return;
   }
   if (cmd === "/model") {
-    await loadModels();
+    await Promise.all([loadModels(), loadModelsDir()]);
     state.modal = "models";
     state.modalQuery = "";
     render();
+    return;
+  }
+  if (cmd === "/models-dir") {
+    await openModelsFolderModal();
     return;
   }
   if (cmd === "/mode") {

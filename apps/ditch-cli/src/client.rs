@@ -26,6 +26,15 @@ pub struct ModelsPayload {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ModelsDirPayload {
+    pub models_dir: Option<String>,
+    #[serde(default)]
+    pub models: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
 fn validate_base_url(raw: &str) -> Result<(String, bool)> {
     let trimmed = raw.trim().trim_end_matches('/');
     let parsed = reqwest::Url::parse(trimmed).with_context(|| format!("invalid daemon URL: {trimmed}"))?;
@@ -140,13 +149,34 @@ impl DaemonClient {
         Ok(self.http.get(format!("{}/v1/models", self.base_url)).send().await?.json().await?)
     }
 
-    pub async fn set_models_dir(&self, path: &std::path::Path) -> Result<()> {
-        self.http
+    pub async fn get_models_dir(&self) -> Result<ModelsDirPayload> {
+        Ok(self
+            .http
+            .get(format!("{}/v1/models/dir", self.base_url))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
+    }
+
+    pub async fn set_models_dir_with_response(&self, path: &std::path::Path) -> Result<ModelsDirPayload> {
+        let resp = self
+            .http
             .post(format!("{}/v1/models/dir", self.base_url))
             .json(&serde_json::json!({ "path": path.display().to_string() }))
             .send()
-            .await?
-            .error_for_status()?;
+            .await?;
+        let status = resp.status();
+        let body = resp.text().await?;
+        if !status.is_success() {
+            anyhow::bail!("{}", body.trim());
+        }
+        Ok(serde_json::from_str(&body)?)
+    }
+
+    pub async fn set_models_dir(&self, path: &std::path::Path) -> Result<()> {
+        self.set_models_dir_with_response(path).await?;
         Ok(())
     }
 

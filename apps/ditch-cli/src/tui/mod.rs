@@ -38,6 +38,9 @@ pub async fn run(client: DaemonClient) -> Result<()> {
         state.endpoint_ok = m.error.is_none();
         state.models = m.models;
     }
+    if let Ok(mdir) = client.get_models_dir().await {
+        state.models_dir = mdir.models_dir;
+    }
     if let Ok(list) = client.list_sessions().await {
         state.sessions = list;
         if let Some(first) = state.sessions.first().cloned() {
@@ -415,6 +418,9 @@ async fn handle_key(client: &DaemonClient, state: &mut AppState, key: KeyEvent) 
         },
         Modal::Models { mut query, mut selected } => match key.code {
             KeyCode::Esc => state.modal = Modal::None,
+            KeyCode::Char('f') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                return run_action(client, state, "models_dir").await;
+            }
             KeyCode::Up => {
                 selected = selected.saturating_sub(1);
                 state.modal = Modal::Models { query, selected };
@@ -446,6 +452,50 @@ async fn handle_key(client: &DaemonClient, state: &mut AppState, key: KeyEvent) 
                         let _ = client.update_session(sid, None, Some(model.clone()), None).await;
                     }
                     state.status_msg = format!("Model set to {model}");
+                }
+            }
+            _ => {}
+        },
+        Modal::ModelsDir { mut input, error: _ } => match key.code {
+            KeyCode::Esc => state.modal = Modal::None,
+            KeyCode::Backspace => {
+                input.pop();
+                state.modal = Modal::ModelsDir { input, error: String::new() };
+            }
+            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                input.push(c);
+                state.modal = Modal::ModelsDir { input, error: String::new() };
+            }
+            KeyCode::Enter => {
+                let trimmed = input.trim().to_owned();
+                if trimmed.is_empty() {
+                    state.modal = Modal::ModelsDir {
+                        input,
+                        error: "Enter an absolute folder path.".into(),
+                    };
+                } else {
+                    match client.set_models_dir_with_response(std::path::Path::new(&trimmed)).await {
+                        Ok(res) => {
+                            let saved = res.models_dir.unwrap_or(trimmed);
+                            let count = res.models.len();
+                            state.models_dir = Some(saved.clone());
+                            if let Ok(payload) = client.list_models().await {
+                                state.models = payload.models;
+                                state.endpoint_ok = payload.error.is_none();
+                            }
+                            state.status_msg = format!(
+                                "Models folder: {saved} ({count} GGUF model{} found)",
+                                if count == 1 { "" } else { "s" }
+                            );
+                            state.modal = Modal::None;
+                        }
+                        Err(e) => {
+                            state.modal = Modal::ModelsDir {
+                                input,
+                                error: e.to_string(),
+                            };
+                        }
+                    }
                 }
             }
             _ => {}
@@ -686,6 +736,19 @@ async fn run_action(client: &DaemonClient, state: &mut AppState, id: &str) -> Re
                 state.endpoint_ok = payload.error.is_none();
             }
             state.modal = Modal::Models { query: String::new(), selected: 0 };
+        }
+        "models_dir" | "models-dir" | "folder" => {
+            let mut initial_err = String::new();
+            if let Ok(mdir) = client.get_models_dir().await {
+                state.models_dir = mdir.models_dir;
+                if let Some(err) = mdir.error {
+                    initial_err = err;
+                }
+            }
+            state.modal = Modal::ModelsDir {
+                input: state.models_dir.clone().unwrap_or_default(),
+                error: initial_err,
+            };
         }
         "settings" => {
             state.modal = Modal::Settings { query: String::new(), selected: 0, scroll: 0 };

@@ -70,6 +70,7 @@ export const SLASH_COMMANDS = [
   { cmd: "/init", desc: "Generate or refresh workspace AGENTS.md rules" },
   { cmd: "/terminal", desc: "Toggle integrated bottom terminal drawer" },
   { cmd: "/model", desc: "Quick-switch active model" },
+  { cmd: "/models-dir", desc: "Select local GGUF models folder" },
   { cmd: "/mode", desc: "Toggle between Build and Plan mode" },
   { cmd: "/status", desc: "Show hardware telemetry & server status" },
   { cmd: "/pair", desc: "Open Android companion pairing" },
