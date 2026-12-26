@@ -1,3 +1,351 @@
-Copyright (c) 2026 Ditch dGPU. All rights reserved.
-This software and associated documentation files (the "Software") are the proprietary and confidential property of Ditch dGPU. No license, right, or permission is granted to copy, modify, publish, distribute, sublicense, sell, or create derivative works of the Software, in whole or in part, without the prior written permission of the copyright holder.
-Third-party components retain their respective licenses as documented in THIRD_PARTY_NOTICES.md.
+DITCH-DGPU PROPRIETARY SOURCE-AVAILABLE LICENSE
+ALL RIGHTS RESERVED
+Version 2.0
+
+Copyright (c) 2026 Tirth Saraiya (GitHub: tirthsaraiya29), operating the project
+known as "Ditch dGPU" / "ditch-dgpu". All rights reserved.
+
+IMPORTANT: READ THIS LICENSE BEFORE ACCESSING, CLONING, DOWNLOADING, COMPILING,
+RUNNING, MODIFYING, OR SUBMITTING ANYTHING TO THIS PROJECT. THIS IS NOT AN OPEN
+SOURCE LICENSE. PUBLIC VISIBILITY OF THE SOURCE CODE GRANTS NO RIGHT TO USE IT.
+ANY ACT NOT EXPRESSLY PERMITTED BELOW IS PROHIBITED.
+
+
+PART A - INTERPRETATION
+
+1. DEFINITIONS
+
+1.1 "Owner" means Tirth Saraiya and his lawful heirs, successors, and assigns.
+
+1.2 "Software" means the ditch-dgpu project in whole and in part, in every
+version, branch, tag, commit, release, and historical revision, including:
+(a) all source code, object code, binaries, bytecode, and intermediate
+representations; (b) every individual line, function, class, module, algorithm
+implementation, and kernel; (c) the agent harness, inference engine, visual
+interaction subsystem, terminal, desktop, web, daemon, and mobile components;
+(d) build scripts, configuration, schemas, protocols, APIs, and interfaces;
+(e) tests, benchmarks, test data, and benchmark results; (f) documentation,
+README files, architecture descriptions, diagrams, roadmaps, commit messages,
+and website content; (g) designs, graphics, names, and logos; and (h) all
+Contributions and Derivative Works.
+
+1.3 "Third-Party Components" means material owned by others and identified in
+THIRD_PARTY_NOTICES.md or in its own file headers or license files.
+
+1.4 "Derivative Work" means any work based on, adapted from, translated from,
+ported from, or incorporating any part of the Software, including a rewrite in
+another programming language, a refactoring, a partial extraction, or an
+output substantially reproducing protected expression in the Software.
+
+1.5 "Contribution" means any code, patch, pull request, fix, documentation,
+design, test, suggestion, idea, issue report, or other material submitted to
+the Owner or the Official Repository by any means.
+
+1.6 "Official Repository" means https://github.com/tirthsaraiya29/ditch-dgpu or
+any other location the Owner designates in writing.
+
+1.7 "You" means any natural person or legal entity, and any automated agent,
+script, crawler, or system acting on that person's or entity's behalf.
+
+1.8 "AI System" means any machine learning model, large language model, code
+model, neural network, agent, or automated system that learns from, is trained
+on, is evaluated against, retrieves from, or generates output using data.
+
+1.9 "Commercial Purpose" means any use intended for or resulting in direct or
+indirect monetary or commercial advantage, including sale, licensing,
+subscription, hosting, consulting, advertising, fundraising, internal business
+use, and use in any product or service, whether or not a fee is charged.
+
+2. CONSTRUCTION
+
+2.1 "Including" means "including without limitation".
+
+2.2 All grants of permission are construed narrowly. All restrictions are
+construed broadly, to the fullest extent applicable law permits.
+
+2.3 Silence is not permission. No right arises by implication, estoppel,
+custom, course of dealing, or the Owner's failure to object.
+
+
+PART B - OWNERSHIP
+
+3. RESERVATION OF ALL RIGHTS
+
+3.1 The Software is licensed, not sold. The Owner retains all right, title, and
+interest in and to the Software, including all copyright, moral rights, trade
+secrets, patent rights, design rights, database rights, trademarks, and all
+other intellectual and proprietary rights, worldwide.
+
+3.2 The Owner's rights extend to every line of the Software authored by the
+Owner or assigned to the Owner, whether written by hand or produced with the
+assistance of tools, to the fullest extent such material is capable of being
+owned under applicable law.
+
+3.3 Removing, relocating, reformatting, renaming, obfuscating, or translating
+any portion of the Software does not affect the Owner's rights in it.
+
+3.4 Absence of a copyright header in any file does not place that file in the
+public domain or license it to anyone.
+
+4. THIRD-PARTY COMPONENTS
+
+4.1 The Owner claims no ownership of Third-Party Components. Each remains
+subject to its own license, and nothing in this License restricts any right
+You hold under that license.
+
+4.2 This License applies to the Owner's original material and modifications,
+including original material combined with Third-Party Components.
+
+
+PART C - THE ONLY PERMISSIONS GRANTED
+
+5. LIMITED PERMISSION TO VIEW
+
+The Owner permits You to read the Software in the Official Repository for the
+sole purpose of personal review or preparing a Contribution.
+
+6. LIMITED PERMISSION TO MODIFY FOR CONTRIBUTION ONLY
+
+6.1 Subject to full compliance with this License, the Owner grants You a
+personal, limited, non-exclusive, non-transferable, non-sublicensable,
+revocable, royalty-free permission to:
+(a) create a copy of the Software solely to prepare a Contribution;
+(b) edit that copy solely to prepare a Contribution;
+(c) compile and run that copy, privately, solely to test a Contribution; and
+(d) submit that Contribution to the Owner through the Official Repository.
+
+6.2 This permission exists for one purpose only: enhancing the Software for the
+Owner. It permits no other purpose.
+
+6.3 You may not publish, share, or keep in use your modified copy. Once your
+Contribution has been submitted, merged, rejected, or abandoned, You must
+delete all copies in your possession, except as section 7 allows.
+
+7. GITHUB PLATFORM FUNCTIONS
+
+Where the Official Repository is public, the GitHub Terms of Service allow
+users of GitHub to view it and to fork it through GitHub's own functionality.
+This License does not remove that platform right and grants nothing beyond it.
+A fork confers no right to use, run for any other purpose, modify for any other
+purpose, redistribute outside GitHub, or commercialise the Software.
+
+
+PART D - PROHIBITIONS
+
+8. GENERAL PROHIBITIONS
+
+Except as sections 5 to 7 expressly permit, or with the Owner's prior written
+permission, You shall not, and shall not assist or permit anyone to:
+
+8.1 copy, reproduce, mirror, archive, or store the Software;
+8.2 distribute, publish, transmit, upload, or publicly display or perform it;
+8.3 sell, rent, lease, lend, sublicense, assign, or otherwise transfer it;
+8.4 create any Derivative Work;
+8.5 use, execute, deploy, or host it for personal, educational, research,
+    governmental, organisational, or any other purpose;
+8.6 use it, or any Derivative Work, for any Commercial Purpose;
+8.7 offer it as a service, API, hosted platform, or embedded component;
+8.8 port or translate it to any language, framework, or platform;
+8.9 reverse engineer, decompile, or disassemble any binary form, except to the
+    extent the law grants a right that cannot be waived by contract;
+8.10 remove or alter any copyright, license, or attribution notice;
+8.11 circumvent any technical measure protecting the Software;
+8.12 present any part of the Software as your own or another's work;
+8.13 use it to build, improve, or benchmark a competing or similar product;
+8.14 register or claim any copyright, patent, trademark, or other right in the
+     Software or in anything derived from it;
+8.15 publish benchmarks or comparative analyses of the Software; or
+8.16 use it for any unlawful, harmful, surveillance, or weapons purpose.
+
+9. ARTIFICIAL INTELLIGENCE AND DATA MINING
+
+9.1 EXPRESS RESERVATION. The Owner expressly reserves all rights to use the
+Software for text and data mining and for any AI-related use. No person or AI
+System is permitted to use any part of the Software to:
+(a) train, pre-train, fine-tune, align, distil, or reinforce any AI System;
+(b) validate, test, evaluate, or benchmark any AI System;
+(c) create any dataset, corpus, embedding, index, or vector store;
+(d) serve as context, retrieval material, few-shot example, or reference for
+    an AI System that generates code, designs, or documentation;
+(e) generate synthetic data; or
+(f) scrape, crawl, or harvest the Software by automated means.
+
+9.2 NO LAUNDERING. You shall not use an AI System to rewrite, paraphrase,
+translate, or reimplement the Software, or to produce a substitute for it, in
+order to avoid this License.
+
+9.3 The narrow permission in section 6 does not include providing the Software
+to any AI System, including an AI coding assistant, without the Owner's prior
+written consent.
+
+10. NO DERIVED PROFIT FROM INSPIRATION
+
+10.1 As a condition of every permission granted here, You agree not to use the
+Software's architecture, design, structure, organisation, workflows, or
+non-public concepts as the basis for, or inspiration of, any product, service,
+paper, or work from which You or anyone else earns money or commercial
+advantage.
+
+10.2 This section is a contractual obligation of persons who accept this
+License. It does not claim copyright in general ideas, and it does not restrict
+independent creation by a person who had no access to the Software, or use of
+information that is lawfully public from another source.
+
+
+PART E - CONTRIBUTIONS
+
+11. ASSIGNMENT OF CONTRIBUTIONS
+
+11.1 By submitting a Contribution, You irrevocably assign to the Owner all
+present and future right, title, and interest in it, including copyright and
+all other intellectual property rights:
+(a) identified work: the Contribution submitted;
+(b) rights assigned: all rights, including reproduction, adaptation,
+    translation, distribution, communication to the public, sale, licensing,
+    and every mode and medium now known or later developed;
+(c) duration: the full term of protection, in perpetuity;
+(d) territory: worldwide and universal; and
+(e) consideration: the opportunity to have the Contribution reviewed and
+    considered for inclusion in the Software, which You accept as adequate.
+
+11.2 The assignment shall not lapse for non-exercise. To the fullest extent
+permitted, section 19(4) of the Copyright Act, 1957 (India) and any equivalent
+provision elsewhere is excluded.
+
+11.3 To the extent any right cannot be assigned, You grant the Owner an
+exclusive, perpetual, irrevocable, worldwide, royalty-free, transferable, and
+sublicensable license to exercise it.
+
+11.4 To the extent permitted by law, You waive and agree not to assert any
+moral rights in the Contribution. Rights that cannot legally be waived are
+unaffected.
+
+11.5 You grant the Owner a perpetual, irrevocable, worldwide, royalty-free
+license under any patent claim You control that the Contribution would
+infringe.
+
+11.6 The Owner has no obligation to accept, use, credit, or pay for any
+Contribution, and may license the Software, including your Contribution, on
+any terms, including commercial terms.
+
+12. SIGNED ASSIGNMENT AND WARRANTIES
+
+12.1 Before a Contribution is merged, the Owner may require You to sign, by
+hand or legally recognised electronic signature, a Contributor Assignment
+Agreement. You agree to do so and to execute any further document needed to
+perfect the Owner's title.
+
+12.2 You represent and warrant that: (a) the Contribution is your original
+work; (b) You have the legal capacity and authority to assign it; (c) no
+employer, client, institution, or other person holds rights in it, or You have
+obtained their written release; (d) it contains no third-party or copyleft
+material unless clearly disclosed; and (e) You have disclosed any part
+generated by an AI System.
+
+
+PART F - MISCELLANEOUS PROTECTIONS
+
+13. CONFIDENTIAL INFORMATION
+
+Any non-public part of the Software or related information disclosed to You is
+confidential. You shall protect it and shall not disclose or use it except as
+this License permits. This obligation survives termination.
+
+14. TRADEMARKS
+
+No right is granted to use the names "Ditch dGPU", "ditch-dgpu", or any
+associated name, logo, or mark, or to suggest endorsement by the Owner.
+
+15. FEEDBACK
+
+The Owner may freely use any feedback or suggestion without restriction,
+attribution, or payment.
+
+
+PART G - TERMINATION AND REMEDIES
+
+16. TERMINATION
+
+16.1 All permissions terminate automatically and immediately, without notice,
+upon any breach of this License.
+
+16.2 The Owner may revoke any permission at any time.
+
+16.3 On termination You must cease all use, destroy all copies and Derivative
+Works, delete any dataset, index, or model component derived from the Software,
+and certify compliance in writing if asked.
+
+16.4 Sections 1 to 4 and 8 to 23 survive termination.
+
+17. REMEDIES
+
+17.1 Unauthorised use may cause irreparable harm. The Owner may seek
+injunctive and other equitable relief, in addition to damages, an account of
+profits, costs, legal fees, and every other remedy available by law.
+
+17.2 Remedies are cumulative.
+
+
+PART H - DISCLAIMERS
+
+18. NO WARRANTY
+
+THE SOFTWARE IS PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS, IMPLIED, OR STATUTORY, INCLUDING MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE, TITLE, NON-INFRINGEMENT, ACCURACY, AND SECURITY. THE
+SOFTWARE INCLUDES EXPERIMENTAL COMPONENTS THAT MAY EXECUTE COMMANDS AND
+MODIFY FILES.
+
+19. LIMITATION OF LIABILITY
+
+TO THE MAXIMUM EXTENT PERMITTED BY LAW, THE OWNER SHALL NOT BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, EXEMPLARY, OR PUNITIVE
+DAMAGES, OR FOR LOSS OF DATA, PROFITS, BUSINESS, OR HARDWARE, ARISING FROM THE
+SOFTWARE OR THIS LICENSE, EVEN IF ADVISED OF THE POSSIBILITY.
+
+20. INDEMNITY
+
+You shall indemnify and hold the Owner harmless against all claims, losses,
+and expenses, including legal fees, arising from your breach of this License,
+your unauthorised use, or your Contributions.
+
+
+PART I - GENERAL
+
+21. GOVERNING LAW AND JURISDICTION
+
+This License is governed by the laws of India. Subject to the Owner's right to
+seek relief in any competent court, the courts at Mumbai, Maharashtra, have
+exclusive jurisdiction.
+
+22. GENERAL PROVISIONS
+
+22.1 Severability. An unenforceable provision shall be limited to the minimum
+extent necessary; the remainder stays in full force.
+
+22.2 No waiver. Failure or delay in enforcement waives nothing.
+
+22.3 Entire agreement. This License, together with any signed agreement with
+the Owner, is the entire agreement concerning its subject.
+
+22.4 Assignment. You may not assign this License. The Owner may.
+
+22.5 Amendment. The Owner may issue new versions for future releases. No other
+change is effective unless in writing and signed by the Owner.
+
+22.6 Statutory rights. Nothing in this License excludes any right or exception
+that applicable law provides and that cannot be excluded by contract.
+
+22.7 Earlier grants. This License does not retroactively withdraw rights
+validly and irrevocably granted under an earlier license.
+
+23. ACCEPTANCE AND PERMISSION REQUESTS
+
+23.1 By exercising any permission in this License or submitting a
+Contribution, You accept all of its terms. If You do not accept them, You have
+no permission of any kind.
+
+23.2 Any other use requires the Owner's prior written permission, requested
+through the GitHub profile https://github.com/tirthsaraiya29.
+
+END OF LICENSE
